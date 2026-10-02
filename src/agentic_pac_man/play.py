@@ -24,10 +24,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .agents.base import Agent
-from .game import memory_map
+from .game import maze, vram
+from .game.state import GameView, view_of
 from .mame import protocol
 from .mame.bridge import BridgeServer
-from .mame.protocol import Direction, State
+from .mame.protocol import Direction
 
 
 @dataclass(slots=True)
@@ -41,11 +42,11 @@ class PlayConfig:
     #: than 3 at frame 801 - so readings before this are leftovers, not state.
     #: Matches the probe's settle window, so both agree about the start of play.
     settle_frames: int = 180
-    #: Re-roll the direction every N frames. A Pac-Man tile is 8px and Pac-Man
-    #: covers roughly 0.8px per frame, so ~10 frames is about one tile - close to
-    #: the cadence a real decision-point policy will run at.
-    decide_every: int = 10
-    #: Episode length. Stands in for game-over detection until step 4.
+    #: Sample the video-RAM tilemap every N frames, for policies that need dot
+    #: state. Costs a round trip, so it is only done when the agent asks for the
+    #: DOTS capability and no more often than this.
+    dots_every: int = 30
+    #: Episode length. Stands in for game-over detection until step 6.
     max_frames: int = 12_000
     step_timeout: float = 30.0
 
@@ -65,6 +66,18 @@ class EpisodeResult:
     score: int | None = None
     lives_start: int | None = None
     lives_end: int | None = None
+    dots_left: int | None = None
+    #: Frames where the decoded tile was a real playfield tile, and where it was
+    #: not. A high off-field count after play starts means the position decode is
+    #: wrong, which would otherwise look like a policy that rarely decides.
+    frames_in_play: int = 0
+    frames_off_field: int = 0
+    #: Distinct decision-point tiles visited, as a sanity check on the geometry.
+    decision_tiles_seen: int = 0
+    #: Diagnostics bridge.lua sent in band. Surfaced because they are the only
+    #: explanation for a Lua-side shutdown - a wait timeout logs here and then
+    #: closes the socket, which Python sees only as "connection closed".
+    lua_logs: list[str] = field(default_factory=list)
     direction_counts: dict[str, int] = field(default_factory=dict)
     raw_changes: dict[str, int] = field(default_factory=dict)
     raw_final: dict[str, int] = field(default_factory=dict)
@@ -80,6 +93,11 @@ class EpisodeResult:
             "score": self.score,
             "lives_start": self.lives_start,
             "lives_end": self.lives_end,
+            "dots_left": self.dots_left,
+            "frames_in_play": self.frames_in_play,
+            "frames_off_field": self.frames_off_field,
+            "decision_tiles_seen": self.decision_tiles_seen,
+            "lua_logs": self.lua_logs,
             "direction_counts": self.direction_counts,
             "raw_changes": self.raw_changes,
             "raw_final": self.raw_final,
@@ -98,8 +116,16 @@ def play_episode(
     cfg: PlayConfig,
     episode: int,
     jsonl_path: Path,
+    wants_dots: bool = False,
+    verify_maze: bool = False,
 ) -> EpisodeResult:
-    """Drive one episode, writing one JSON line per decision."""
+    """Drive one episode, writing one JSON line per decision.
+
+    The loop is uniform across policies: every frame it builds a
+    :class:`GameView`, asks the agent, and holds whatever it returns. A policy
+    that has nothing to say returns None, which is how the fixed-cadence walk and
+    the decision-point policy share this code.
+    """
     seed = getattr(agent, "seed", -1)
     result = EpisodeResult(episode=episode, agent=agent.name, seed=seed)
 
@@ -114,6 +140,10 @@ def play_episode(
 
     held = Direction.NONE
     prev_raw: dict[str, int] = {}
+    dots: frozenset[tuple[int, int]] | None = None
+    energizers: frozenset[tuple[int, int]] | None = None
+    verified = False
+    seen_decision_tiles: set[tuple[int, int]] = set()
 
     with jsonl_path.open("w", encoding="utf-8") as log:
         log.write(
@@ -126,7 +156,6 @@ def play_episode(
                     "mame_version": hello.mame_version,
                     "game": hello.game,
                     "mechanism": hello.mechanism,
-                    "decide_every": cfg.decide_every,
                 }
             )
             + "\n"
@@ -143,38 +172,63 @@ def play_episode(
             _tally_changes(result.raw_changes, prev_raw, state.raw)
             prev_raw = dict(state.raw)
 
-            decoded_score = memory_map.score(_by_addr(state.raw))
-            if decoded_score is not None:
-                result.score = decoded_score
-            decoded_lives = memory_map.lives(_by_addr(state.raw))
-            if decoded_lives is not None and state.frame >= cfg.trust_from:
-                result.lives_end = decoded_lives
+            # Sample the tilemap on its own cadence, for policies that need dots.
+            # A READ is answered inline and does not satisfy the action we owe.
+            needs_field = (wants_dots and state.frame % cfg.dots_every == 0) or (
+                verify_maze and not verified and state.frame >= cfg.trust_from
+            )
+            if needs_field:
+                try:
+                    server.send(protocol.read_range(vram.FIELD_LO, vram.FIELD_HI))
+                    peek = server.recv_peek(timeout=cfg.step_timeout)
+                    blob = bytes(
+                        peek.values.get(a, 0)
+                        for a in range(vram.FIELD_LO, vram.FIELD_HI + 1)
+                    )
+                    if not verified and state.frame >= cfg.trust_from and verify_maze:
+                        # Check the frozen maze against the live game once, so a
+                        # MAME or romset change fails here rather than as a policy
+                        # that walks into walls.
+                        maze.verify_against_vram(blob)
+                        verified = True
+                    if wants_dots:
+                        dots = frozenset(vram.dots_remaining(blob))
+                        energizers = frozenset(vram.energizers_remaining(blob))
+                except maze.MazeMismatch as exc:
+                    result.error = f"MazeMismatch: {exc}"
+                    break
+                except Exception as exc:
+                    result.error = f"{type(exc).__name__}: {exc}"
+                    break
+
+            view = view_of(state, heading=held, dots=dots, energizers=energizers)
+            if view.score is not None:
+                result.score = view.score
+            if view.lives is not None and state.frame >= cfg.trust_from:
+                result.lives_end = view.lives
                 if result.lives_start is None:
-                    result.lives_start = decoded_lives
+                    result.lives_start = view.lives
+            if view.dots_left is not None:
+                result.dots_left = view.dots_left
+            if state.frame >= cfg.trust_from:
+                if view.in_play:
+                    result.frames_in_play += 1
+                    if view.at_decision_point:
+                        seen_decision_tiles.add(view.tile)
+                else:
+                    result.frames_off_field += 1
 
             if state.frame >= cfg.max_frames:
                 break
 
-            packet = _next_packet(state, agent, cfg, held)
+            packet = _next_packet(view, agent, cfg)
             if packet.get("dir"):
                 held = Direction(packet["dir"])
                 result.decisions += 1
                 result.direction_counts[held.value] = (
                     result.direction_counts.get(held.value, 0) + 1
                 )
-                log.write(
-                    json.dumps(
-                        {
-                            "record": "decision",
-                            "decision": result.decisions,
-                            "frame": state.frame,
-                            "chosen": held.value,
-                            "policy": agent.name,
-                            "raw": state.raw,
-                        }
-                    )
-                    + "\n"
-                )
+                log.write(json.dumps(_decision_record(result, view, held)) + "\n")
 
             try:
                 server.send(packet)
@@ -182,7 +236,9 @@ def play_episode(
                 result.error = f"{type(exc).__name__}: {exc}"
                 break
 
+    result.decision_tiles_seen = len(seen_decision_tiles)
     result.raw_final = dict(prev_raw)
+    result.lua_logs = [f"[{log.level}] {log.msg}" for log in server.drain_logs()]
     try:
         server.send(protocol.quit_())
     except Exception:
@@ -190,27 +246,43 @@ def play_episode(
     return result
 
 
-def _next_packet(state: State, agent: Agent, cfg: PlayConfig, held: Direction) -> dict:
+def _next_packet(view: GameView, agent: Agent, cfg: PlayConfig) -> dict:
     """Boot schedule first, then hand control to the agent."""
-    if state.frame == cfg.coin_at_frame:
+    if view.frame == cfg.coin_at_frame:
         return protocol.coin()
-    if state.frame == cfg.start_at_frame:
+    if view.frame == cfg.start_at_frame:
         return protocol.start()
-    if state.frame > cfg.start_at_frame and state.frame % cfg.decide_every == 0:
-        return protocol.action(agent.decide(state))
-    # Between decisions bridge.lua keeps holding the last direction, so a noop
-    # is genuinely a no-op rather than a release.
+    if view.frame > cfg.start_at_frame:
+        chosen = agent.decide(view)
+        if chosen is not None:
+            return protocol.action(chosen)
+    # bridge.lua keeps holding the last direction, so a noop is genuinely a no-op
+    # rather than a release.
     return protocol.noop()
 
 
-def _by_addr(raw: dict[str, int]) -> dict[int, int]:
-    """Re-key a state packet's named bytes by address, for memory_map decoding.
+def _decision_record(result: EpisodeResult, view: GameView, chosen: Direction) -> dict:
+    """One decision, with the context that made it a choice.
 
-    bridge.lua reports by name because the names come from memory_map in the first
-    place; the decoders take addresses so they also work on probe data.
+    ``legal`` and ``at_decision_point`` are what distinguish a real decision from
+    the tier-0 walk's blind re-roll, and are what make these records usable as
+    eval data later.
     """
-    watch = memory_map.watch_addresses()
-    return {addr: raw[name] for name, addr in watch.items() if name in raw}
+    return {
+        "record": "decision",
+        "decision": result.decisions,
+        "frame": view.frame,
+        "tile": list(view.tile) if view.tile else None,
+        "pixel": list(view.pixel) if view.pixel else None,
+        "heading_in": view.heading.value,
+        "at_decision_point": view.at_decision_point,
+        "legal": [d.value for d in view.legal_moves],
+        "chosen": chosen.value,
+        "policy": result.agent,
+        "score": view.score,
+        "lives": view.lives,
+        "dots_left": view.dots_left,
+    }
 
 
 def _tally_changes(
@@ -229,6 +301,15 @@ def format_result(result: EpisodeResult) -> str:
         f"  score      {result.score if result.score is not None else 'n/a'}",
         f"  lives      {result.lives_start} -> {result.lives_end}",
     ]
+    if result.dots_left is not None:
+        lines.append(f"  dots left  {result.dots_left} of 240")
+    total = result.frames_in_play + result.frames_off_field
+    if total:
+        lines.append(
+            f"  on field   {result.frames_in_play}/{total} frames "
+            f"({result.frames_in_play / total:.0%}), "
+            f"{result.decision_tiles_seen} distinct decision tiles visited"
+        )
     if result.direction_counts:
         spread = "  ".join(
             f"{d}={result.direction_counts.get(d, 0)}"
@@ -240,6 +321,8 @@ def format_result(result: EpisodeResult) -> str:
         lines.append(
             "  RAM moved  " + ", ".join(f"{name}:{n}" for name, n in movers[:6])
         )
+    if result.lua_logs:
+        lines.append("  lua said   " + "; ".join(result.lua_logs))
     if result.error:
         lines.append(f"  ERROR      {result.error}")
     return "\n".join(lines)

@@ -42,7 +42,7 @@ from .mame.launcher import (
     check_prerequisites,
 )
 from .agents import registry
-from .agents.base import AVAILABLE, BLOCKED_BY
+from .agents.base import AVAILABLE, BLOCKED_BY, Capability
 from .mame.protocol import Direction
 from .play import PlayConfig, format_result, play_episode
 from .probe import (
@@ -217,7 +217,6 @@ def cmd_play(args: argparse.Namespace) -> int:
     play_cfg = PlayConfig(
         coin_at_frame=args.coin_at_frame,
         start_at_frame=args.start_at_frame,
-        decide_every=args.decide_every,
         max_frames=args.max_frames,
         step_timeout=cfg.step_timeout,
     )
@@ -262,6 +261,8 @@ def cmd_play(args: argparse.Namespace) -> int:
                     play_cfg,
                     episode,
                     run_dir / f"episode_{episode:03d}.jsonl",
+                    wants_dots=Capability.DOTS in spec.requires,
+                    verify_maze=Capability.MAZE in spec.requires,
                 )
         print(format_result(result))
         results.append(result)
@@ -426,10 +427,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     play_p.add_argument("--episodes", type=int, default=1)
     play_p.add_argument("--seed", type=int, default=1337)
-    play_p.add_argument(
-        "--decide-every", type=int, default=10,
-        help="re-roll the direction every N frames (~1 tile at 10)",
-    )
     play_p.add_argument("--coin-at-frame", type=int, default=700)
     play_p.add_argument("--start-at-frame", type=int, default=800)
     play_p.add_argument("--max-frames", type=int, default=12_000)

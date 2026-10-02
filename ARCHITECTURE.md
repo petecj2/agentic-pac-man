@@ -1,0 +1,470 @@
+# Architecture
+
+How this project drives MAME, how it knows where things are in Pac-Man's memory,
+and how movement actually happens.
+
+This describes the system **as built**. [DESIGN.md](DESIGN.md) covers why these
+choices were made and what the alternatives were; [AGENT-LADDER.md](AGENT-LADDER.md)
+covers the policies that sit on top.
+
+---
+
+## 1. The shape of it
+
+Two processes, talking newline-delimited JSON over a loopback TCP socket.
+
+```
+┌───────────────────────────────────┐        ┌──────────────────────────────────┐
+│ MAME (subprocess)                 │        │ Python                           │
+│                                   │        │                                  │
+│  puckman ROM                      │        │  BridgeServer   (listens)        │
+│                                   │ state  │       │                          │
+│  bridge.lua  ─ coroutine loop ────┼───────►│  GameView       (decode)         │
+│    read RAM                       │        │       │                          │
+│    apply input          ◄─────────┼────────┤  Agent.decide() (policy)         │
+│    block without yielding         │ action │       │                          │
+│                                   │        │  Recorder       (JSONL)          │
+│  window: visible                  │        │                                  │
+└───────────────────────────────────┘        └──────────────────────────────────┘
+```
+
+**Lua is the client, Python is the server.** MAME has to start second — its
+autoboot script needs a socket already accepting — so Python listens first and
+MAME connects back.
+
+**The division of labour is strict.** Lua does I/O only: it reads raw bytes out of
+RAM and writes raw values to input ports. Every interpretation — BCD decoding, tile
+arithmetic, legality, policy — happens in Python. That is why a state packet
+carries a `raw` dict of integers rather than a decoded score: keeping the decode on
+the Python side means it can be fixed and unit-tested without touching the
+emulator.
+
+### Why a Lua bridge
+
+MAME embeds a Lua engine, and `-autoboot_script` runs a script inside it with
+access to the emulated machine. That script can open `socket.127.0.0.1:8900` as an
+`emu.file`, which is the whole trick. The alternatives were worse: screen-scraping
+plus synthetic keystrokes has no frame synchronisation and no ground-truth score;
+the `gdbstub` debugger reads memory but injects input awkwardly. See DESIGN §2.1.
+
+---
+
+## 2. Startup sequence
+
+```
+1. pacman-agent resolves config          (MAME binary, ROM set, port)
+2. BridgeServer.listen()                 ← must happen before MAME starts
+3. MameProcess.start()                   spawns MAME with -autoboot_script
+4. (~1s later) bridge.lua runs           -autoboot_delay 1
+5.   feature-detects the Lua API         fails loudly on an unexpected MAME
+6.   binds input ports by name           reports what it bound
+7.   connects to the socket
+8.   sends `hello`                       MAME version, mechanism, bindings
+9. BridgeServer.accept() returns
+10. the frame loop begins
+```
+
+The MAME command line:
+
+```
+mame puckman
+  -rompath mame/roms
+  -autoboot_script mame/bridge.lua
+  -autoboot_delay 1
+  -window -nomaximize            # or -video none with --headless
+  -sound none                    # ten episodes of the siren is a lot
+  -speed 1.0                     # --speed to fast-forward a batch
+  -nvram_directory <run>/nvram   # redirected per run so high scores
+  -cfg_directory   <run>/cfg     # and control remapping cannot leak
+  -diff_directory  <run>/diff    # between runs
+  -skip_gameinfo
+```
+
+Configuration reaches Lua through the **environment**, because `-autoboot_script`
+takes no arguments: `PACMAN_BRIDGE_HOST`, `_PORT`, `_MECHANISM`, `_FRAME_SKIP`, and
+`_WATCH` (the address list — see §4.4).
+
+If `bridge.lua` never connects, the launcher kills MAME and prints the tail of
+`runs/<id>/mame.log`, which is where Lua errors land.
+
+---
+
+## 3. The frame loop and blocking
+
+This is the part that took three attempts, and the part most worth understanding.
+
+### 3.1 The loop
+
+`-autoboot_script` runs inside a **coroutine**, so it can yield with `emu.wait*`:
+
+```lua
+while not stopped do
+  next_frame()                      -- emu.wait_next_frame(): one emulated frame
+  frame_count = frame_count + 1
+  if frame_count % FRAME_SKIP == 0 then
+    send_state()                    -- read watched RAM, ship it
+    await_action()                  -- block until Python answers
+  end
+  apply_inputs()                    -- in place for the frame about to run
+end
+```
+
+### 3.2 Why blocking works without pausing
+
+MAME is single-threaded. **While the coroutine runs without yielding, emulation
+does not advance at all.** Measured on 0.289: a 250 ms non-yielding spin advanced
+emulated time by `0.000000 s` and left work RAM bit-identical.
+
+So a plain non-yielding read loop gives exactly what the design wanted from
+`emu.pause()`, with nothing to go wrong. The only cost is window redraws, which
+only matters once waits get long.
+
+### 3.3 The trap worth knowing
+
+The obvious design — pause inside `emu.add_machine_frame_notifier` and poll
+elsewhere — is broken, and *looks like it works*. **The frame notifier keeps firing
+while the machine is paused**: 120 UI updates while paused produced 120
+notifications and zero change in work RAM. So pausing on every notification
+re-pauses before the CPU can run. Emulation stops dead while the frame counter
+races ahead at 60 Hz.
+
+That produced a handshake reporting "900 exchanges, 899 frames advanced" with
+Pac-Man's RAM frozen on its boot self-test pattern for the entire run. **Do not
+trust a frame counter on its own** — it counts loop iterations. The RAM change
+tallies in every report exist because they are what actually prove the emulator is
+running.
+
+### 3.4 Measured facts about MAME 0.289's Lua API
+
+| Question | Answer |
+|---|---|
+| Does `emu.wait_next_frame()` advance emulation? | Yes — 60 calls = 0.99 s at 60 Hz |
+| Does a non-yielding spin stall emulation? | Yes — 250 ms → `0.000000 s` elapsed |
+| Does the frame notifier fire while paused? | **Yes** — and RAM stays frozen |
+| Is `machine.paused` trustworthy? | **No** — read `false` during a pause that froze RAM |
+| Pause / resume | `emu.pause()` / `emu.unpause()` — `machine:pause()` is nil |
+| Machine object | `manager.machine` (userdata, not iterable) |
+| CPU memory | `machine.devices[":maincpu"].spaces["program"]:read_u8()` |
+
+Everything version-sensitive is feature-detected and reported in the `hello`
+packet, so a MAME upgrade surfaces as a loud startup error rather than silently
+misread memory. `emu.wait_next_frame()` is required; older builds are refused.
+
+### 3.5 The three waiting mechanisms
+
+`--mechanism` selects how `await_action` waits:
+
+| Mechanism | Behaviour | Use |
+|---|---|---|
+| `block` (default) | Never yields. Emulation frozen. | Normal operation. Correct and simplest. |
+| `pause` | As `block`, but after 100 ms also pauses and yields so the window keeps redrawing. | Phase 2, where LLM inference takes seconds. |
+| `realtime` | Yields while waiting, so emulation keeps running. | Watching the game at true speed. |
+
+`pause` engages only past the 100 ms threshold, which keeps it away from the
+per-frame cycling that broke §3.3.
+
+**Safety valve:** a non-yielding loop with a dead peer would wedge MAME into a
+window the user cannot close, so `WAIT_TIMEOUT_S` (60 s) shuts the bridge down and
+logs why.
+
+---
+
+## 4. How we know where things are
+
+Nothing here came from a disassembly. Every address was identified by **behaviour**
+and verified, because a plausible-looking wrong address is worse than no address.
+
+### 4.1 Work RAM — `pacman-agent probe`
+
+Pac-Man's work RAM is `0x4C00`–`0x4FFF` (1 KB). The probe drives the game through a
+scripted pattern, samples all of it, and identifies bytes by how they move:
+
+- **Coordinates** — hold LEFT, RIGHT, UP, DOWN in turn. A coordinate byte responds
+  oppositely to an opposing input pair and barely moves under the perpendicular
+  pair.
+- **Score** — three consecutive bytes that are always valid BCD, start at zero,
+  never decrease, and move only in multiples of 10 (every Pac-Man award is).
+- **Lives** — reads exactly 3 at the start of play, never increases, stays small.
+
+Verification is **cross-run agreement**: three independent sessions with different
+seeds, and an address counts only if it qualifies in every one.
+
+| Field | Address | Encoding | Status |
+|---|---|---|---|
+| `score` | `0x4E80` | 3-byte BCD, little-endian | chosen |
+| `lives` | `0x4E00` | u8 | **verified** |
+| `pac_y` | `0x4D08` | u8 (pixels) | chosen |
+| `pac_x` | `0x4D09` | u8 (pixels) | chosen |
+| game mode | — | — | **unidentified** |
+
+`verified` = uniquely identified. `chosen` = several addresses qualified in every
+run and are indistinguishable in one-player play; `memory_map.py` records which was
+picked, the rivals, and why. Pac-Man keeps three sign-inverted copies of its
+position because the screen is rotated 90°; `0x4D08`/`0x4D09` is the pair using
+conventional screen orientation.
+
+Two methodological lessons are baked into the probe:
+
+- **Never break a tie by address order.** An early version returned the
+  lowest-addressed match and called it verified; two runs then disagreed about
+  `lives` purely because of the tie-break.
+- **A loose predicate finds nonsense.** "Monotone non-decreasing valid BCD" matched
+  a triple reaching 65000, which a random walk cannot score.
+
+### 4.2 Video RAM — the maze and the dots
+
+Video RAM is `0x4000`–`0x43FF`. The playfield is 28 × 36 = 1008 tiles, which does
+not divide 1 KB evenly, so the hardware splits it:
+
+```
+0x4000-0x403F    64 bytes   top/bottom screen rows
+0x4040-0x43BF   896 bytes   the main field: 28 columns x 32 rows
+0x43C0-0x43FF    64 bytes   score and credit text
+```
+
+The main field is **column-major** — consecutive addresses walk *down* a column, so
+one tile sideways on screen moves the address by 32. That is the 90° hardware
+rotation showing through; holding one direction produced dot-eaten addresses
+exactly 32 bytes apart.
+
+**Tile codes**, identified by census of a fresh maze rather than assumed:
+
+| Code | Meaning | Count on a fresh maze |
+|---|---|---|
+| `0x10` | dot | exactly 240 |
+| `0x14` | energizer | exactly 4 |
+| `0x40` | open floor | 50 |
+| `0xD0`–`0xFD` | wall glyphs and text | the rest |
+
+The ghost-house interior is wall glyphs, which is correct — Pac-Man cannot enter it.
+
+**The address mapping** was fitted from data, by correlating every dot that vanished
+with Pac-Man's pixel position at that moment:
+
+```
+col  = pac_x // 8 - 2          row = pac_y // 8
+addr = 0x4040 + col * 32 + row
+```
+
+34 of 34 in-play dot-eaten events matched with zero mismatches, and rendering the
+field under it produces Pac-Man's maze with 240 dots and 4 energizers in the right
+corners.
+
+**Dots are read, not counted.** Eating a dot writes a blank tile over it, so there
+is no dot counter in work RAM — the probe looked, found candidates, and correctly
+rejected all of them when the score proved 47 dots eaten while the best candidate
+read 35. Dot state comes from the tilemap.
+
+### 4.3 The maze grid
+
+The 28 × 32 wall grid is **frozen as a constant** because Pac-Man's maze is
+identical on every level — but it is *generated* from a live video RAM dump, not
+hand-written. Validated at generation and re-asserted by the tests:
+
+- 294 walkable tiles, 240 dots, 4 energizers at symmetric corners
+- every walkable tile reachable from every other — zero orphans
+- 66 decision points
+
+`maze.verify_against_vram()` re-checks the constant against the running game once
+per run, so a MAME upgrade or a different romset raises `MazeMismatch` rather than
+producing a policy that walks into walls.
+
+### 4.4 One source of truth
+
+`game/memory_map.py` owns the address list. It is passed to Lua as
+`PACMAN_BRIDGE_WATCH` (`name:hexaddr,...`), so `bridge.lua` does not duplicate it
+and a corrected address changes in one place. The Lua defaults match, for standalone
+use.
+
+### 4.5 What we still don't know
+
+**Game mode** — attract, ready, playing, dying, level-clear, game-over. The probe
+lists candidate bytes with few distinct values, but mapping values to states needs a
+deliberate test per state (die on purpose, clear a level). Until then `play` coins
+up on a fixed frame schedule and ends an episode on a frame budget.
+
+**Ghosts** — positions and chase/scatter/frightened modes. Not probed yet.
+
+---
+
+## 5. How often we check
+
+The loop is lockstep: the emulator advances only when Python has answered, so
+nothing races and there is no polling.
+
+| What | Cadence | Why |
+|---|---|---|
+| State exchange | every frame (`frame_skip` = 1), 60 Hz | Cheap over loopback, and the policy needs to see tile transitions |
+| `Agent.decide` | every frame | Returns `None` to hold the current direction; cadence lives in the policy |
+| Tilemap sample (dots) | every 30 frames, and only for policies declaring `dots` | Costs a round trip for 896 bytes |
+| Maze verification | once per run | A constant only needs checking against reality once |
+| Probe sampling | every 4 frames | Pac-Man moves ~0.8 px/frame, so ~3 px per sample |
+
+Because emulation is frozen while Python thinks, **wall-clock time and emulated time
+are decoupled**. A slow policy makes a run take longer; it never makes Pac-Man walk
+into a ghost while the agent is deciding. That is the property Phase 2 depends on.
+
+`--speed` passes through to MAME for fast-forwarding batches; the lockstep is
+unaffected.
+
+---
+
+## 6. Movement
+
+### 6.1 Injecting input
+
+Lua sets `ioport` field values directly rather than synthesising key events, so no
+window focus is needed and it works with the window visible:
+
+```lua
+machine.ioport.ports[tag].fields["P1 Left"]:set_value(1)
+```
+
+Field names are resolved by searching every port at startup against a candidate
+list, and the result is reported in `hello` — so a missing binding shows up
+immediately rather than as a Pac-Man that mysteriously will not turn.
+
+| Logical | Bound on puckman |
+|---|---|
+| UP / DOWN / LEFT / RIGHT | `P1 Up` / `P1 Down` / `P1 Left` / `P1 Right` |
+| COIN | `Coin 1` |
+| START | `1 Player Start` |
+
+**Directions are held; coin and start are pulsed** (3 frames). The hardware
+edge-triggers the latter, so holding one reads as a stuck switch. Between exchanges
+Lua keeps holding the last direction, which is why a `noop` is genuinely a no-op
+rather than a release.
+
+### 6.2 Pac-Man buffers the turn
+
+Pac-Man does not turn on command. He **buffers the desired heading and commits the
+turn when tile geometry allows**. Two consequences:
+
+- Holding a direction into a wall is harmless, and is in fact how pre-turning works.
+  A policy can choose a direction slightly early and the hardware applies it at the
+  right moment — nothing needs to be frame-perfect.
+- An impossible direction is simply ignored. That is why the tier-0 blind walk
+  produces real movement despite knowing nothing about walls.
+
+### 6.3 The inverted horizontal axis
+
+`maze.STEPS` records what pressing each direction does to `(col, row)`. **The
+horizontal entries are inverted from what their names suggest:**
+
+| Press | `(dcol, drow)` | Measured |
+|---|---|---|
+| `LEFT` | `(+1, 0)` | d_col `+0.047` |
+| `RIGHT` | `(-1, 0)` | d_col `-0.101` |
+| `UP` | `(0, -1)` | d_row `-0.107` |
+| `DOWN` | `(0, +1)` | UP's opposite |
+
+Pac-Man's monitor is rotated 90° in hardware and MAME's ioport names are hardware
+labels, so "P1 Left" does not mean "towards lower video RAM columns".
+
+**This is not cosmetic.** With the intuitive signs, `legal_moves` reports a wall as
+open, Pac-Man stalls against it, and because a stalled Pac-Man never reaches a new
+tile a decision-point policy has nothing further to say — he stands there until a
+ghost arrives. It showed up as 1800-frame gaps between decisions and a score of 170;
+fixing the axis took the same seed to 1530. There is a test pinning it.
+
+The column axis stays aligned with the video RAM column index rather than the screen,
+so `vram.address_of` stays a straight index calculation and `verify_against_vram`
+stays a direct comparison. Policies never need to know which way is visually left;
+they choose among legal moves.
+
+### 6.4 Tiles, pixels and speed
+
+A tile is 8 px. Pac-Man covers roughly 0.8 px per frame, so **~10 frames per tile**
+— which is why the tier-0 walk re-rolls every 10 frames, approximating one decision
+per tile.
+
+`tile_of_pixel` returns `None` rather than a clamped guess when the position is off
+the playfield. Position reads 0 during the boot self-test, death and level
+transitions, and a policy acting on tile `(-2, 0)` would be acting on noise. The
+`on field` line in every episode report exists to make this visible: a low
+percentage after play starts means the position decode is wrong, which would
+otherwise look like a policy that rarely decides.
+
+### 6.5 Decision points
+
+A tile is a decision point when it is a **junction** (more than two ways out), a
+**corner** (exactly two ways out that are not opposite, so carrying straight on is
+impossible), or a **dead end** (one way out). That gives 66.
+
+Dead ends matter: Pac-Man's two ghost-house alcoves at `(10, 18)` and `(17, 18)` are
+single-tile pockets, and a policy never consulted there holds its direction into the
+wall.
+
+"Opposite" is compared on *directions*, not coordinates. Across the tunnel wrap,
+leaving column 0 lands on column 27, so a coordinate test reads the two tunnel
+mouths as corners and over-counts by two.
+
+The side tunnels on row 15 **wrap** left↔right. Every neighbour lookup honours it, so
+no policy special-cases it.
+
+---
+
+## 7. One frame, end to end
+
+```
+ 1. Lua   emu.wait_next_frame()                 one emulated frame elapses
+ 2. Lua   read the PACMAN_BRIDGE_WATCH bytes
+ 3. Lua   send {"type":"state","frame":N,"raw":{...},"held_dir":"LEFT"}
+ 4. Lua   block without yielding                emulation frozen here
+ 5. Py    BridgeServer.recv_state()
+ 6. Py    [every 30 frames, if the policy needs dots]
+             send read_range(0x4040, 0x43BF) → recv_peek → dots set
+ 7. Py    view_of(state) → GameView             pixels → tile, BCD → score,
+                                                tile → decision point, legal moves
+ 8. Py    Agent.decide(view) → Direction | None
+ 9. Py    send {"type":"action","dir":"UP"}     or a noop
+10. Py    append a decision record to episode_NNN.jsonl   (if a direction was chosen)
+11. Lua   parse, set held_dir, unblock
+12. Lua   apply_inputs()                        in place for the next frame
+```
+
+---
+
+## 8. Failure modes and safety valves
+
+| Guard | Protects against |
+|---|---|
+| Feature detection + loud startup error | A MAME upgrade silently misreading memory |
+| `hello` reports every input binding | A Pac-Man that mysteriously will not turn |
+| RAM change tallies in every report | A frozen emulator masquerading as a passing run |
+| `WAIT_TIMEOUT_S` (60 s) | A non-yielding loop wedging MAME unkillably |
+| `maze.verify_against_vram()` | A frozen grid drifting from the live game |
+| `tile_of_pixel` returns `None` off-field | Policies acting on position noise |
+| `score` returns `None` on non-BCD bytes | A mangled score indistinguishable from a real one |
+| Capability gating | An agent reading an unverified address and playing badly invisibly |
+| Per-run `nvram`/`cfg`/`diff` directories | High scores and remapping leaking between runs |
+| Lua log packets surfaced in reports | A Lua-side shutdown appearing only as "connection closed" |
+
+---
+
+## 9. File map
+
+```
+mame/bridge.lua                  the MAME half: coroutine loop, RAM reads, input
+src/agentic_pac_man/
+  config.py                      paths, ports, MAME and ROM discovery
+  cli.py                         pacman-agent
+  play.py                        the play loop and episode records
+  probe.py                       RAM address identification (step 4)
+  mame/
+    protocol.py                  newline-JSON wire format
+    bridge.py                    one-client TCP server (Python listens)
+    launcher.py                  MAME subprocess + prerequisite checks
+    handshake.py                 the bridge smoke test and its report
+    mock.py                      fake bridge.lua, for testing without MAME
+  game/
+    memory_map.py                verified RAM addresses + decoders
+    vram.py                      video RAM layout, tile codes, dot reading
+    maze.py                      frozen maze grid + geometry
+    state.py                     GameView: the decoded view policies see
+  agents/                        see AGENT-LADDER.md
+tests/                           121 tests, no emulator required
+```
+
+Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable
+without an emulator, which is where most of the test value lives.

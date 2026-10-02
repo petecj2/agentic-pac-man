@@ -7,6 +7,14 @@ driveable from Python, and play real games with a policy that picks a random
 direction at every intersection, recording each movement, its outcome, and the
 score.
 
+> **Which document to read.** This one is the *plan and the reasoning* — the
+> decisions, the alternatives considered and rejected, and the build order, kept as
+> a record of why the system looks the way it does. For how the system actually
+> works as built, read [ARCHITECTURE.md](ARCHITECTURE.md); for the policies on top
+> of it, [AGENT-LADDER.md](AGENT-LADDER.md). Where they overlap, those two are the
+> current truth and this one is the trail that led there — sections marked done in
+> §8 have been superseded by them.
+
 ---
 
 ## 1. Goals and non-goals
@@ -334,30 +342,95 @@ had been eaten while that byte read 35. Cross-checking the dot count against
 tile. Dot state must be read from there, which is step 5's job and needs the
 probe's sampling window widened past work RAM.
 
-### 5.2 Maze
+### 5.2 Video RAM and the maze (step 5)
 
-A hardcoded 28-column × 31-row grid of `WALL` / `OPEN`, plus:
+The grid is **28 columns × 32 rows**, frozen as a constant because Pac-Man's maze
+is identical on every level. It was not hand-transcribed: it is generated from a
+live video RAM dump, and `maze.verify_against_vram` re-checks it against a running
+game once per run so a MAME upgrade or a different romset fails loudly instead of
+producing a policy that walks into walls.
 
-- The row-17 side tunnels, which **wrap** left↔right. `maze.py` handles this in
-  neighbour lookup so the policy never needs to special-case it.
-- The ghost house, marked as a distinct cell type so Pac-Man's legal moves
-  exclude its entrance.
+**Layout.** Video RAM is `0x4000`–`0x43FF`. The playfield is 28 × 36 = 1008 tiles,
+which does not divide the 1 KB evenly, so the hardware splits it: the main field
+is `0x4040`–`0x43BF` (28 × 32), with the top/bottom screen rows and the score text
+in the leftover 64-byte blocks. The main field is **column-major** — consecutive
+addresses walk *down* a column, and one tile sideways on screen moves the address
+by 32. That is the 90° hardware rotation showing through; holding one direction
+produced dot-eaten addresses exactly 32 bytes apart.
 
-Derived once at import: for each open tile, its open neighbours, and whether it
-is a **decision point** — more than two open neighbours, or a corner where
-continuing straight is impossible.
+**Tile codes**, identified by census of a fresh maze rather than assumed: dot
+`0x10` (appears exactly 240 times), energizer `0x14` (exactly 4), open floor
+`0x40`. Everything else is a wall glyph (`0xD0`–`0xFD`) or text. The ghost-house
+interior is wall glyphs, which is correct — Pac-Man cannot enter it.
+
+**The mapping**, fitted from data: every dot that vanished was correlated with
+Pac-Man's pixel position at that moment, giving
+
+    col = pac_x // 8 - 2        row = pac_y // 8
+    addr = 0x4040 + col * 32 + row
+
+34 of 34 in-play dot-eaten events matched with zero mismatches, and rendering the
+field under it produces Pac-Man's maze with 240 dots and 4 energizers in the right
+corners.
+
+**Validation at generation**, re-asserted by the tests: 294 walkable tiles, 240
+dots, 4 energizers at symmetric corners, and every walkable tile reachable from
+every other — zero orphans.
+
+**Dots are read, not counted.** Eating a dot writes a blank tile, so dot state
+comes from the tilemap. Sampling is on its own cadence and only for policies that
+declare the `dots` capability, because it costs a round trip.
+
+#### The inverted horizontal axis
+
+`maze.STEPS` records what pressing each direction does to `(col, row)`, and the
+horizontal entries are **inverted from what their names suggest**: `LEFT` moves
+Pac-Man to a *higher* column, `RIGHT` to a lower one. Pac-Man's monitor is rotated
+90° in hardware and MAME's ioport names are hardware labels, so "P1 Left" does not
+mean "towards lower video RAM columns".
+
+This is not cosmetic. With the intuitive signs, `legal_moves` reports a wall as
+open, Pac-Man stalls against it, and because a stalled Pac-Man never reaches a new
+tile a decision-point policy has nothing further to say — he stands there until a
+ghost arrives. It showed up as 1800-frame gaps between decisions and a score of
+170; fixing the axis took the same seed to 1530.
+
+The column axis stays aligned with the video RAM column index rather than the
+screen, so `vram.address_of` stays a straight index calculation and
+`verify_against_vram` stays a direct comparison. Policies never need to know which
+way is visually left; they choose among legal moves.
 
 ### 5.3 Decision points
 
-Python, not Lua, decides when the agent is consulted. A decision is requested
-when Pac-Man is **at a tile centre** on a tile that is a decision point, and the
-tile differs from the last one decided on. That last condition matters: without
-it, a few consecutive frames near the same centre produce duplicate decisions
-for one intersection.
+Python, not Lua, decides when the agent is consulted — and the *policy*, not the
+play loop, decides whether it has anything to say. `Agent.decide` is called every
+frame and returns `None` to leave the held direction alone, which is what lets a
+fixed-cadence policy and a decision-point policy share one loop.
 
-`legal_moves(tile, heading)` returns open directions excluding a straight
-reversal, unless reversing is the only option (dead ends, and the pocket by the
-ghost house).
+A tile is a decision point when it is a junction (more than two ways out), a
+corner (exactly two ways out that are not opposite, so carrying straight on is
+impossible), **or a dead end** (one way out). Dead ends matter: Pac-Man's two
+ghost-house alcoves at `(10, 18)` and `(17, 18)` are single-tile pockets, and a
+policy never consulted there holds its direction into the wall. That gives 66
+decision points.
+
+"Opposite" is compared on *directions*, not coordinates. Across the tunnel wrap,
+leaving column 0 lands on column 27, so a coordinate test reads the two tunnel
+mouths as corners and over-counts by two.
+
+Two conditions trigger a decision, and both are needed:
+
+- **Arrival** at a decision tile, tracked against the *previous frame's* tile.
+  Tracking "the last tile we decided on" instead silently suppresses every return
+  visit, and Pac-Man revisits junctions constantly — reversing out of a dead end
+  brings him straight back to the one he just left.
+- **A blocked heading**, wherever it happens. Pac-Man can leave a junction on a
+  heading that later runs into a wall, stop dead on a corridor tile, and wait
+  there forever for a policy that only speaks at junctions.
+
+`legal_moves(tile, heading)` returns open directions excluding a straight reversal,
+unless reversing is the only option — dead ends, where refusing it would wedge
+Pac-Man against a wall.
 
 ---
 
@@ -490,8 +563,14 @@ assumption.
    `score` 0x4E80 (bcd-le), `lives` 0x4E00, `pac_y`/`pac_x` 0x4D08/0x4D09.
    **Still open:** dots and game mode - see §5.1 for why, and note that dots need
    the video-RAM tilemap rather than a work-RAM counter.
-5. `maze.py` + `tests/test_maze.py`. No MAME involved; pure logic.
-6. `RandomAgent` + `Recorder`. Run 10 full 3-life episodes unattended.
+5. ~~`maze.py` + tests.~~ Done; see §5.2. The grid is generated from video RAM
+   rather than hand-written, and checked against the live game at runtime. The
+   tier-1 `random-intersection` policy — the one this document specifies — landed
+   with it and averages ~1940 points against the blind walk's ~713 over four
+   seeds.
+6. `Recorder` and the real episode state machine: three lives, death as a
+   within-episode event, score per life. **Blocked on decoding game state**, which
+   is what turns "ends at a frame budget" into "ends at game over".
 7. `summary.json` and a short look at the numbers.
 
 Phase 2 begins only after step 7 produces clean records.

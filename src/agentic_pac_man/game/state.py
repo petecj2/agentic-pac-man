@@ -1,0 +1,107 @@
+"""A decoded view of the game, which is what policies actually reason about.
+
+Agents never see the raw state packet. That packet is named bytes; this is tiles,
+headings, legal moves and a score. Decoding lives here so every policy shares one
+interpretation, and so the interpretation is unit-testable without an emulator.
+
+``tile`` is None whenever Pac-Man is not on the playfield - during the boot
+self-test, death and level transitions, position reads 0. Policies check
+:attr:`GameView.in_play` rather than acting on coordinates that mean nothing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import cached_property
+
+from ..mame.protocol import Direction, State
+from . import maze, memory_map
+
+Tile = tuple[int, int]
+
+
+@dataclass
+class GameView:
+    """What a policy is given. Built by :func:`view_of` once per frame.
+
+    Deliberately not ``slots=True``: the derived fields below are
+    ``cached_property``, which needs a ``__dict__`` to cache into. One view per
+    frame is nowhere near hot enough for slots to matter, and caching
+    ``legal_moves`` does matter - a policy reads it more than once per decision.
+    """
+
+    frame: int
+    #: The held direction Pac-Man is currently travelling, as last commanded.
+    heading: Direction = Direction.NONE
+    pixel: tuple[int, int] | None = None
+    tile: Tile | None = None
+    score: int | None = None
+    lives: int | None = None
+    #: Remaining dots and energizers, or None when not sampled this frame. Only
+    #: sampled for policies that declare the DOTS capability, because it costs a
+    #: round trip to read the tilemap.
+    dots: frozenset[Tile] | None = None
+    energizers: frozenset[Tile] | None = None
+    #: The raw packet, as an escape hatch for anything not decoded yet.
+    raw: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def in_play(self) -> bool:
+        """Whether Pac-Man is on the playfield and his position means something."""
+        return self.tile is not None
+
+    @cached_property
+    def at_decision_point(self) -> bool:
+        """Whether this tile is a junction or corner worth a decision."""
+        return self.tile is not None and maze.is_decision_point(self.tile)
+
+    @cached_property
+    def legal_moves(self) -> list[Direction]:
+        """Directions worth choosing here, reversal excluded unless forced."""
+        if self.tile is None:
+            return []
+        return maze.legal_moves(self.tile, self.heading)
+
+    @cached_property
+    def open_directions(self) -> list[Direction]:
+        """Every non-wall direction, reversal included."""
+        return [] if self.tile is None else maze.open_directions(self.tile)
+
+    @property
+    def dots_left(self) -> int | None:
+        return None if self.dots is None else len(self.dots)
+
+
+def view_of(
+    state: State,
+    heading: Direction = Direction.NONE,
+    dots: frozenset[Tile] | None = None,
+    energizers: frozenset[Tile] | None = None,
+) -> GameView:
+    """Decode one state packet into a :class:`GameView`."""
+    by_addr = _by_address(state.raw)
+    pixel = memory_map.position(by_addr)
+    return GameView(
+        frame=state.frame,
+        heading=heading,
+        pixel=pixel,
+        tile=None if pixel is None else maze.tile_of_pixel(*pixel),
+        score=memory_map.score(by_addr),
+        lives=memory_map.lives(by_addr),
+        dots=dots,
+        energizers=energizers,
+        raw=dict(state.raw),
+    )
+
+
+def _by_address(raw: dict[str, int]) -> dict[int, int]:
+    """Re-key a packet's named bytes by address, for the memory_map decoders.
+
+    bridge.lua reports by name because the names come from memory_map in the first
+    place; the decoders take addresses so they also work on probe dumps.
+    """
+    return {
+        addr: raw[name]
+        for name, addr in memory_map.watch_addresses().items()
+        if name in raw
+    }

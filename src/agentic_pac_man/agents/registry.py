@@ -91,6 +91,7 @@ def _register_builtins() -> None:
     Imported lazily inside the function to keep the module import graph acyclic:
     the policies import from .base, and .base must not depend on the registry.
     """
+    from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
     register(
@@ -106,20 +107,22 @@ def _register_builtins() -> None:
         lambda seed: RandomWalkAgent(seed=seed),
     )
 
-    # The ladder ahead. Registered so it is visible and so each step has a
-    # concrete definition of done, rather than only prose in DESIGN.md.
     register(
         AgentSpec(
             name="random-intersection",
             tier=1,
             summary=(
                 "The policy DESIGN.md specifies: at genuine decision points, choose "
-                "uniformly among legal moves, excluding reversal unless forced."
+                "uniformly among legal moves, excluding reversal unless forced. "
+                "Knows the maze; still blind to dots and ghosts."
             ),
             requires=frozenset({Capability.POSITION, Capability.MAZE}),
-            planned=True,
-        )
+        ),
+        lambda seed: RandomIntersectionAgent(seed=seed),
     )
+
+    # The ladder ahead. Registered so it is visible and so each step has a
+    # concrete definition of done, rather than only prose in DESIGN.md.
     register(
         AgentSpec(
             name="dot-seeker",

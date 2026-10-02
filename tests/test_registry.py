@@ -15,6 +15,19 @@ def test_random_walk_is_registered_and_runnable():
     assert spec.runnable
 
 
+def _rolls(agent, n: int = 30) -> list:
+    """Decisions from a fixed-cadence agent, skipping its None frames."""
+    from agentic_pac_man.game.state import GameView
+
+    out, frame = [], 0
+    while len(out) < n:
+        frame += 1
+        chosen = agent.decide(GameView(frame=frame))
+        if chosen is not None:
+            out.append(chosen)
+    return out
+
+
 def test_create_returns_a_fresh_agent_each_time():
     """Agents must not carry state between episodes, or runs correlate."""
     a = registry.create("random-walk", seed=5)
@@ -22,19 +35,13 @@ def test_create_returns_a_fresh_agent_each_time():
     assert a is not b
     assert isinstance(a, Agent)
     # Same seed, so the two independent agents agree step for step.
-    from agentic_pac_man.mame.protocol import State
-
-    state = State(frame=0, raw={})
-    assert [a.decide(state) for _ in range(20)] == [b.decide(state) for _ in range(20)]
+    assert _rolls(a) == _rolls(b)
 
 
 def test_seed_reaches_the_agent():
-    a = registry.create("random-walk", seed=1)
-    b = registry.create("random-walk", seed=2)
-    from agentic_pac_man.mame.protocol import State
-
-    state = State(frame=0, raw={})
-    assert [a.decide(state) for _ in range(30)] != [b.decide(state) for _ in range(30)]
+    assert _rolls(registry.create("random-walk", seed=1)) != _rolls(
+        registry.create("random-walk", seed=2)
+    )
 
 
 def test_unknown_agent_names_the_registered_ones():
@@ -43,8 +50,16 @@ def test_unknown_agent_names_the_registered_ones():
     assert "random-walk" in str(info.value)
 
 
+def test_implemented_agents_are_runnable():
+    """Steps 4 and 5 made position, score, maze and dots available."""
+    for name in ("random-walk", "random-intersection"):
+        spec = registry.get(name)
+        assert not spec.planned
+        assert spec.runnable, spec.why_not()
+
+
 def test_planned_agents_are_listed_but_not_runnable():
-    for name in ("random-intersection", "dot-seeker", "ghost-aware", "llm"):
+    for name in ("dot-seeker", "ghost-aware", "llm"):
         spec = registry.get(name)
         assert spec.planned
         assert not spec.runnable
@@ -53,8 +68,8 @@ def test_planned_agents_are_listed_but_not_runnable():
 
 def test_creating_an_unavailable_agent_explains_why():
     with pytest.raises(registry.AgentUnavailable) as info:
-        registry.create("random-intersection", seed=1)
-    assert "random-intersection" in str(info.value)
+        registry.create("dot-seeker", seed=1)
+    assert "dot-seeker" in str(info.value)
 
 
 def test_tiers_increase_with_capability_requirements():
@@ -72,10 +87,12 @@ def test_every_unavailable_capability_has_a_reason():
             assert BLOCKED_BY[capability].strip()
 
 
-def test_step_4_capabilities_are_marked_available():
-    """Position and score were established by the probe, so they must be on."""
+def test_delivered_capabilities_are_marked_available():
+    """Step 4 gave position and score; step 5 gave maze and dots."""
     assert AVAILABLE[Capability.POSITION]
     assert AVAILABLE[Capability.SCORE]
+    assert AVAILABLE[Capability.MAZE]
+    assert AVAILABLE[Capability.DOTS]
 
 
 def test_missing_lists_only_unavailable_capabilities():
@@ -83,11 +100,11 @@ def test_missing_lists_only_unavailable_capabilities():
         name="probe-test",
         tier=9,
         summary="fixture",
-        requires=frozenset({Capability.POSITION, Capability.MAZE}),
+        requires=frozenset({Capability.POSITION, Capability.MODE}),
     )
-    assert spec.missing == [Capability.MAZE]
+    assert spec.missing == [Capability.MODE]
     assert not spec.runnable
-    assert "step 5" in spec.why_not()
+    assert "step 6" in spec.why_not()
 
 
 def test_runnable_names_are_a_subset_of_all_names():
@@ -109,6 +126,8 @@ def test_non_planned_agent_without_factory_is_refused():
 def test_format_table_shows_status_and_blockers():
     table = registry.format_table()
     assert "random-walk" in table
+    assert "random-intersection" in table
     assert "ready" in table
     assert "unavailable" in table
-    assert "step 5" in table
+    # The blocker text names the build step that would unblock it.
+    assert "step 6" in table or "Phase 2" in table

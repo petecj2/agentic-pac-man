@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import random
 
-from ..mame.protocol import Direction, State
+from ..game.state import GameView
+from ..mame.protocol import Direction
 
 #: The four real headings. Direction.NONE is not a choice an agent makes.
 MOVES = (Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT)
@@ -36,14 +37,22 @@ class RandomWalkAgent:
     of its time oscillating in place rather than covering the maze.
     """
 
-    def __init__(self, seed: int = 1337, avoid_reversal: bool = True) -> None:
+    def __init__(
+        self, seed: int = 1337, avoid_reversal: bool = True, decide_every: int = 10
+    ) -> None:
         self.name = "random-walk"
         self.seed = seed
         self.avoid_reversal = avoid_reversal
+        #: Frames between re-rolls. A Pac-Man tile is 8px and Pac-Man covers
+        #: roughly 0.8px per frame, so ~10 frames is about one tile.
+        self.decide_every = decide_every
         self.rng = random.Random(seed)
         self.last = Direction.NONE
 
-    def decide(self, state: State) -> Direction:
+    def decide(self, view: GameView) -> Direction | None:
+        """Re-roll on a fixed frame cadence, ignoring everything about the game."""
+        if view.frame % self.decide_every:
+            return None
         choices = list(MOVES)
         if self.avoid_reversal and self.last is not Direction.NONE:
             without_reversal = [d for d in choices if d is not self.last.opposite]

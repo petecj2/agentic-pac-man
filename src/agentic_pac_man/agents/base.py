@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
-from ..mame.protocol import Direction, State
+from ..game.state import GameView
+from ..mame.protocol import Direction
 
 
 class Capability(StrEnum):
@@ -28,7 +29,7 @@ class Capability(StrEnum):
     policy depending on it can work, and the build step that establishes it.
     """
 
-    #: Pac-Man's pixel position. Established in step 4.
+    #: Pac-Man's pixel position, and the tile it falls in. Established in step 4.
     POSITION = "position"
     #: Score and lives, decoded from verified addresses. Step 4.
     SCORE = "score"
@@ -47,16 +48,14 @@ class Capability(StrEnum):
 AVAILABLE: dict[Capability, bool] = {
     Capability.POSITION: True,   # step 4: 0x4D08/0x4D09, chosen
     Capability.SCORE: True,      # step 4: 0x4E80 bcd-le, lives 0x4E00
-    Capability.MAZE: False,      # step 5
-    Capability.DOTS: False,      # step 5: needs the video-RAM tilemap
+    Capability.MAZE: True,       # step 5: frozen grid derived from video RAM
+    Capability.DOTS: True,       # step 5: read from the video-RAM tilemap
     Capability.MODE: False,      # step 6
     Capability.GHOSTS: False,    # Phase 2
 }
 
 #: Why a capability is missing, shown when an agent cannot run.
 BLOCKED_BY: dict[Capability, str] = {
-    Capability.MAZE: "step 5: the static maze grid is not written yet",
-    Capability.DOTS: "step 5: dots live in video RAM and the probe does not sample it yet",
     Capability.MODE: "step 6: game-state values are not decoded yet",
     Capability.GHOSTS: "Phase 2: ghost addresses have not been probed",
 }
@@ -64,11 +63,18 @@ BLOCKED_BY: dict[Capability, str] = {
 
 @runtime_checkable
 class Agent(Protocol):
-    """A policy. ``decide`` takes the whole state; a simple agent ignores most."""
+    """A policy.
+
+    ``decide`` is called every frame and returns the direction to hold, or None to
+    leave the current one alone. Returning None is how a policy sets its own
+    cadence: the random walk re-rolls every N frames, an intersection-aware one
+    answers only at decision points. Putting that in the policy rather than the
+    play loop is what lets agents with different cadences share one loop.
+    """
 
     name: str
 
-    def decide(self, state: State) -> Direction: ...
+    def decide(self, view: GameView) -> Direction | None: ...
 
 
 @dataclass(frozen=True, slots=True)
