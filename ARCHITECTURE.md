@@ -451,6 +451,7 @@ src/agentic_pac_man/
   cli.py                         pacman-agent
   play.py                        the play loop and episode records
   probe.py                       RAM address identification (step 4)
+  runs.py                        run-directory naming, discovery and pruning
   mame/
     protocol.py                  newline-JSON wire format
     bridge.py                    one-client TCP server (Python listens)
@@ -463,7 +464,7 @@ src/agentic_pac_man/
     maze.py                      frozen maze grid + geometry
     state.py                     GameView: the decoded view policies see
   agents/                        see AGENT-LADDER.md
-tests/                           121 tests, no emulator required
+tests/                           155 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

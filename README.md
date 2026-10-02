@@ -76,7 +76,7 @@ mame puckman -rompath mame/roms -window
 
 ```bash
 uv sync
-uv run pytest                 # 121 tests, no MAME or ROM needed
+uv run pytest                 # 155 tests, no MAME or ROM needed
 uv run pacman-agent doctor    # confirms MAME, the ROM and bridge.lua
 ```
 
@@ -92,6 +92,7 @@ uv run pacman-agent doctor    # confirms MAME, the ROM and bridge.lua
 | `pacman-agent probe` | Identifies RAM addresses by behaviour, verified across runs. |
 | `pacman-agent handshake` | Proves the bridge round-trips and input reaches the game. |
 | `pacman-agent mock-handshake` | The same driver against a fake client — **no MAME needed.** |
+| `pacman-agent clean` | Prunes old run directories. Dry run unless `--yes`. |
 
 Pass `--port 0` to pick a free port and avoid colliding with another run. Artifacts —
 MAME's own log, decision records, findings — land in `runs/<timestamp>-<command>/`.
@@ -147,6 +148,29 @@ uv run pacman-agent handshake --port 0
 Coins up, holds one direction, and reports which RAM addresses moved. `--rom <set>`
 smoke-tests the transport against any romset you happen to have; game-level checks are
 reported but do not fail the run, since they are meaningless on other hardware.
+
+### Prune old runs
+
+Run artifacts accumulate quickly — a day's work left 28 directories — and nothing
+reads them back automatically.
+
+```bash
+uv run pacman-agent clean                      # dry run: keeps the 5 newest
+uv run pacman-agent clean --keep 10 --yes      # actually delete
+uv run pacman-agent clean --older-than 7 --yes # only runs over a week old
+uv run pacman-agent clean --all --yes          # everything unpinned
+```
+
+It is a **dry run unless you pass `--yes`**, since deleting is irreversible.
+`--keep` and `--older-than` compose as an intersection, so adding a filter can only
+ever delete less.
+
+To keep a run as a reference baseline, drop a `.keep` file in it — pinned runs
+survive every filter, including `--all`:
+
+```bash
+touch runs/2026-10-02T17-55-29-play/.keep
+```
 
 ### Without a ROM
 

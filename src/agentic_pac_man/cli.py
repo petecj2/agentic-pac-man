@@ -10,12 +10,12 @@ failure is the bridge and not an install.
     pacman-agent play             # coin up, press start, let a policy play
     pacman-agent probe            # step 4: find the RAM addresses empirically
     pacman-agent agents           # the capability ladder: what can run, what cannot
+    pacman-agent clean            # prune old run directories
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import json
 import sys
 from pathlib import Path
@@ -45,6 +45,15 @@ from .agents import registry
 from .agents.base import AVAILABLE, BLOCKED_BY, Capability
 from .mame.protocol import Direction
 from .play import PlayConfig, format_result, play_episode
+from .runs import (
+    KEEP_MARKER,
+    delete,
+    discover,
+    format_table,
+    human_size,
+    new_run_dir,
+    select,
+)
 from .probe import (
     WRAM_HI,
     WRAM_LO,
@@ -58,10 +67,7 @@ from .probe import (
 
 
 def _run_dir(tag: str) -> Path:
-    stamp = dt.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
-    path = RUNS_DIR / f"{stamp}-{tag}"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return new_run_dir(tag)
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -382,6 +388,52 @@ def cmd_agents(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_clean(args: argparse.Namespace) -> int:
+    """Prune old run directories.
+
+    Dry run unless --yes is passed: this deletes data irreversibly, and the
+    default for an irreversible action should be to show its work.
+    """
+    runs = discover()
+    if not runs:
+        print(f"no run directories in {RUNS_DIR}")
+        return 0
+
+    doomed = select(
+        runs,
+        keep=args.keep,
+        older_than_days=args.older_than,
+        everything=args.all,
+    )
+    doomed_names = {r.name for r in doomed}
+
+    print(format_table(runs, doomed_names))
+    print()
+
+    total = sum(r.size for r in runs)
+    freeable = sum(r.size for r in doomed)
+    pinned = sum(1 for r in runs if r.kept)
+    print(
+        f"{len(runs)} runs, {human_size(total)} total"
+        + (f", {pinned} pinned" if pinned else "")
+    )
+
+    if not doomed:
+        print("nothing to remove")
+        return 0
+
+    if not args.yes:
+        print(
+            f"\nwould remove {len(doomed)} runs, freeing {human_size(freeable)}"
+            f"\nre-run with --yes to do it"
+        )
+        return 0
+
+    removed, freed = delete(doomed)
+    print(f"\nremoved {removed} runs, freed {human_size(freed)}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pacman-agent", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -456,6 +508,25 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "agents", help="list policies and what each one needs"
     ).set_defaults(func=cmd_agents)
+
+    clean_p = sub.add_parser("clean", help="prune old run directories")
+    clean_p.add_argument(
+        "--keep", type=int, default=5,
+        help="keep the N most recent runs (default 5)",
+    )
+    clean_p.add_argument(
+        "--older-than", type=float, default=None, metavar="DAYS",
+        help="only remove runs older than this, combined with --keep",
+    )
+    clean_p.add_argument(
+        "--all", action="store_true",
+        help=f"remove every run except those pinned with a {KEEP_MARKER} file",
+    )
+    clean_p.add_argument(
+        "--yes", action="store_true",
+        help="actually delete; without it this is a dry run",
+    )
+    clean_p.set_defaults(func=cmd_clean)
 
     return parser
 
