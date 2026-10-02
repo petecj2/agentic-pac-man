@@ -61,20 +61,93 @@ BLOCKED_BY: dict[Capability, str] = {
 }
 
 
+class Instruction(StrEnum):
+    """The six replies an agent may give. This is the protocol.
+
+    ``HOLD`` and ``RELEASE`` are distinct and both needed: holding keeps Pac-Man
+    travelling as before, releasing lets go of every input. Encoding "hold" as a
+    returned ``None`` - which is how this started - does not survive serialisation
+    to a wire or a text completion, which is why it is a named member now.
+    """
+
+    UP = "UP"
+    DOWN = "DOWN"
+    LEFT = "LEFT"
+    RIGHT = "RIGHT"
+    #: Change nothing; bridge.lua keeps holding the last direction.
+    HOLD = "HOLD"
+    #: Let go of all four direction inputs.
+    RELEASE = "RELEASE"
+
+    @property
+    def is_movement(self) -> bool:
+        return self in _MOVEMENT
+
+    @property
+    def direction(self) -> Direction | None:
+        """The Direction to send, or None for HOLD (which sends nothing).
+
+        RELEASE maps to ``Direction.NONE``, which bridge.lua applies by holding no
+        direction field at all.
+        """
+        if self is Instruction.HOLD:
+            return None
+        if self is Instruction.RELEASE:
+            return Direction.NONE
+        return Direction(self.value)
+
+    @classmethod
+    def of(cls, direction: Direction) -> "Instruction":
+        """Coerce a bare Direction into an Instruction."""
+        return cls.RELEASE if direction is Direction.NONE else cls(direction.value)
+
+
+_MOVEMENT = frozenset(
+    {Instruction.UP, Instruction.DOWN, Instruction.LEFT, Instruction.RIGHT}
+)
+
+
+class Trigger(StrEnum):
+    """When the runner should bother asking an agent.
+
+    ``DECISION_POINT`` exists so an expensive agent does not have to implement
+    arrival detection itself purely to avoid being asked 8000 times. The logic it
+    replaces was three separate bugs when it lived inside a policy - see DESIGN
+    section 5.3 - so it belongs in one place every agent shares.
+    """
+
+    EVERY_FRAME = "every_frame"
+    DECISION_POINT = "decision_point"
+
+
+class OnFailure(StrEnum):
+    """What to do when an agent raises, or answers with something unusable."""
+
+    #: Keep the current direction. The safest default: Pac-Man carries on.
+    HOLD = "hold"
+    #: Substitute a uniformly random legal move, so the run keeps progressing.
+    RANDOM_LEGAL = "random_legal"
+    #: End the episode immediately.
+    ABORT = "abort"
+
+
 @runtime_checkable
 class Agent(Protocol):
-    """A policy.
+    """A policy: game state in, one of six instructions out.
 
-    ``decide`` is called every frame and returns the direction to hold, or None to
-    leave the current one alone. Returning None is how a policy sets its own
-    cadence: the random walk re-rolls every N frames, an intersection-aware one
-    answers only at decision points. Putting that in the policy rather than the
-    play loop is what lets agents with different cadences share one loop.
+    ``decide`` is called by the runner, not the play loop, and how often depends on
+    the spec's :class:`Trigger`. It should return an :class:`Instruction`; a bare
+    ``Direction`` or ``None`` is accepted and coerced, because a Python policy is
+    allowed to be lazy, but the protocol is the enum.
+
+    Implementations need not validate their own output. The runner rejects an
+    illegal or unparseable reply, records it as a violation, and applies the
+    configured failure policy.
     """
 
     name: str
 
-    def decide(self, view: GameView) -> Direction | None: ...
+    def decide(self, view: GameView) -> Instruction | Direction | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +163,24 @@ class AgentSpec:
     tier: int
     summary: str
     requires: frozenset[Capability] = field(default_factory=frozenset)
+    #: How often the runner asks this agent. Cheap policies can be asked every
+    #: frame; expensive ones should declare DECISION_POINT and be handed arrival
+    #: and blocked-heading detection for free.
+    trigger: Trigger = Trigger.EVERY_FRAME
+    #: Whether a movement into a wall should be *refused* rather than merely
+    #: counted.
+    #:
+    #: Off by default, because holding a direction into a wall is legitimate play:
+    #: Pac-Man buffers the desired heading and commits the turn the instant
+    #: geometry allows, so pre-turning into a wall is how a good player takes a
+    #: corner cleanly. Refusing it by default silently removed that from the
+    #: tier-0 baseline and improved its score, which is the opposite of what a
+    #: control should do.
+    #:
+    #: An agent standing *at* a decision point and choosing a wall is making a
+    #: real mistake, so a policy that claims to read the maze can opt in and have
+    #: the runner correct it.
+    strict_moves: bool = False
     #: Set when a policy is designed but not written yet, so `agents` can show the
     #: intended ladder rather than only what exists today.
     planned: bool = False

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from agentic_pac_man.agents.base import Agent
+from agentic_pac_man.agents.base import Agent, Instruction
 from agentic_pac_man.agents.random_walk import MOVES, RandomWalkAgent
 from agentic_pac_man.game.state import GameView
 from agentic_pac_man.mame.protocol import Direction
@@ -18,15 +18,15 @@ def _view(frame: int) -> GameView:
     return GameView(frame=frame)
 
 
-def _decisions(agent: RandomWalkAgent, n: int) -> list[Direction]:
-    """Collect ``n`` actual decisions, skipping the None frames in between."""
-    out = []
+def _moves(agent: RandomWalkAgent, n: int) -> list[Instruction]:
+    """Collect ``n`` movement instructions, skipping the HOLD frames between."""
+    out: list[Instruction] = []
     frame = 0
     while len(out) < n:
         frame += 1
-        chosen = agent.decide(_view(frame))
-        if chosen is not None:
-            out.append(chosen)
+        reply = agent.decide(_view(frame))
+        if reply is not Instruction.HOLD:
+            out.append(reply)
     return out
 
 
@@ -34,54 +34,64 @@ def test_satisfies_the_agent_protocol():
     assert isinstance(RandomWalkAgent(), Agent)
 
 
-def test_returns_none_between_rolls():
-    """Returning None is how a policy declines to change the held direction."""
+def test_holds_between_rolls():
+    """HOLD is the explicit 'change nothing' reply, not an absent return value."""
     agent = RandomWalkAgent(seed=1, decide_every=CADENCE)
     for frame in range(1, CADENCE):
-        assert agent.decide(_view(frame)) is None, frame
-    assert agent.decide(_view(CADENCE)) is not None
+        assert agent.decide(_view(frame)) is Instruction.HOLD, frame
+    assert agent.decide(_view(CADENCE)).is_movement
 
 
-def test_decides_on_its_own_cadence():
+def test_keeps_its_own_cadence():
+    """Tier 0's rhythm is the policy, not a concession to cost, so it is in here."""
     agent = RandomWalkAgent(seed=1, decide_every=CADENCE)
-    decided = [f for f in range(1, 101) if agent.decide(_view(f)) is not None]
-    assert decided == list(range(CADENCE, 101, CADENCE))
+    moved = [f for f in range(1, 101) if agent.decide(_view(f)).is_movement]
+    assert moved == list(range(CADENCE, 101, CADENCE))
+
+
+def test_only_ever_returns_instructions():
+    agent = RandomWalkAgent(seed=7)
+    for frame in range(1, 200):
+        assert isinstance(agent.decide(_view(frame)), Instruction)
 
 
 def test_same_seed_is_reproducible():
     """Runs have to be replayable, so the seed must fully determine the walk."""
-    a = _decisions(RandomWalkAgent(seed=99), 50)
-    b = _decisions(RandomWalkAgent(seed=99), 50)
-    assert a == b
+    assert _moves(RandomWalkAgent(seed=99), 50) == _moves(RandomWalkAgent(seed=99), 50)
 
 
 def test_different_seeds_diverge():
-    assert _decisions(RandomWalkAgent(seed=1), 50) != _decisions(RandomWalkAgent(seed=2), 50)
+    assert _moves(RandomWalkAgent(seed=1), 50) != _moves(RandomWalkAgent(seed=2), 50)
 
 
-def test_decisions_are_always_real_directions():
-    assert all(d in MOVES for d in _decisions(RandomWalkAgent(seed=7), 200))
+def test_never_releases_or_holds_as_a_movement():
+    moves = _moves(RandomWalkAgent(seed=7), 200)
+    assert Instruction.RELEASE not in moves
+    assert all(m.is_movement for m in moves)
 
 
 def test_avoids_immediate_reversal_by_default():
     """A reversal undoes the previous decision; the walk would just oscillate."""
-    chosen = _decisions(RandomWalkAgent(seed=11, avoid_reversal=True), 400)
-    for i, (prev, nxt) in enumerate(zip(chosen, chosen[1:])):
-        assert nxt is not prev.opposite, f"reversed at step {i}"
+    moves = _moves(RandomWalkAgent(seed=11, avoid_reversal=True), 400)
+    for i, (prev, nxt) in enumerate(zip(moves, moves[1:])):
+        assert nxt.direction is not prev.direction.opposite, f"reversed at step {i}"
 
 
 def test_allow_reversal_does_reverse():
-    chosen = _decisions(RandomWalkAgent(seed=11, avoid_reversal=False), 400)
-    assert any(nxt is prev.opposite for prev, nxt in zip(chosen, chosen[1:]))
+    moves = _moves(RandomWalkAgent(seed=11, avoid_reversal=False), 400)
+    assert any(
+        nxt.direction is prev.direction.opposite for prev, nxt in zip(moves, moves[1:])
+    )
 
 
 def test_covers_all_four_directions():
-    assert set(_decisions(RandomWalkAgent(seed=3), 400)) == set(MOVES)
+    seen = {m.direction for m in _moves(RandomWalkAgent(seed=3), 400)}
+    assert seen == set(MOVES)
 
 
 def test_roughly_uniform():
     """Not a strict statistical test - just catches a direction being starved."""
-    seen = Counter(_decisions(RandomWalkAgent(seed=5), 2000))
+    seen = Counter(m.direction for m in _moves(RandomWalkAgent(seed=5), 2000))
     for direction in MOVES:
         # Reversal exclusion biases away from exact uniformity, so the bound is
         # deliberately loose.

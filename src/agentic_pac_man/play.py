@@ -23,7 +23,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .agents.base import Agent
+from .agents.base import Agent, AgentSpec, Instruction, OnFailure
+from .agents.runner import AgentRunner, Step
 from .game import maze, vram
 from .game.state import GameView, view_of
 from .mame import protocol
@@ -78,6 +79,8 @@ class EpisodeResult:
     #: explanation for a Lua-side shutdown - a wait timeout logs here and then
     #: closes the socket, which Python sees only as "connection closed".
     lua_logs: list[str] = field(default_factory=list)
+    #: Timing, violations and failure counts from the agent boundary.
+    runner: dict = field(default_factory=dict)
     direction_counts: dict[str, int] = field(default_factory=dict)
     raw_changes: dict[str, int] = field(default_factory=dict)
     raw_final: dict[str, int] = field(default_factory=dict)
@@ -98,6 +101,7 @@ class EpisodeResult:
             "frames_off_field": self.frames_off_field,
             "decision_tiles_seen": self.decision_tiles_seen,
             "lua_logs": self.lua_logs,
+            "runner": self.runner,
             "direction_counts": self.direction_counts,
             "raw_changes": self.raw_changes,
             "raw_final": self.raw_final,
@@ -116,8 +120,10 @@ def play_episode(
     cfg: PlayConfig,
     episode: int,
     jsonl_path: Path,
+    spec: AgentSpec | None = None,
     wants_dots: bool = False,
     verify_maze: bool = False,
+    on_failure: OnFailure = OnFailure.HOLD,
 ) -> EpisodeResult:
     """Drive one episode, writing one JSON line per decision.
 
@@ -128,6 +134,11 @@ def play_episode(
     """
     seed = getattr(agent, "seed", -1)
     result = EpisodeResult(episode=episode, agent=agent.name, seed=seed)
+    if spec is None:
+        from .agents import registry
+
+        spec = registry.get(agent.name)
+    runner = AgentRunner(agent, spec, on_failure=on_failure, seed=seed)
 
     try:
         hello = server.wait_for_hello(timeout=cfg.step_timeout)
@@ -221,14 +232,14 @@ def play_episode(
             if state.frame >= cfg.max_frames:
                 break
 
-            packet = _next_packet(view, agent, cfg)
-            if packet.get("dir"):
-                held = Direction(packet["dir"])
+            packet, step = _next_packet(view, runner, cfg)
+            if step is not None and step.changes_input:
+                held = step.direction or Direction.NONE
                 result.decisions += 1
                 result.direction_counts[held.value] = (
                     result.direction_counts.get(held.value, 0) + 1
                 )
-                log.write(json.dumps(_decision_record(result, view, held)) + "\n")
+                log.write(json.dumps(_decision_record(result, view, step)) + "\n")
 
             try:
                 server.send(packet)
@@ -236,9 +247,17 @@ def play_episode(
                 result.error = f"{type(exc).__name__}: {exc}"
                 break
 
+            if step is not None and step.abort:
+                result.error = (
+                    f"agent aborted: {step.violation} "
+                    f"(after {runner.stats.total_violations} violations)"
+                )
+                break
+
     result.decision_tiles_seen = len(seen_decision_tiles)
     result.raw_final = dict(prev_raw)
     result.lua_logs = [f"[{log.level}] {log.msg}" for log in server.drain_logs()]
+    result.runner = runner.stats.to_json()
     try:
         server.send(protocol.quit_())
     except Exception:
@@ -246,22 +265,32 @@ def play_episode(
     return result
 
 
-def _next_packet(view: GameView, agent: Agent, cfg: PlayConfig) -> dict:
-    """Boot schedule first, then hand control to the agent."""
+def _next_packet(
+    view: GameView, runner: AgentRunner, cfg: PlayConfig
+) -> tuple[dict, Step | None]:
+    """Boot schedule first, then hand control to the runner.
+
+    Returns the packet and the Step that produced it, so the caller can record
+    latency and violations. The Step is None during the boot schedule, when no
+    policy was consulted at all.
+    """
     if view.frame == cfg.coin_at_frame:
-        return protocol.coin()
+        return protocol.coin(), None
     if view.frame == cfg.start_at_frame:
-        return protocol.start()
-    if view.frame > cfg.start_at_frame:
-        chosen = agent.decide(view)
-        if chosen is not None:
-            return protocol.action(chosen)
-    # bridge.lua keeps holding the last direction, so a noop is genuinely a no-op
-    # rather than a release.
-    return protocol.noop()
+        return protocol.start(), None
+    if view.frame <= cfg.start_at_frame:
+        return protocol.noop(), None
+
+    step = runner.step(view)
+    direction = step.direction
+    if direction is None:
+        # HOLD. bridge.lua keeps holding the last direction, so a noop is
+        # genuinely a no-op rather than a release.
+        return protocol.noop(), step
+    return protocol.action(direction), step
 
 
-def _decision_record(result: EpisodeResult, view: GameView, chosen: Direction) -> dict:
+def _decision_record(result: EpisodeResult, view: GameView, step: Step) -> dict:
     """One decision, with the context that made it a choice.
 
     ``legal`` and ``at_decision_point`` are what distinguish a real decision from
@@ -277,8 +306,11 @@ def _decision_record(result: EpisodeResult, view: GameView, chosen: Direction) -
         "heading_in": view.heading.value,
         "at_decision_point": view.at_decision_point,
         "legal": [d.value for d in view.legal_moves],
-        "chosen": chosen.value,
+        "chosen": step.instruction.value,
         "policy": result.agent,
+        "latency_s": round(step.latency, 6),
+        "violation": step.violation,
+        "substituted": step.substituted,
         "score": view.score,
         "lives": view.lives,
         "dots_left": view.dots_left,
@@ -321,6 +353,25 @@ def format_result(result: EpisodeResult) -> str:
         lines.append(
             "  RAM moved  " + ", ".join(f"{name}:{n}" for name, n in movers[:6])
         )
+    runner = result.runner
+    if runner:
+        p50 = runner["latency_s"]["p50"]
+        p95 = runner["latency_s"]["p95"]
+        lines.append(
+            f"  decide()   {runner['invocations']} calls"
+            + (f", p50 {p50 * 1000:.2f}ms, p95 {p95 * 1000:.2f}ms" if p50 is not None else "")
+        )
+        if runner["illegal_moves"]:
+            lines.append(
+                f"  wall moves {runner['illegal_moves']} "
+                f"(pre-turns, or misreads if the agent claims to read the maze)"
+            )
+        if runner["violations"] or runner["exceptions"]:
+            detail = ", ".join(f"{k}:{v}" for k, v in sorted(runner["violations"].items()))
+            lines.append(
+                f"  violations {sum(runner['violations'].values())}"
+                f" ({detail}), {runner['substitutions']} substituted"
+            )
     if result.lua_logs:
         lines.append("  lua said   " + "; ".join(result.lua_logs))
     if result.error:

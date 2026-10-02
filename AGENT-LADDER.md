@@ -39,19 +39,59 @@ capability on is how a build step unlocks the policies waiting for it.
 
 ## 2. The protocol
 
+**Game state in, one of six instructions out.** That is the whole contract.
+
 ```python
 class Agent(Protocol):
     name: str
-    def decide(self, view: GameView) -> Direction | None: ...
+    def decide(self, view: GameView) -> Instruction: ...
 ```
 
-`decide` is called **every frame** and returns the direction to hold, or `None` to
-leave the current one alone.
+| Instruction | Meaning |
+|---|---|
+| `UP` `DOWN` `LEFT` `RIGHT` | hold that direction |
+| `HOLD` | change nothing; keep travelling as before |
+| `RELEASE` | let go of all inputs |
 
-Returning `None` is how a policy sets its own cadence. The tier-0 walk re-rolls every
-10 frames; the tier-1 policy answers only at decision points. Putting cadence in the
-policy rather than the play loop is what lets agents with completely different rhythms
-share one loop.
+`HOLD` is a named member rather than a returned `None` because the contract has to
+survive serialisation — to a socket, or to a model's text completion. A bare
+`Direction` or `None` is still accepted and coerced, since a Python policy is allowed
+to be lazy, but the protocol is the enum.
+
+### What a policy does *not* have to do
+
+An `AgentRunner` sits between the play loop and the policy and owns everything that
+should not be every agent's problem:
+
+| The runner handles | So a policy never has to |
+|---|---|
+| **When to ask** — `Trigger.EVERY_FRAME` or `DECISION_POINT` | implement arrival detection just to avoid being asked 8000 times |
+| **Coercion** — `None`, `Direction`, `Instruction`, or an exact string | normalise its own output |
+| **Validation** — unparseable replies, wrong types, wall moves | check its own legality |
+| **Failures** — exceptions caught, `hold` / `random-legal` / `abort`, with a consecutive-failure limit | survive its own timeouts |
+| **Timing** — per-call latency, percentiles in the summary | instrument itself |
+
+`Trigger.DECISION_POINT` is the one that matters most. It fires on **arrival** at a
+junction, corner or dead end, and whenever the **held heading is blocked**. That logic
+was three separate bugs when it lived inside `random-intersection` (see §5); as a
+trigger it is written once and every agent inherits it — including a model-backed one,
+which gets asked ~185 times per run instead of 8000.
+
+### Wall moves are counted, not refused
+
+Holding a direction into a wall is **legitimate play**: Pac-Man buffers the desired
+heading and commits the turn the instant geometry allows, so pre-turning into a wall
+is how a corner gets taken cleanly. The runner therefore counts wall moves but passes
+them through.
+
+Refusing them by default was a mistake worth recording: it silently removed
+pre-turning from the tier-0 baseline and *improved* its score from 570 to 1120, which
+is the opposite of what a control should do.
+
+A policy that claims to read the maze can set `strict_moves=True` and have the runner
+correct it instead — for such an agent, choosing a wall at a junction is a genuine
+misread. Tier 1 opts in; tier 0 does not, and its wall-move rate (249 of 719 moves,
+35%) is a useful measure of exactly how blind it is.
 
 ### What a policy is given
 
@@ -79,12 +119,12 @@ happens in the two dead ends, where refusing it would wedge Pac-Man against a wa
 ## 3. The ladder
 
 ```
-agent                tier  status        requires
-random-walk           0    ready         nothing
-random-intersection   1    ready         maze, position
-dot-seeker            2    unavailable   dots, maze, position
-ghost-aware           3    unavailable   dots, ghosts, maze, position
-llm                   4    unavailable   dots, ghosts, maze, mode, position, score
+agent                tier  status        asked           requires
+random-walk           0    ready         every_frame     nothing
+random-intersection   1    ready         decision_point  maze, position
+dot-seeker            2    unavailable   decision_point  dots, maze, position
+ghost-aware           3    unavailable   decision_point  dots, ghosts, maze, position
+llm                   4    unavailable   decision_point  dots, ghosts, maze, mode, position, score
 ```
 
 Planned policies are registered too, with `planned=True` and no factory, so the
@@ -100,6 +140,8 @@ Four seeds, 8000 frames each, `--max-frames 8000`:
 | Sees | nothing | the maze |
 | Decides | every 10 frames | on arrival at a junction/corner/dead end, and whenever its heading is blocked |
 | Decisions per run | ~720 | ~185 |
+| `decide()` calls | 7199 | **188** |
+| Moves into walls | 249 (35%) | 0 |
 | Scores | 570, 860, 710 | 1530, 2080, 1670, 2490 |
 | **Mean** | **~713** | **~1940** |
 
@@ -137,37 +179,27 @@ uniformly among legal moves. The first rung that knows the maze exists. Still bl
 dots and ghosts — it is a baseline, not an attempt to play well — but every move is a
 real choice between real options, which makes its records meaningful as eval data.
 
-Three details matter, and all three are about **when** to decide rather than what to
-choose. Each was a bug first.
+The policy itself is now two lines — pick uniformly from `view.legal_moves` — because
+the hard part was never the choice. It was deciding **when** to decide, and that is
+three rules, each of which was a bug first, now living in the runner where every agent
+gets them:
 
-### Decide once per *arrival*, not once per tile
+**Decide once per *arrival*, not once per tile.** Pac-Man sits on a decision tile for
+several consecutive frames, so answering every frame would log a dozen decisions for
+one junction. But the guard has to compare against the **previous frame's** tile, not
+"the last tile we decided on" — the latter silently suppresses every *return* visit,
+and Pac-Man revisits junctions constantly. Reversing out of a dead end brings him
+straight back to the one he just left.
 
-Pac-Man sits on a decision tile for several consecutive frames, so answering every
-frame would log a dozen decisions for one junction and re-roll the direction while
-crossing it.
+**Never decide off the playfield.** During the boot self-test, death and level
+transitions, position reads 0 and there is no meaningful tile. Acting on it is acting
+on noise, and leaving the field has to reset arrival tracking so the first decision
+after respawning is not suppressed.
 
-But the guard has to be "did we just arrive here", tracked against the **previous
-frame's** tile — not "is this the last tile we decided on". The latter silently
-suppresses every *return* visit, and Pac-Man revisits junctions constantly: reversing
-out of a dead end brings him straight back to the one he just left, and he would then
-sail through it holding a stale direction.
-
-### Never decide off the playfield
-
-During the boot self-test, death and level transitions, position reads 0 and there is
-no meaningful tile. The agent returns `None` rather than acting on noise — and clears
-its arrival tracker, so the first decision after respawning is not suppressed by
-having happened to respawn where it last decided.
-
-### Speak up when the held direction is blocked
-
-Pac-Man can leave a junction on a heading that later runs into a wall — he overshoots
-a turn, or the chosen direction was never takeable. He then stops dead on a corridor
-tile, where a decision-point-only policy has nothing to say, and stands there until a
-ghost arrives.
-
-So a blocked heading is itself a reason to decide, wherever it happens. Without this,
-one run showed 1806-frame gaps between decisions.
+**Speak up when the held direction is blocked.** Pac-Man can leave a junction on a
+heading that later runs into a wall, stop dead on a corridor tile, and wait there for
+a policy that only speaks at junctions. Without this, one run showed 1806-frame gaps
+between decisions.
 
 ---
 
@@ -218,6 +250,8 @@ register(
         tier=2,
         summary="What it sees and how it chooses.",
         requires=frozenset({Capability.POSITION, Capability.MAZE, Capability.DOTS}),
+        trigger=Trigger.DECISION_POINT,   # expensive? declare this
+        strict_moves=True,                # reads the maze? let the runner check
     ),
     lambda seed: MyPolicy(seed=seed),
 )
@@ -237,8 +271,12 @@ blocking what.
 
 - **Seeded RNG, stored on the agent.** Runs have to be replayable; the seed goes into
   every episode record.
-- **Return `None` liberally.** It is cheaper and clearer than tracking cadence in the
-  loop.
+- **Return `Instruction.HOLD` liberally.** Better still, declare
+  `Trigger.DECISION_POINT` and stop being asked at all.
+- **Do not validate your own output.** The runner records and, under
+  `strict_moves`, corrects. Duplicating that hides the quality signal.
+- **Do not catch your own exceptions.** The runner counts them and applies the
+  configured failure policy; swallowing them makes a broken agent look healthy.
 - **Check `view.in_play` before touching `view.tile`.** It is `None` more often than
   you would think — about 16% of frames in a typical run, which is death and respawn.
 - **Test against the real maze.** `maze.all_decision_points()` and friends are
@@ -255,11 +293,23 @@ One JSON line per decision, in `runs/<id>/episode_NNN.jsonl`:
 {"record": "decision", "decision": 3, "frame": 1114, "tile": [9, 24],
  "pixel": [95, 196], "heading_in": "RIGHT", "at_decision_point": true,
  "legal": ["DOWN", "RIGHT"], "chosen": "DOWN", "policy": "random-intersection",
+ "latency_s": 2.2e-05, "violation": null, "substituted": false,
  "score": 50, "lives": 3, "dots_left": null}
 ```
 
 `legal` and `at_decision_point` are what distinguish a real decision from a blind
-re-roll, and are what make these records usable for comparing policies later.
+re-roll. `latency_s`, `violation` and `substituted` come from the runner and are what
+will make a model-backed agent diagnosable.
+
+`summary.json` carries the aggregate per episode:
+
+```json
+"runner": {"invocations": 188, "instructions": {"UP": 52, "DOWN": 34, ...},
+           "violations": {}, "substitutions": 0, "exceptions": 0,
+           "illegal_moves": 0,
+           "latency_s": {"p50": 1.7e-05, "p95": 2.6e-05, "max": 3.6e-05,
+                         "total": 0.0032}}
+```
 
 **Not yet recorded: the outcome of each movement.** DESIGN §7 specifies a two-stage
 record — open a decision, close it at the next terminating event with what happened

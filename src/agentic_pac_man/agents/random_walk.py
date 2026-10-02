@@ -23,6 +23,7 @@ import random
 
 from ..game.state import GameView
 from ..mame.protocol import Direction
+from .base import Instruction
 
 #: The four real headings. Direction.NONE is not a choice an agent makes.
 MOVES = (Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT)
@@ -49,10 +50,14 @@ class RandomWalkAgent:
         self.rng = random.Random(seed)
         self.last = Direction.NONE
 
-    def decide(self, view: GameView) -> Direction | None:
-        """Re-roll on a fixed frame cadence, ignoring everything about the game."""
+    def decide(self, view: GameView) -> Instruction:
+        """Re-roll on a fixed frame cadence, ignoring everything about the game.
+
+        Keeps its own cadence rather than declaring a trigger: a fixed frame
+        interval is the policy here, not a concession to cost.
+        """
         if view.frame % self.decide_every:
-            return None
+            return Instruction.HOLD
         choices = list(MOVES)
         if self.avoid_reversal and self.last is not Direction.NONE:
             without_reversal = [d for d in choices if d is not self.last.opposite]
@@ -61,4 +66,4 @@ class RandomWalkAgent:
             choices = without_reversal or choices
         chosen = self.rng.choice(choices)
         self.last = chosen
-        return chosen
+        return Instruction.of(chosen)

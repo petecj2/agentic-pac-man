@@ -416,8 +416,10 @@ no policy special-cases it.
              send read_range(0x4040, 0x43BF) → recv_peek → dots set
  7. Py    view_of(state) → GameView             pixels → tile, BCD → score,
                                                 tile → decision point, legal moves
- 8. Py    Agent.decide(view) → Direction | None
- 9. Py    send {"type":"action","dir":"UP"}     or a noop
+ 8. Py    AgentRunner.step(view)                trigger? → Agent.decide(view)
+                                                coerce, validate, time, handle failure
+                                                → one of six Instructions
+ 9. Py    send {"type":"action","dir":"UP"}     or a noop for HOLD
 10. Py    append a decision record to episode_NNN.jsonl   (if a direction was chosen)
 11. Lua   parse, set held_dir, unblock
 12. Lua   apply_inputs()                        in place for the next frame
@@ -463,8 +465,11 @@ src/agentic_pac_man/
     vram.py                      video RAM layout, tile codes, dot reading
     maze.py                      frozen maze grid + geometry
     state.py                     GameView: the decoded view policies see
-  agents/                        see AGENT-LADDER.md
-tests/                           155 tests, no emulator required
+  agents/
+    base.py                      Instruction, Trigger, Capability, AgentSpec
+    runner.py                    the agent boundary: triggers, validation, timing
+    ...                          see AGENT-LADDER.md
+tests/                           194 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

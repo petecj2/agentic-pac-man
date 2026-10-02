@@ -618,8 +618,106 @@ never correctness.
 ## 11. CLI
 
 ```
-pacman-agent play --agent random --episodes 10 --seed 1337
-pacman-agent play --agent llm --model qwen3-coder:30b --episodes 3
-pacman-agent probe                  # tools/ram_probe.py, interactive
-pacman-agent summarize runs/<id>
+pacman-agent doctor                 # prerequisites
+pacman-agent agents                 # the capability ladder
+pacman-agent play --agent random-intersection --episodes 3 --seed 1337
+pacman-agent probe --repeats 3      # identify RAM addresses by behaviour
+pacman-agent handshake              # bridge smoke test
+pacman-agent mock-handshake         # the same, with no emulator
+pacman-agent clean --keep 5 --yes   # prune run directories
 ```
+
+
+---
+
+## 12. The agent boundary
+
+The goal this section serves: **any agent, plugged in, speaking one protocol —
+game state in, one of six instructions out.** The loop and the decoded view already
+work; what follows is the plumbing still missing between here and there.
+
+### 12.1 The contract
+
+Six instructions, and no more:
+
+| Instruction | Meaning |
+|---|---|
+| `UP` / `DOWN` / `LEFT` / `RIGHT` | hold that direction |
+| `HOLD` | change nothing; keep travelling as before |
+| `RELEASE` | let go of all inputs |
+
+Today that is expressed as `decide(view) -> Direction | None`, where `None` means
+hold and `Direction.NONE` means release. Two problems with it as a *protocol*:
+the meaning of "hold" is encoded in the absence of a return value, which does not
+survive serialisation to a wire or a text completion; and `Direction.NONE` has
+never actually been returned by any policy, so the release path is untested.
+
+So the contract becomes a single `Instruction` enum. The validation layer below
+still accepts `None` and a bare `Direction` and coerces them, because a Python
+policy should be allowed to be lazy — but the *protocol* is the enum.
+
+### 12.2 What is missing
+
+| # | Gap | Why it matters |
+|---|---|---|
+| A | Six instructions live in two type channels | A plugin contract should not encode meaning in "returned `None`" |
+| B | No validation of agent output | Hand-written policies read `legal_moves` and are safe. A model will return a wall direction, or `"NORTH"`. Illegal-move *rate* is also a real quality metric |
+| C | No error isolation — `decide()` is unguarded | A model-backed agent raises routinely: timeouts, resets, parse failures. One exception currently kills the episode |
+| D | No timing | Latency is the number that decides whether a model is usable at all |
+| E | State is not serialisable (`frozenset`, no `to_dict`) | Any out-of-process agent needs a wire format; any model needs a text rendering |
+| F | Factories take only a seed | A model-backed agent needs model name, temperature, timeout, prompt variant |
+| G | `decide()` is called every frame — 8000 times for ~185 real decisions | Free in-process. But an expensive agent would have to implement decision-point detection *itself* purely to avoid being asked |
+| H | Capability gating is only partly enforced | `dots` is genuinely gated by `requires`; `score`, `lives` and `position` are populated regardless, which makes the declaration a lie |
+| I | No eval harness | Pluggable agents are only useful if you can tell which is better. Comparisons have so far been done by eye |
+| J | Episodes are fake; outcomes unrecorded | §7's substrate. Without it there is nothing to measure against |
+
+### 12.3 Order of work
+
+**First, harden the boundary: A, B, C, D, G.** ~~Planned~~ — **done.** One coherent
+change in the play loop and the agent base, because they all belong at the same
+seam. An `AgentRunner` sits between the loop and the policy and owns:
+
+- **coercion and validation** — `None`/`Direction`/`Instruction` all accepted; an
+  illegal or unparseable reply is recorded as a violation rather than sent
+- **a failure policy** — `hold`, `random-legal`, or `abort`, with a consecutive
+  failure limit so a permanently broken agent ends the episode instead of
+  producing thousands of junk frames
+- **timing** — per-decision latency, with percentiles in the summary
+- **invocation triggers** — `every_frame` or `decision_point`
+
+That last one carried most of the value. Arrival-and-blocked detection used to live
+*inside* `random-intersection`, where it was three separate bugs (§5.3). As a
+trigger it is a framework service every agent gets for free, and a plugged-in agent
+implements only "state in, instruction out". `random-intersection` is now two
+lines, and both tiers reproduced their previous scores exactly — 570/719 and
+1530/188 — which is how the refactor was verified.
+
+#### A lesson the refactor taught
+
+Validation was initially written to **refuse** any movement into a wall. That is
+wrong, and the way it was wrong is worth keeping: holding a direction into a wall is
+legitimate play, because Pac-Man buffers the desired heading and commits the turn the
+instant geometry allows. Pre-turning *is* holding into a wall.
+
+Refusing it silently removed the technique from the tier-0 baseline and improved its
+score from 570 to 1120 — a control that got better because the harness started
+playing for it. Wall moves are now **counted but passed through**, and only refused
+when a spec sets `strict_moves`, which a policy that claims to read the maze opts
+into. Tier 0's wall-move rate (35%) turns out to be a decent measure of how blind it
+actually is.
+
+**Then settle one question before E and F:** are agents always in-process Python,
+or language-agnostic? If in-process, entry points plus a config mapping is enough
+and `to_dict` is a convenience. If out-of-process, the instruction enum and the
+serialised view *become* the contract rather than implementation details, and both
+need versioning plus a second socket protocol. The answer changes how formal E has
+to be, so it is not worth guessing.
+
+**Then I and J**, which make the whole exercise measurable.
+
+### 12.4 Deliberately not yet
+
+- **A multi-game abstraction.** Nothing here is reusable until there is a second
+  game, and guessing at the seam would shape it wrongly.
+- **Plugin discovery.** Speculative until there is an agent written by someone
+  other than this project.

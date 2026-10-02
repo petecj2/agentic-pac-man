@@ -42,7 +42,7 @@ from .mame.launcher import (
     check_prerequisites,
 )
 from .agents import registry
-from .agents.base import AVAILABLE, BLOCKED_BY, Capability
+from .agents.base import AVAILABLE, BLOCKED_BY, Capability, OnFailure
 from .mame.protocol import Direction
 from .play import PlayConfig, format_result, play_episode
 from .runs import (
@@ -267,8 +267,10 @@ def cmd_play(args: argparse.Namespace) -> int:
                     play_cfg,
                     episode,
                     run_dir / f"episode_{episode:03d}.jsonl",
+                    spec=spec,
                     wants_dots=Capability.DOTS in spec.requires,
                     verify_maze=Capability.MAZE in spec.requires,
+                    on_failure=OnFailure(args.on_failure),
                 )
         print(format_result(result))
         results.append(result)
@@ -482,6 +484,11 @@ def build_parser() -> argparse.ArgumentParser:
     play_p.add_argument("--coin-at-frame", type=int, default=700)
     play_p.add_argument("--start-at-frame", type=int, default=800)
     play_p.add_argument("--max-frames", type=int, default=12_000)
+    play_p.add_argument(
+        "--on-failure", default=OnFailure.HOLD.value,
+        choices=[f.value for f in OnFailure],
+        help="what to do when the agent raises or answers unusably (default hold)",
+    )
     play_p.add_argument("--mechanism", default="block", choices=list(MECHANISMS))
     play_p.add_argument("--speed", type=float, default=1.0)
     play_p.add_argument("--sound", action="store_true")

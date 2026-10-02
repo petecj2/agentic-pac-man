@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .base import Agent, AgentSpec, Capability
+from .base import Agent, AgentSpec, Capability, Trigger
 
 #: Factories take a seed and return a fresh agent.
 Factory = Callable[[int], Agent]
@@ -70,13 +70,16 @@ def format_table() -> str:
     rows = specs()
     width = max((len(s.name) for s in rows), default=4)
     lines = [
-        f"{'agent'.ljust(width)}  tier  {'status':<13} requires",
-        f"{'-' * width}  ----  {'-' * 13} {'-' * 40}",
+        f"{'agent'.ljust(width)}  tier  {'status':<13} {'asked':<15} requires",
+        f"{'-' * width}  ----  {'-' * 13} {'-' * 15} {'-' * 32}",
     ]
     for spec in rows:
         requires = ", ".join(sorted(c.value for c in spec.requires)) or "nothing"
         status = "ready" if spec.runnable else "unavailable"
-        lines.append(f"{spec.name.ljust(width)}  {spec.tier:^4}  {status:<13} {requires}")
+        asked = spec.trigger.value
+        lines.append(
+            f"{spec.name.ljust(width)}  {spec.tier:^4}  {status:<13} {asked:<15} {requires}"
+        )
     lines.append("")
     for spec in rows:
         lines.append(f"{spec.name}: {spec.summary}")
@@ -117,6 +120,10 @@ def _register_builtins() -> None:
                 "Knows the maze; still blind to dots and ghosts."
             ),
             requires=frozenset({Capability.POSITION, Capability.MAZE}),
+            trigger=Trigger.DECISION_POINT,
+            # It reads legal_moves, so a wall choice would be a bug worth
+            # catching rather than a pre-turn worth allowing.
+            strict_moves=True,
         ),
         lambda seed: RandomIntersectionAgent(seed=seed),
     )
@@ -132,6 +139,7 @@ def _register_builtins() -> None:
                 "dot by shortest path through the maze. Still ignores ghosts."
             ),
             requires=frozenset({Capability.POSITION, Capability.MAZE, Capability.DOTS}),
+            trigger=Trigger.DECISION_POINT,
             planned=True,
         )
     )
@@ -151,6 +159,7 @@ def _register_builtins() -> None:
                     Capability.GHOSTS,
                 }
             ),
+            trigger=Trigger.DECISION_POINT,
             planned=True,
         )
     )
@@ -172,6 +181,9 @@ def _register_builtins() -> None:
                     Capability.MODE,
                 }
             ),
+            # A model answers in seconds; asking it 60 times a second is not an
+            # option, so this is mandatory rather than an optimisation.
+            trigger=Trigger.DECISION_POINT,
             planned=True,
         )
     )

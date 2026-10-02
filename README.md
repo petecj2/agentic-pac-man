@@ -76,7 +76,7 @@ mame puckman -rompath mame/roms -window
 
 ```bash
 uv sync
-uv run pytest                 # 155 tests, no MAME or ROM needed
+uv run pytest                 # 194 tests, no MAME or ROM needed
 uv run pacman-agent doctor    # confirms MAME, the ROM and bridge.lua
 ```
 
