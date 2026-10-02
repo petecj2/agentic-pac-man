@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+
+# Virtual environments
+.venv
+
+# ROMs are user-supplied, copyrighted, and not redistributable.
+# Keep the directory in the tree, keep its contents out.
+mame/roms/*
+!mame/roms/.gitkeep
+*.zip
+
+# Run artifacts: MAME logs, nvram, episode records
+runs/
+
+# MAME droppings from manual runs outside a run directory
+cfg/
+nvram/
+diff/
+
+# Machine-local Claude Code permission grants
+.claude/settings.local.json

@@ -1,0 +1,177 @@
+"""The agent registry: one place that knows every policy and whether it can run.
+
+Agents register themselves with a factory rather than an instance, so each episode
+gets a fresh one with its own seed - a policy that carried state between episodes
+would quietly correlate runs that are supposed to be independent.
+
+Planned-but-unwritten policies are registered too, with ``planned=True`` and no
+factory. That keeps the intended ladder visible in ``pacman-agent agents`` instead
+of living only in a design document.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from .base import Agent, AgentSpec, Capability
+
+#: Factories take a seed and return a fresh agent.
+Factory = Callable[[int], Agent]
+
+_SPECS: dict[str, AgentSpec] = {}
+_FACTORIES: dict[str, Factory] = {}
+
+
+class UnknownAgent(KeyError):
+    pass
+
+
+class AgentUnavailable(RuntimeError):
+    """Registered, but its capability requirements are not met yet."""
+
+
+def register(spec: AgentSpec, factory: Factory | None = None) -> None:
+    if spec.name in _SPECS:
+        raise ValueError(f"agent {spec.name!r} is already registered")
+    if factory is None and not spec.planned:
+        raise ValueError(f"agent {spec.name!r} needs a factory unless it is planned")
+    _SPECS[spec.name] = spec
+    if factory is not None:
+        _FACTORIES[spec.name] = factory
+
+
+def specs() -> list[AgentSpec]:
+    """Every registered policy, ordered by tier then name."""
+    return sorted(_SPECS.values(), key=lambda s: (s.tier, s.name))
+
+
+def runnable_names() -> list[str]:
+    return [s.name for s in specs() if s.runnable]
+
+
+def get(name: str) -> AgentSpec:
+    try:
+        return _SPECS[name]
+    except KeyError as exc:
+        known = ", ".join(sorted(_SPECS)) or "(none)"
+        raise UnknownAgent(f"unknown agent {name!r}; registered: {known}") from exc
+
+
+def create(name: str, seed: int) -> Agent:
+    """Build a fresh agent, refusing clearly if its requirements are unmet."""
+    spec = get(name)
+    if not spec.runnable:
+        raise AgentUnavailable(f"agent {name!r} cannot run: {spec.why_not()}")
+    return _FACTORIES[name](seed)
+
+
+def format_table() -> str:
+    """The capability ladder, for `pacman-agent agents`."""
+    rows = specs()
+    width = max((len(s.name) for s in rows), default=4)
+    lines = [
+        f"{'agent'.ljust(width)}  tier  {'status':<13} requires",
+        f"{'-' * width}  ----  {'-' * 13} {'-' * 40}",
+    ]
+    for spec in rows:
+        requires = ", ".join(sorted(c.value for c in spec.requires)) or "nothing"
+        status = "ready" if spec.runnable else "unavailable"
+        lines.append(f"{spec.name.ljust(width)}  {spec.tier:^4}  {status:<13} {requires}")
+    lines.append("")
+    for spec in rows:
+        lines.append(f"{spec.name}: {spec.summary}")
+        if not spec.runnable:
+            lines.append(f"  blocked: {spec.why_not()}")
+    return "\n".join(lines)
+
+
+def _register_builtins() -> None:
+    """Import-and-register every built-in policy, plus the planned ladder.
+
+    Imported lazily inside the function to keep the module import graph acyclic:
+    the policies import from .base, and .base must not depend on the registry.
+    """
+    from .random_walk import RandomWalkAgent
+
+    register(
+        AgentSpec(
+            name="random-walk",
+            tier=0,
+            summary=(
+                "Picks a uniformly random direction every N frames, avoiding "
+                "immediate reversals. Sees nothing at all - no walls, dots or "
+                "ghosts - and relies on Pac-Man ignoring impossible turns."
+            ),
+        ),
+        lambda seed: RandomWalkAgent(seed=seed),
+    )
+
+    # The ladder ahead. Registered so it is visible and so each step has a
+    # concrete definition of done, rather than only prose in DESIGN.md.
+    register(
+        AgentSpec(
+            name="random-intersection",
+            tier=1,
+            summary=(
+                "The policy DESIGN.md specifies: at genuine decision points, choose "
+                "uniformly among legal moves, excluding reversal unless forced."
+            ),
+            requires=frozenset({Capability.POSITION, Capability.MAZE}),
+            planned=True,
+        )
+    )
+    register(
+        AgentSpec(
+            name="dot-seeker",
+            tier=2,
+            summary=(
+                "Greedy: at each decision point, head towards the nearest remaining "
+                "dot by shortest path through the maze. Still ignores ghosts."
+            ),
+            requires=frozenset({Capability.POSITION, Capability.MAZE, Capability.DOTS}),
+            planned=True,
+        )
+    )
+    register(
+        AgentSpec(
+            name="ghost-aware",
+            tier=3,
+            summary=(
+                "Dot-seeking with a danger penalty: avoids moves that close distance "
+                "on a chasing ghost, and chases frightened ones."
+            ),
+            requires=frozenset(
+                {
+                    Capability.POSITION,
+                    Capability.MAZE,
+                    Capability.DOTS,
+                    Capability.GHOSTS,
+                }
+            ),
+            planned=True,
+        )
+    )
+    register(
+        AgentSpec(
+            name="llm",
+            tier=4,
+            summary=(
+                "Phase 2: a LangChain agent over a local Ollama model, given a "
+                "compact board view and the legal moves, asked for a direction."
+            ),
+            requires=frozenset(
+                {
+                    Capability.POSITION,
+                    Capability.MAZE,
+                    Capability.DOTS,
+                    Capability.GHOSTS,
+                    Capability.SCORE,
+                    Capability.MODE,
+                }
+            ),
+            planned=True,
+        )
+    )
+
+
+_register_builtins()

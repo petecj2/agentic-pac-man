@@ -1,0 +1,476 @@
+"""Command line entry point.
+
+Build steps 1-3 only, deliberately. argparse rather than typer so that bridge
+validation has no third-party dependency: if `doctor` or `handshake` fails, the
+failure is the bridge and not an install.
+
+    pacman-agent doctor           # step 1: is MAME here, is the ROM here
+    pacman-agent mock-handshake   # step 3, no emulator: validate the Python half
+    pacman-agent handshake        # step 3: the real thing
+    pacman-agent play             # coin up, press start, let a policy play
+    pacman-agent probe            # step 4: find the RAM addresses empirically
+    pacman-agent agents           # the capability ladder: what can run, what cannot
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+from .config import (
+    BRIDGE_LUA,
+    MECHANISMS,
+    ROM_DIR,
+    ROM_SETS,
+    RUNS_DIR,
+    BridgeConfig,
+    find_mame,
+    find_rom,
+)
+from .mame import mock
+from .mame.bridge import BridgeServer
+from .mame.handshake import format_report, run_echo_session
+from .mame.launcher import (
+    INSTALL_HINT,
+    MameNotFound,
+    MameProcess,
+    RomNotFound,
+    build_argv,
+    check_prerequisites,
+)
+from .agents import registry
+from .agents.base import AVAILABLE, BLOCKED_BY
+from .mame.protocol import Direction
+from .play import PlayConfig, format_result, play_episode
+from .probe import (
+    WRAM_HI,
+    WRAM_LO,
+    ProbeConfig,
+    analyse,
+    collect,
+    combine,
+    format_run,
+    format_verified,
+)
+
+
+def _run_dir(tag: str) -> Path:
+    stamp = dt.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+    path = RUNS_DIR / f"{stamp}-{tag}"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Report on everything the bridge needs before it is worth starting."""
+    cfg = BridgeConfig()
+    ok = True
+
+    print("agentic-pac-man doctor\n")
+
+    mame = find_mame()
+    if mame is None:
+        ok = False
+        print("  MAME          NOT FOUND")
+    else:
+        print(f"  MAME          {mame}")
+
+    found = find_rom(cfg.rom_dir)
+    if found is not None:
+        size = cfg.rom_zip_path.stat().st_size
+        print(f"  ROM           {cfg.rom_zip_path} ({size:,} bytes)  set={found}")
+    else:
+        ok = False
+        print(f"  ROM           NOT FOUND in {cfg.rom_dir}")
+        print(f"                expected one of: {', '.join(f'{s}.zip' for s in ROM_SETS)}")
+
+    print(f"  bridge.lua    {BRIDGE_LUA}{'' if BRIDGE_LUA.is_file() else '  MISSING'}")
+    if not BRIDGE_LUA.is_file():
+        ok = False
+    print(f"  python        {sys.version.split()[0]}")
+    print(f"  bridge        {cfg.host}:{cfg.port}  mechanism={cfg.mechanism}")
+
+    if mame is not None and found is not None:
+        print("\n  Verify the ROM contents MAME's way:")
+        print(f"    {mame} -rompath {cfg.rom_dir} -verifyroms {cfg.rom}")
+
+    if mame is None:
+        print("\n" + INSTALL_HINT)
+    if found is None:
+        print(
+            f"\nPac-Man's ROM is copyrighted and is not distributed with this project.\n"
+            f"Place your own in {cfg.rom_dir}. Supported sets, all genuine\n"
+            f"Namco/Midway hardware: {', '.join(ROM_SETS)}.\n"
+            f"A Pac-Man-themed name is not enough - check with:\n"
+            f"    mame -listsource <setname>   # must be pacman/pacman.cpp"
+        )
+
+    print("\nready" if ok else "\nnot ready: see above")
+    return 0 if ok else 1
+
+
+def cmd_mock_handshake(args: argparse.Namespace) -> int:
+    """Step 3 without an emulator: validate framing, cadence and teardown.
+
+    Runs the same driver the real handshake runs, against a fake client. Proves
+    everything except the MAME Lua shims and the RAM addresses.
+    """
+    cfg = BridgeConfig(port=args.port)
+    with BridgeServer(cfg.host, cfg.port) as server:
+        mock.spawn(cfg.host, server.port)
+        server.accept(timeout=10.0)
+        report = run_echo_session(
+            server,
+            direction=Direction(args.dir.upper()),
+            exchanges=args.exchanges,
+            coin_at=args.coin_at,
+            start_at=args.start_at,
+            step_timeout=10.0,
+        )
+
+    print(format_report(report))
+    print("\n(mock run: proves the Python half only - no MAME, no real RAM)")
+    return 0 if report.verdict()[0] else 1
+
+
+def cmd_handshake(args: argparse.Namespace) -> int:
+    """Step 3 for real: start MAME, coin up, hold a direction, report movement."""
+    cfg = BridgeConfig(
+        port=args.port,
+        mechanism=args.mechanism,
+        frame_skip=args.frame_skip,
+        speed=args.speed,
+        sound=args.sound,
+        window=not args.headless,
+        rom=args.rom,
+        rom_dir=Path(args.rom_dir).expanduser().resolve() if args.rom_dir else ROM_DIR,
+    )
+    if not cfg.is_pacman_hardware:
+        print(
+            f"NOTE: {cfg.rom} is not Pac-Man hardware. This exercises the bridge "
+            f"(Lua API, socket, pause/resume) only;\n"
+            f"      RAM addresses and input bindings are meaningless on other hardware.\n"
+        )
+    try:
+        check_prerequisites(cfg)
+    except (MameNotFound, RomNotFound) as exc:
+        print(f"{exc}", file=sys.stderr)
+        return 1
+
+    run_dir = _run_dir("handshake")
+    print(f"run dir      {run_dir}")
+
+    # The server must be listening before MAME starts: bridge.lua connects out,
+    # and its autoboot fires about a second after launch.
+    with BridgeServer(cfg.host, cfg.port) as server:
+        cfg.port = server.port
+        mame = MameProcess(cfg, run_dir)
+        print(f"launching    {' '.join(build_argv(cfg, run_dir))}\n")
+        with mame:
+            try:
+                server.accept(timeout=cfg.connect_timeout)
+            except Exception as exc:
+                print(f"bridge never connected: {exc}\n", file=sys.stderr)
+                print(f"MAME exit code: {mame.poll()}", file=sys.stderr)
+                print(f"MAME log tail ({mame.log_path}):\n{mame.tail_log()}", file=sys.stderr)
+                return 1
+
+            report = run_echo_session(
+                server,
+                direction=Direction(args.dir.upper()),
+                exchanges=args.exchanges,
+                coin_at=args.coin_at,
+                start_at=args.start_at,
+                step_timeout=cfg.step_timeout,
+                bridge_only=not cfg.is_pacman_hardware,
+            )
+
+    print(format_report(report))
+    passed = report.verdict()[0]
+    if not passed:
+        print(f"\nMAME log tail ({mame.log_path}):\n{mame.tail_log()}")
+    return 0 if passed else 1
+
+
+def cmd_play(args: argparse.Namespace) -> int:
+    """Coin up, press start, and let a policy play.
+
+    One MAME process per episode. That is deliberate while there is no game-over
+    detection: relaunching is the only way to guarantee a clean starting state.
+    """
+    cfg = BridgeConfig(
+        port=args.port,
+        mechanism=args.mechanism,
+        speed=args.speed,
+        sound=args.sound,
+        window=not args.headless,
+    )
+    try:
+        check_prerequisites(cfg)
+    except (MameNotFound, RomNotFound) as exc:
+        print(f"{exc}", file=sys.stderr)
+        return 1
+
+    play_cfg = PlayConfig(
+        coin_at_frame=args.coin_at_frame,
+        start_at_frame=args.start_at_frame,
+        decide_every=args.decide_every,
+        max_frames=args.max_frames,
+        step_timeout=cfg.step_timeout,
+    )
+
+    try:
+        spec = registry.get(args.agent)
+    except registry.UnknownAgent as exc:
+        print(f"{exc}", file=sys.stderr)
+        print(f"\nrunnable now: {', '.join(registry.runnable_names())}", file=sys.stderr)
+        return 1
+    if not spec.runnable:
+        print(f"agent {spec.name!r} cannot run: {spec.why_not()}", file=sys.stderr)
+        print(f"\nrunnable now: {', '.join(registry.runnable_names())}", file=sys.stderr)
+        return 1
+
+    run_dir = _run_dir("play")
+    print(f"run dir      {run_dir}")
+    print(f"agent        {spec.name} (tier {spec.tier}, seed {args.seed})")
+    print(
+        f"schedule     coin at frame {play_cfg.coin_at_frame}, start at "
+        f"{play_cfg.start_at_frame}, readings trusted from {play_cfg.trust_from}\n"
+        f"caveat       game state is not decoded yet, so the episode ends at frame "
+        f"{play_cfg.max_frames} rather than on game over\n"
+    )
+
+    results = []
+    for episode in range(1, args.episodes + 1):
+        agent = registry.create(spec.name, seed=args.seed + episode - 1)
+        with BridgeServer(cfg.host, cfg.port) as server:
+            cfg.port = server.port
+            mame = MameProcess(cfg, run_dir / f"episode_{episode:03d}")
+            with mame:
+                try:
+                    server.accept(timeout=cfg.connect_timeout)
+                except Exception as exc:
+                    print(f"bridge never connected: {exc}", file=sys.stderr)
+                    print(f"MAME log tail:\n{mame.tail_log()}", file=sys.stderr)
+                    return 1
+                result = play_episode(
+                    server,
+                    agent,
+                    play_cfg,
+                    episode,
+                    run_dir / f"episode_{episode:03d}.jsonl",
+                )
+        print(format_result(result))
+        results.append(result)
+
+    summary = run_dir / "summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "agent": spec.name,
+                "tier": spec.tier,
+                "episodes": [r.to_json() for r in results],
+            },
+            indent=2,
+        )
+    )
+    print(f"\nrecords      {run_dir}/episode_*.jsonl")
+    print(f"summary      {summary}")
+    return 0 if all(r.error is None for r in results) else 1
+
+
+def cmd_probe(args: argparse.Namespace) -> int:
+    """Step 4: identify RAM addresses by behaviour, verified by cross-run agreement.
+
+    Each repeat is an independent MAME session with a different walk seed. A
+    finding is only `verified` if every run agrees, because a single run cannot
+    distinguish a real address from a counter that happened to behave plausibly.
+    """
+    cfg = BridgeConfig(
+        port=args.port, speed=args.speed, window=not args.headless, sound=False
+    )
+    try:
+        check_prerequisites(cfg)
+    except (MameNotFound, RomNotFound) as exc:
+        print(f"{exc}", file=sys.stderr)
+        return 1
+
+    run_dir = _run_dir("probe")
+    print(f"run dir      {run_dir}")
+    print(
+        f"driving      LEFT/RIGHT/UP/DOWN {args.segment_frames} frames each "
+        f"x{args.cycles}, then random walk\n"
+        f"sampling     {WRAM_LO:#06x}-{WRAM_HI:#06x} every {args.sample_every} frames\n"
+        f"repeats      {args.repeats} independent runs, seeds "
+        f"{', '.join(str(args.seed + i) for i in range(args.repeats))}\n"
+    )
+
+    reports = []
+    for run in range(args.repeats):
+        seed = args.seed + run
+        probe_cfg = ProbeConfig(
+            segment_frames=args.segment_frames,
+            cycles=args.cycles,
+            sample_every=args.sample_every,
+            walk_frames=args.walk_frames,
+            walk_seed=seed,
+            step_timeout=cfg.step_timeout,
+        )
+        print(f"run {run + 1}/{args.repeats} (seed {seed})")
+        with BridgeServer(cfg.host, cfg.port) as server:
+            cfg.port = server.port
+            mame = MameProcess(cfg, run_dir / f"run_{run + 1}")
+            with mame:
+                try:
+                    server.accept(timeout=cfg.connect_timeout)
+                except Exception as exc:
+                    print(f"bridge never connected: {exc}", file=sys.stderr)
+                    print(f"MAME log tail:\n{mame.tail_log()}", file=sys.stderr)
+                    return 1
+                samples, error = collect(server, probe_cfg)
+        report = analyse(samples, seed=seed)
+        if error and not report.error:
+            report.error = error
+        print(format_run(report))
+        reports.append(report)
+
+    print()
+    result = combine(reports)
+    print(format_verified(result))
+
+    out = run_dir / "memory_map.json"
+    out.write_text(
+        json.dumps(
+            {
+                "mame_version": "0.289",
+                "rom": cfg.rom,
+                "runs": result.runs,
+                "findings": [
+                    {
+                        "name": f.name, "addr": f.addr, "size": f.size,
+                        "encoding": f.encoding, "confidence": f.confidence,
+                        "evidence": f.evidence,
+                    }
+                    for f in result.findings
+                ],
+                "unresolved": result.notes,
+                "mode_candidates": [
+                    {"addr": f.addr, "evidence": f.evidence}
+                    for f in (reports[0].mode_candidates if reports else [])
+                ],
+            },
+            indent=2,
+        )
+    )
+    print(f"\nmemory map   {out}")
+    return 0 if result.by_name() else 1
+
+
+def cmd_agents(args: argparse.Namespace) -> int:
+    """List the capability ladder: which policies can run, and what blocks the rest."""
+    print("Capabilities the project can currently supply:\n")
+    for capability, available in AVAILABLE.items():
+        mark = "yes" if available else "no "
+        note = "" if available else f"   ({BLOCKED_BY.get(capability, '')})"
+        print(f"  {mark}  {capability.value}{note}")
+    print()
+    print(registry.format_table())
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="pacman-agent", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("doctor", help="check MAME, ROM and bridge prerequisites").set_defaults(
+        func=cmd_doctor
+    )
+
+    def add_session_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--port", type=int, default=8900, help="0 picks a free port")
+        p.add_argument("--dir", default="LEFT", choices=[d.value for d in Direction])
+        p.add_argument("--exchanges", type=int, default=900, help="state/action pairs to run")
+        p.add_argument("--coin-at", type=int, default=120, help="exchange at which to insert a coin")
+        p.add_argument("--start-at", type=int, default=180, help="exchange at which to press start")
+
+    mock_p = sub.add_parser("mock-handshake", help="step 3 against a fake client (no MAME)")
+    add_session_args(mock_p)
+    mock_p.set_defaults(func=cmd_mock_handshake)
+
+    real_p = sub.add_parser("handshake", help="step 3: validate the bridge against MAME")
+    add_session_args(real_p)
+    real_p.add_argument(
+        "--rom",
+        default=None,
+        help=(
+            f"MAME set to launch (default: whichever of {'/'.join(ROM_SETS)} is "
+            f"present). A set outside that list smoke-tests the bridge only."
+        ),
+    )
+    real_p.add_argument("--rom-dir", default=None, help=f"ROM search path (default {ROM_DIR})")
+    real_p.add_argument("--mechanism", default="block", choices=list(MECHANISMS))
+    real_p.add_argument("--frame-skip", type=int, default=1)
+    real_p.add_argument("--speed", type=float, default=1.0)
+    real_p.add_argument("--sound", action="store_true", help="enable sound (off by default)")
+    real_p.add_argument("--headless", action="store_true", help="hide the window")
+    real_p.set_defaults(func=cmd_handshake)
+
+    play_p = sub.add_parser("play", help="coin up, press start, let a policy play")
+    play_p.add_argument("--port", type=int, default=8900, help="0 picks a free port")
+    play_p.add_argument(
+        "--agent", default="random-walk",
+        help="policy to run; see `pacman-agent agents`",
+    )
+    play_p.add_argument("--episodes", type=int, default=1)
+    play_p.add_argument("--seed", type=int, default=1337)
+    play_p.add_argument(
+        "--decide-every", type=int, default=10,
+        help="re-roll the direction every N frames (~1 tile at 10)",
+    )
+    play_p.add_argument("--coin-at-frame", type=int, default=700)
+    play_p.add_argument("--start-at-frame", type=int, default=800)
+    play_p.add_argument("--max-frames", type=int, default=12_000)
+    play_p.add_argument("--mechanism", default="block", choices=list(MECHANISMS))
+    play_p.add_argument("--speed", type=float, default=1.0)
+    play_p.add_argument("--sound", action="store_true")
+    play_p.add_argument("--headless", action="store_true")
+    play_p.set_defaults(func=cmd_play)
+
+    probe_p = sub.add_parser("probe", help="step 4: identify RAM addresses empirically")
+    probe_p.add_argument("--port", type=int, default=8900, help="0 picks a free port")
+    probe_p.add_argument("--segment-frames", type=int, default=120,
+                         help="frames to hold each direction")
+    probe_p.add_argument("--cycles", type=int, default=4,
+                         help="times to cycle through all four directions")
+    probe_p.add_argument("--sample-every", type=int, default=4,
+                         help="sample work RAM every N frames")
+    probe_p.add_argument("--walk-frames", type=int, default=2400,
+                         help="frames of random walk after the scripted phase")
+    probe_p.add_argument("--repeats", type=int, default=3,
+                         help="independent runs; a finding must hold in all of them")
+    probe_p.add_argument("--seed", type=int, default=1337)
+    probe_p.add_argument("--speed", type=float, default=1.0)
+    probe_p.add_argument("--headless", action="store_true")
+    probe_p.set_defaults(func=cmd_probe)
+
+    sub.add_parser(
+        "agents", help="list policies and what each one needs"
+    ).set_defaults(func=cmd_agents)
+
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
