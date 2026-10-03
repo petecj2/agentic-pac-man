@@ -281,16 +281,16 @@ def lives(raw: dict[int, int]) -> int | None:
 
 
 def level(raw: dict[int, int]) -> int | None:
-    """One-based level number, or None if the byte is absent or implausible.
+    """One-based level number. The stored value is zero-based.
 
-    The stored value is zero-based, so this adds one: a fresh game reads 0 and is
-    level 1. Pac-Man's own counter wraps well beyond any level a policy will
-    reach, so an implausibly large reading is boot junk rather than level 200.
+    Deliberately **not** range-limited. An earlier version rejected anything above
+    60 as boot junk, which would have silently blanked the level for any agent good
+    enough to get there - Pac-Man runs to the level-256 kill screen. The guard
+    against junk is to read this only while the mode is `playing`, which is what
+    :func:`agentic_pac_man.game.state.view_of` enforces.
     """
     value = raw.get(LEVEL.addr)
-    if value is None or value > 60:
-        return None
-    return value + 1
+    return None if value is None else value + 1
 
 
 def position(raw: dict[int, int]) -> tuple[int, int] | None:

@@ -25,9 +25,40 @@ def test_level_is_zero_based_in_ram_and_one_based_in_the_api():
     assert mm.level({mm.LEVEL.addr: 18}) == 19
 
 
-def test_level_rejects_boot_junk_and_absence():
-    assert mm.level({mm.LEVEL.addr: 200}) is None
+def test_level_is_not_range_limited():
+    """Pac-Man runs to the level-256 kill screen; a ceiling would blank a good
+    agent's level. The guard against junk is reading it only while playing."""
+    assert mm.level({mm.LEVEL.addr: 200}) == 201
+    assert mm.level({mm.LEVEL.addr: 255}) == 256
+
+
+def test_level_is_none_when_absent():
     assert mm.level({}) is None
+
+
+def test_the_view_hides_level_and_lives_outside_a_game():
+    """Outside a game these bytes hold stale values or self-test junk."""
+    from agentic_pac_man.game.memory_map import MODE, LIVES, LEVEL, GameMode
+    from agentic_pac_man.game.state import view_of
+    from agentic_pac_man.mame.protocol import State
+
+    watch = mm.watch_addresses()
+    names = {addr: name for name, addr in watch.items()}
+
+    def packet(mode_value):
+        return State(frame=1, raw={
+            names[MODE.addr]: mode_value,
+            names[LIVES.addr]: 3,
+            names[LEVEL.addr]: 7,
+        })
+
+    playing = view_of(packet(3))
+    assert playing.mode is GameMode.PLAYING
+    assert playing.lives == 3 and playing.level == 8
+
+    attract = view_of(packet(1))
+    assert attract.mode is GameMode.ATTRACT
+    assert attract.lives is None and attract.level is None
 
 
 # -- the fruit sequence ----------------------------------------------------

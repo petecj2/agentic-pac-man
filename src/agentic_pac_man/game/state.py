@@ -144,15 +144,21 @@ def view_of(
     """Decode one state packet into a :class:`GameView`."""
     by_addr = _by_address(state.raw)
     pixel = memory_map.position(by_addr)
+    mode = memory_map.mode(by_addr)
+    # `lives` and `level` are only meaningful while a game is running: outside one
+    # these bytes hold whatever was last there, or self-test junk. Gating on the
+    # mode is a real guard, where a plausibility range was a guess that would have
+    # blanked the level for any agent good enough to pass it.
+    playing = mode is GameMode.PLAYING
     return GameView(
         frame=state.frame,
         heading=heading,
         pixel=pixel,
         tile=None if pixel is None else maze.tile_of_pixel(*pixel),
         score=memory_map.score(by_addr),
-        lives=memory_map.lives(by_addr),
-        level=memory_map.level(by_addr),
-        mode=memory_map.mode(by_addr),
+        lives=memory_map.lives(by_addr) if playing else None,
+        level=memory_map.level(by_addr) if playing else None,
+        mode=mode,
         dots=dots,
         energizers=energizers,
         raw=dict(state.raw),

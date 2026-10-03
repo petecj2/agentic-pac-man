@@ -2,10 +2,14 @@
 
 Build step 6. Everything here is driven by bytes verified in steps 4 and 6 -
 `mode`, `lives` and `level` - rather than by frame counts. That is the whole point:
-the previous version coined up at frame 700 and stopped at a frame budget, and
-because a complete game takes about 3600 frames while the budget was 8000, **every
-"episode" was mostly attract-mode demo after the game had already ended.** Decisions
-were being recorded against Pac-Man's demo, which no agent controls.
+the previous version coined up at frame 700 and stopped at a frame budget of 8000,
+and because the policies written so far finish in three to five thousand frames,
+**every "episode" was partly attract-mode demo after the game had already ended.**
+Decisions were being recorded against Pac-Man's demo, which no agent controls.
+
+The asymmetry is the lesson. A weak agent ends early and the surplus budget becomes
+demo frames; a strong agent would have been cut off mid-game. Three to five thousand
+frames is a fact about these policies, not about Pac-Man.
 
 The machine::
 
@@ -30,6 +34,13 @@ the counter can increase. Deaths are therefore counted from *decrements* rather
 than inferred from the value, the starting count is recorded rather than assumed,
 and an increase is reported as :attr:`Signal.EXTRA_LIFE` instead of being treated
 as an anomaly.
+
+An episode is **not** bounded by a frame budget. A Pac-Man game lasts as long as
+the player keeps lives, and a competent one runs to the level-256 kill screen -
+hours of play. The watchdog therefore detects a game that has stopped *progressing*,
+not one that is merely long. The tier-0 and tier-1 policies here happen to finish in
+three to five thousand frames because they are bad at Pac-Man; that is a fact about
+them, not about the game.
 
 Coin and start are **retried rather than timed**. A coin inserted during the
 power-on self-test is silently ignored, and `mode` settles to `attract` well before
@@ -111,9 +122,21 @@ class EpisodeConfig:
     retry_after: int = 180
     #: Give up coining or starting after this many attempts.
     max_attempts: int = 8
-    #: Hard watchdog. A complete game is ~3600 frames; this is a safety valve for
-    #: a game that never ends, not an episode length.
-    max_frames: int = 60_000
+
+    #: Abort if nothing has changed for this long: no score, no death, no level
+    #: change, no movement. **This, not a length cap, is the real watchdog.**
+    #:
+    #: A Pac-Man game is only as long as the player keeps lives, and a competent
+    #: one runs until the level-256 kill screen - hours of play. Capping total
+    #: frames would abort a good agent mid-game, so what gets detected is a game
+    #: that has *stopped progressing*: a wedged Pac-Man, a desynced bridge, a mode
+    #: byte that never leaves `playing`. One minute of absolutely no change is
+    #: pathological; a long game is not.
+    stall_frames: int = 3600
+
+    #: Absolute backstop, deliberately absurd (~4.6 hours of emulated play). It
+    #: exists so a runaway cannot loop forever, not as an expected length.
+    max_frames: int = 1_000_000
 
 
 @dataclass(slots=True)
@@ -142,6 +165,8 @@ class Episode:
     _last_action_frame: int = 0
     _prev_lives: int | None = None
     _prev_level: int | None = None
+    _last_progress_frame: int = 0
+    _progress_key: tuple | None = None
 
     # -- properties --------------------------------------------------------
 
@@ -179,7 +204,7 @@ class Episode:
         mode = view.mode
 
         if frame > self.config.max_frames:
-            return self._abort(f"watchdog: no game over by frame {frame}")
+            return self._abort(f"backstop: frame {frame} with no game over")
 
         if self.phase is Phase.BOOT:
             # The mode byte is junk until the self-test finishes, so wait for a
@@ -230,6 +255,19 @@ class Episode:
         if mode is not GameMode.PLAYING:
             return self._finish(view)
 
+        # Stall detection, which is the watchdog that matters. Progress is any
+        # change in score, lives, level or position - not elapsed time, because a
+        # good agent's game is long by design.
+        key = (view.score, view.lives, view.level, view.tile)
+        if key != self._progress_key:
+            self._progress_key = key
+            self._last_progress_frame = frame
+        elif frame - self._last_progress_frame > self.config.stall_frames:
+            return self._abort(
+                f"stalled: no score, death, level change or movement for "
+                f"{frame - self._last_progress_frame} frames"
+            )
+
         if view.score is not None:
             self.final_score = view.score
 
@@ -274,6 +312,8 @@ class Episode:
         self._prev_lives = view.lives
         self._prev_level = view.level
         self.lives_at_start = view.lives
+        self._last_progress_frame = view.frame
+        self._progress_key = (view.score, view.lives, view.level, view.tile)
         if view.level is not None:
             self.level = view.level
         self.lives.append(

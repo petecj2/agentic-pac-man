@@ -11,6 +11,10 @@ def _v(frame, mode=M.PLAYING, **kw) -> GameView:
     return GameView(frame=frame, mode=mode, **kw)
 
 
+def _ignored(**kw):
+    return kw
+
+
 def _boot_to_play(game: Episode, frame=700, lives=3, level=1, score=0):
     """Walk the machine from BOOT to PLAYING, returning the signals seen."""
     seen = []
@@ -110,12 +114,48 @@ def test_a_lapsed_credit_goes_back_to_coining():
     assert game.phase is Phase.ATTRACT
 
 
-def test_watchdog_aborts_a_game_that_never_ends():
+def test_the_backstop_aborts_a_runaway():
     game = Episode(config=EpisodeConfig(max_frames=1000))
     _boot_to_play(game)
     signals = game.observe(_v(1001, M.PLAYING, lives=3))
     assert Signal.ABORTED in signals
-    assert "watchdog" in game.abort_reason
+    assert "backstop" in game.abort_reason
+
+
+def test_a_stalled_game_is_aborted():
+    """No score, no death, no level change, no movement: pathological."""
+    game = Episode(config=EpisodeConfig(stall_frames=100))
+    _boot_to_play(game, frame=700, score=0)
+    signals = []
+    for frame in range(710, 1000, 10):
+        signals += game.observe(_v(frame, lives=3, level=1, score=0, tile=None))
+    assert Signal.ABORTED in signals
+    assert "stalled" in game.abort_reason
+
+
+def test_a_long_game_is_not_aborted():
+    """A good agent's game is long by design; length must never end an episode.
+
+    Pac-Man runs to the level-256 kill screen. Capping total frames would cut off
+    exactly the agents worth measuring.
+    """
+    game = Episode(config=EpisodeConfig(stall_frames=600))
+    _boot_to_play(game, frame=700, score=0)
+    # 60,000 frames of steady progress - far past any fixed budget we ever used.
+    for i, frame in enumerate(range(800, 60_800, 100)):
+        game.observe(_v(frame, lives=3, level=1, score=i * 10, tile=(6, 2)))
+    assert game.phase is Phase.PLAYING, game.abort_reason
+    assert game.abort_reason is None
+
+
+def test_movement_alone_counts_as_progress():
+    """A scoreless stretch while crossing an eaten corridor is normal play."""
+    game = Episode(config=EpisodeConfig(stall_frames=200))
+    _boot_to_play(game, frame=700, score=100)
+    tiles = [(6, 2), (5, 2), (4, 2), (3, 2)]
+    for i, frame in enumerate(range(800, 2000, 50)):
+        game.observe(_v(frame, lives=3, level=1, score=100, tile=tiles[i % 4]))
+    assert game.phase is Phase.PLAYING, game.abort_reason
 
 
 # -- deaths and lives ------------------------------------------------------

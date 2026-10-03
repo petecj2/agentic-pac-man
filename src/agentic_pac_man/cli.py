@@ -246,7 +246,8 @@ def cmd_play(args: argparse.Namespace) -> int:
         print(f"agent        {spec.name} (tier {spec.tier}, seed {args.seed})")
     print(
         f"episode      one full game: coin up, play all lives, stop at game over\n"
-        f"watchdog     {play_cfg.max_frames} frames (a complete game is ~3600)\n"
+        f"watchdog     abort after {play_cfg.episode.stall_frames} frames with no "
+        f"progress (backstop {play_cfg.max_frames})\n"
     )
 
     results = []
@@ -546,8 +547,11 @@ def build_parser() -> argparse.ArgumentParser:
     play_p.add_argument("--episodes", type=int, default=1)
     play_p.add_argument("--seed", type=int, default=1337)
     play_p.add_argument(
-        "--max-frames", type=int, default=60_000,
-        help="watchdog, not an episode length: a complete game is ~3600 frames",
+        "--max-frames", type=int, default=1_000_000,
+        help=(
+            "absolute backstop, not an episode length. A game lasts as long as the "
+            "player keeps lives; a stalled game is caught by the stall detector"
+        ),
     )
     play_p.add_argument(
         "--on-failure", default=OnFailure.HOLD.value,

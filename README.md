@@ -117,9 +117,11 @@ episode 1   agent=random-intersection seed=1337
 Flags: `--agent`, `--episodes N`, `--seed`, `--max-frames`, `--mechanism`, `--speed`,
 `--sound`, `--headless`.
 
-Pac-Man's boot self-test runs for about ten seconds, so a short run never reaches
-gameplay — hence the `--coin-at-frame 700` default. Each episode launches its own MAME
-so it starts from a clean machine.
+An episode is **one full game**: coin up, play every life, stop at game over. There
+is no frame budget — a Pac-Man game lasts as long as the player keeps lives, and a
+competent one runs to the level-256 kill screen. What is watched for instead is a
+game that has stopped *progressing* (no score, death, level change or movement for a
+minute). Each episode launches its own MAME so it starts from a clean machine.
 
 ### Choose an agent
 

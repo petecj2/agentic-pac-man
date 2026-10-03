@@ -7,10 +7,14 @@ numbers:
   retried if they do not take. The old fixed schedule (coin at frame 700) worked by
   luck - a coin inserted during the power-on self-test is silently ignored.
 * **The episode ends at game over**, not at a frame budget. That matters more than
-  it sounds: a complete game is about 3600 frames and the old budget was 8000, so
-  **every previous episode spent its second half recording decisions against the
-  attract-mode demo** - which no agent controls. Earlier decision counts and
-  on-field percentages were partly measuring the demo.
+  it sounds: the policies here finish in three to five thousand frames and the old
+  budget was 8000, so **every previous episode spent its second half recording
+  decisions against the attract-mode demo** - which no agent controls. Earlier
+  decision counts and on-field percentages were partly measuring the demo.
+
+  Note the asymmetry: a *bad* agent ends early and the surplus became demo frames.
+  A good one would have been cut off mid-game. A length cap is wrong in both
+  directions, which is why the watchdog now detects a stalled game instead.
 * **Death is a within-episode event.** It closes a life and the game continues.
 
 Each decision is recorded with the outcome of the movement it caused, attached
@@ -37,9 +41,10 @@ from .recording import EndReason, Recorder
 class PlayConfig:
     #: Sample the video-RAM tilemap every N frames, for policies needing dots.
     dots_every: int = 30
-    #: Watchdog, not an episode length: a complete game is ~3600 frames. This
-    #: only catches a game that never ends.
-    max_frames: int = 60_000
+    #: Absolute backstop. **Not an episode length** - a Pac-Man game lasts as long
+    #: as the player keeps lives, so the real watchdog is the episode's stall
+    #: detector (see :class:`EpisodeConfig`). This only stops a runaway loop.
+    max_frames: int = 1_000_000
     #: Frames of play to keep retrying the maze check before failing. The "READY!"
     #: banner is drawn across row 12, so a check on the first frame of a life
     #: legitimately mismatches on nine tiles. Retrying is better than waiting a
@@ -152,7 +157,7 @@ def play_episode(
 
             last_frame = state.frame
             if state.frame > cfg.max_frames:
-                result.error = f"watchdog: frame {state.frame} with no game over"
+                result.error = f"backstop: frame {state.frame} with no game over"
                 break
 
             # The tilemap costs a round trip, so it is sampled on its own cadence

@@ -598,11 +598,20 @@ assumption.
    §5.4. Episodes now run coin-up to game over, death is a within-episode event,
    and every decision carries the outcome of its movement.
 
-   **This fixed the measurements, not just the features.** A complete game is about
-   3600 frames and the old budget was 8000, so every previous episode spent its
-   second half recording decisions against the attract-mode demo. For tier 1 at
-   seed 1337 that was 118 of 188 "decisions" - 63% - made against a demo no agent
-   controls. Final scores were always right; the decision data was mostly fiction.
+   **This fixed the measurements, not just the features.** The policies written so
+   far finish in three to five thousand frames and the old budget was 8000, so every
+   previous episode spent its second half recording decisions against the
+   attract-mode demo. For tier 1 at seed 1337 that was 118 of 188 "decisions" - 63%
+   - made against a demo no agent controls. Final scores were always right; the
+   decision data was mostly fiction.
+
+   Note the asymmetry, which is the real lesson: a *weak* agent ends early and the
+   surplus budget becomes demo frames, while a *strong* one would have been cut off
+   mid-game. A Pac-Man game lasts as long as the player keeps lives - a competent
+   one runs to the level-256 kill screen - so three to five thousand frames is a
+   fact about these policies, not about the game. The watchdog therefore detects a
+   game that has stopped *progressing* (no score, death, level change or movement
+   for a minute) rather than one that is merely long.
 7. `summary.json` and a short look at the numbers.
 
 Phase 2 begins only after step 7 produces clean records.
