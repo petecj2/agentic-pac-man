@@ -733,6 +733,75 @@ pre-digesting the board into derived features would answer a different question 
 would have hidden this result entirely, since the fast model that fails the probe would
 have started succeeding for reasons that have nothing to do with reading a board.
 
+#### Lockstep: reasoning decides better, and is still too slow to finish a game
+
+The sweep above measures whether a model can *read* the board, not whether it can
+*play*. Those were confounded under `realtime`, where a slow model loses turns it
+would otherwise have made. So the board rung was run in **lockstep** -
+`--mechanism pause --speed 0`, emulation frozen while the model thinks - with
+`qwen3.6:35b-a3b` and reasoning enabled. Two attempts, each given about half an hour.
+
+**Neither finished a game.** Both were still on the *first of three lives* when
+stopped:
+
+| run | decisions | score | turns accepted | latency |
+|---|---|---|---|---|
+| attempt 1 (`block`) | 21 | 1,720 | **17/17** | mean 30.0 s, max 63.6 s |
+| attempt 2 (`pause`) | 9 | 220 | **5/5** | mean 24.5 s, max 36.8 s |
+
+**Reasoning clearly decides better**, on three independent signs:
+
+- **Turn acceptance is perfect** - 22 of 22 real turns across both runs, against ~60%
+  under `realtime`. So the refused turns of §9.2 were purely latency, not misjudgement.
+- **The directional bias is gone.** Choices were `RRUURDLULDRRULDLULLDR` and
+  `RRRRULLDR` - genuinely varied, where every non-reasoning configuration answered
+  `RIGHT` about 90% of the time on neutral states. Reasoning changes *what* is chosen,
+  not merely how long it takes.
+- **Zero violations and zero substitutions** across both runs: every reply parsed to a
+  legal move.
+
+**And it is nowhere near fast enough.** A game is 69-189 decisions (§9.5); at ~29 s
+each that is 35-90 minutes of pure inference, and neither attempt cleared its first
+life in half an hour. `lives 3/3` after 21 decisions is not a score, it is an
+unfinished game. **So the honest scoreboard entry for the reasoning rung is: no
+completed game, and therefore no score.** 1,720 in 21 decisions is a pace, not a
+result, and the second run's 220 in 9 shows how little a pace is worth here - the two
+runs diverged sharply from the same seed.
+
+##### An unresolved loose end
+
+Wall-clock time ran about 2.5x the summed decision latencies - roughly 40-48 s per
+decision unaccounted for. That is **not** explained, and the obvious candidates were
+ruled out:
+
+- Not the mechanism: `ghost-aware` completes a full 4,123-frame game through the same
+  `pause` path, unthrottled, in **5 seconds**, with `decide()` at 1.33 ms.
+- Not extra model calls: instrumented with a stub, `agent.calls` equals the number of
+  recorded decisions exactly, with zero short-circuits.
+- Not buffered records: `recording.py` flushes on each record close.
+- Not MAME spinning: `block` burns a full core on its non-yielding wait and `pause`
+  does not (1.4% against 100%), yet efficiency barely moved - 35% to 40%.
+
+**This matters before chasing a lighter model.** If ~40 s per decision is not the
+model, a model ten times faster does not make a game ten times quicker, and the
+arithmetic for any smaller-model plan is wrong until this is understood.
+
+##### Where that leaves the local models
+
+Across the four installed models this line of attack is finished, and the result is a
+clean frontier rather than a failure:
+
+- **Models fast enough to play cannot read the board.** `qwen3-coder:30b` at 191 ms
+  scores 55% on a probe where chance is 50%.
+- **Models that read the board cannot play fast enough.** All three competent
+  configurations exceed 11 s per decision, which under `realtime` is 67+ tiles of slip,
+  and in lockstep is an hour-plus per game.
+
+The next thing to try is therefore a **smaller reasoning model** - the one quadrant
+nothing installed here occupies, since every local reasoning model is 28B or larger.
+That is a question about whether board comprehension survives scaling down, and it is
+worth asking before concluding that an LLM cannot play Pac-Man from a board.
+
 #### Inspecting what the model actually receives
 
 `samples/` holds real decision frames from a game (seed 20001), one file each: the
