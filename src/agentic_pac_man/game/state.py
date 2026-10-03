@@ -17,6 +17,7 @@ from functools import cached_property
 from ..mame.protocol import Direction, State
 from . import maze, memory_map
 from .fruit import Fruit, fruit_for_level
+from .ghosts import Ghost, read_frightened, read_ghosts
 from .memory_map import GameMode
 
 Tile = tuple[int, int]
@@ -45,6 +46,12 @@ class GameView:
     #: What the machine is doing. The episode state machine runs on this; a
     #: policy rarely needs it, because it is only ever asked while playing.
     mode: GameMode = GameMode.UNKNOWN
+    #: The four ghosts, in release order. A ghost with ``tile`` None is off the
+    #: playfield, which usually means inside the ghost house.
+    ghosts: tuple[Ghost, ...] = ()
+    #: Whether the ghosts are currently edible. Global, not per ghost - an
+    #: energizer frightens all four at once.
+    frightened: bool = False
     #: Remaining dots and energizers, or None when not sampled this frame. Only
     #: sampled for policies that declare the DOTS capability, because it costs a
     #: round trip to read the tilemap.
@@ -78,6 +85,26 @@ class GameView:
     @property
     def dots_left(self) -> int | None:
         return None if self.dots is None else len(self.dots)
+
+    @property
+    def threats(self) -> tuple[Ghost, ...]:
+        """Ghosts that can currently kill Pac-Man.
+
+        Requires a known tile but **not** a walkable one. The ghost house is wall
+        in the maze grid, so a ghost at its entrance has ``on_playfield`` False -
+        and can still kill Pac-Man standing in the corridor above it. Filtering
+        those out lost one death in three from attribution.
+        """
+        if self.frightened:
+            return ()
+        return tuple(g for g in self.ghosts if g.tile is not None)
+
+    @property
+    def prey(self) -> tuple[Ghost, ...]:
+        """Ghosts worth chasing while they are edible."""
+        if not self.frightened:
+            return ()
+        return tuple(g for g in self.ghosts if g.tile is not None)
 
     @property
     def fruit(self) -> Fruit | None:
@@ -125,6 +152,16 @@ class GameView:
             out["fruit"] = (
                 None if fruit is None else {"name": fruit.name, "points": fruit.points}
             )
+        if include("ghosts"):
+            out["frightened"] = self.frightened
+            out["ghosts"] = [
+                {
+                    "name": g.name,
+                    "tile": list(g.tile) if g.tile else None,
+                    "on_playfield": g.on_playfield,
+                }
+                for g in self.ghosts
+            ]
         if include("dots"):
             out["dots"] = None if self.dots is None else [list(t) for t in sorted(self.dots)]
             out["energizers"] = (
@@ -159,6 +196,8 @@ def view_of(
         lives=memory_map.lives(by_addr) if playing else None,
         level=memory_map.level(by_addr) if playing else None,
         mode=mode,
+        ghosts=read_ghosts(state.raw) if playing else (),
+        frightened=read_frightened(state.raw) if playing else False,
         dots=dots,
         energizers=energizers,
         raw=dict(state.raw),

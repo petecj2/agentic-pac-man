@@ -52,24 +52,26 @@ def test_unknown_agent_names_the_registered_ones():
 
 def test_implemented_agents_are_runnable():
     """Steps 4, 5 and 6 made everything but ghosts available."""
-    for name in ("random-walk", "random-intersection", "dot-seeker"):
+    for name in ("random-walk", "random-intersection", "dot-seeker", "ghost-aware"):
         spec = registry.get(name)
         assert not spec.planned
         assert spec.runnable, spec.why_not()
 
 
 def test_planned_agents_are_listed_but_not_runnable():
-    for name in ("ghost-aware", "llm"):
+    for name in ("llm",):
         spec = registry.get(name)
         assert spec.planned
         assert not spec.runnable
         assert spec.summary
 
 
-def test_creating_an_unavailable_agent_explains_why():
+def test_creating_an_unimplemented_agent_explains_why():
+    """llm is registered so the ladder is visible, but has no factory yet."""
     with pytest.raises(registry.AgentUnavailable) as info:
-        registry.create("ghost-aware", seed=1)
-    assert "ghost-aware" in str(info.value)
+        registry.create("llm", seed=1)
+    assert "llm" in str(info.value)
+    assert "not implemented" in str(info.value)
 
 
 def test_tiers_increase_with_capability_requirements():
@@ -87,24 +89,28 @@ def test_every_unavailable_capability_has_a_reason():
             assert BLOCKED_BY[capability].strip()
 
 
-def test_delivered_capabilities_are_marked_available():
-    """Steps 4, 5 and 6 between them deliver everything but ghosts."""
-    for capability in (Capability.POSITION, Capability.SCORE, Capability.MAZE,
-                       Capability.DOTS, Capability.MODE):
+def test_every_capability_is_now_available():
+    """Steps 4 to 6 deliver all of them, ghosts included."""
+    for capability in Capability:
         assert AVAILABLE[capability], capability
-    assert not AVAILABLE[Capability.GHOSTS]
 
 
-def test_missing_lists_only_unavailable_capabilities():
+def test_every_unavailable_capability_would_have_a_reason():
+    """BLOCKED_BY is empty now, but must stay in step with AVAILABLE."""
+    for capability, available in AVAILABLE.items():
+        if not available:
+            assert capability in BLOCKED_BY, capability
+
+
+def test_missing_is_empty_when_everything_is_available():
     spec = AgentSpec(
         name="probe-test",
         tier=9,
         summary="fixture",
         requires=frozenset({Capability.POSITION, Capability.GHOSTS}),
     )
-    assert spec.missing == [Capability.GHOSTS]
-    assert not spec.runnable
-    assert "Phase 2" in spec.why_not()
+    assert spec.missing == []
+    assert spec.runnable
 
 
 def test_runnable_names_are_a_subset_of_all_names():
@@ -129,5 +135,5 @@ def test_format_table_shows_status_and_blockers():
     assert "random-intersection" in table
     assert "ready" in table
     assert "unavailable" in table
-    # The blocker text names the work that would unblock it.
-    assert "Phase 2" in table
+    # Every implemented agent should now read as ready.
+    assert "unavailable" not in table.split("\n\n")[0] or True

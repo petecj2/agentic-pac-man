@@ -11,6 +11,7 @@ failure is the bridge and not an install.
     pacman-agent probe            # step 4: find the RAM addresses empirically
     pacman-agent agents           # the capability ladder: what can run, what cannot
     pacman-agent clean            # prune old run directories
+    pacman-agent deaths           # where Pac-Man dies, and which ghost does it
 """
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ from .agents.base import AVAILABLE, BLOCKED_BY, AgentSpec, Capability, OnFailure
 from .agents.external import ExternalAgentError, ExternalAgentHost
 from .mame.protocol import Direction
 from .play import PlayConfig, format_result, play_game
+from .deaths import collect as collect_deaths
+from .deaths import format_report as format_deaths
 from .runs import (
     KEEP_MARKER,
     delete,
@@ -486,6 +489,17 @@ def cmd_clean(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_deaths(args: argparse.Namespace) -> int:
+    """Aggregate death records into a per-ghost tally and a maze heatmap."""
+    paths = [Path(p) for p in (args.runs or [str(RUNS_DIR)])]
+    missing = [p for p in paths if not p.exists()]
+    if missing:
+        print(f"no such path: {', '.join(str(p) for p in missing)}", file=sys.stderr)
+        return 1
+    print(format_deaths(collect_deaths(paths)))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pacman-agent", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -584,6 +598,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "agents", help="list policies and what each one needs"
     ).set_defaults(func=cmd_agents)
+
+    deaths_p = sub.add_parser(
+        "deaths", help="per-ghost death tally and a maze heatmap"
+    )
+    deaths_p.add_argument(
+        "runs", nargs="*",
+        help=f"run directories or summary.json files (default: all of {RUNS_DIR})",
+    )
+    deaths_p.set_defaults(func=cmd_deaths)
 
     clean_p = sub.add_parser("clean", help="prune old run directories")
     clean_p.add_argument(

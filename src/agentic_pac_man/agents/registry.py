@@ -94,6 +94,7 @@ def _register_builtins() -> None:
     the policies import from .base, and .base must not depend on the registry.
     """
     from .dot_seeker import DotSeekerAgent
+    from .ghost_aware import GhostAwareAgent
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
@@ -150,8 +151,9 @@ def _register_builtins() -> None:
             name="ghost-aware",
             tier=3,
             summary=(
-                "Dot-seeking with a danger penalty: avoids moves that close distance "
-                "on a chasing ghost, and chases frightened ones."
+                "Dot-seeking with a danger penalty: moves near a ghost that can "
+                "kill cost extra, and while the ghosts are frightened it chases "
+                "the nearest one instead of avoiding it."
             ),
             requires=frozenset(
                 {
@@ -161,9 +163,16 @@ def _register_builtins() -> None:
                     Capability.GHOSTS,
                 }
             ),
-            trigger=Trigger.DECISION_POINT,
-            planned=True,
-        )
+            # Every frame, not at decision points - measured, not assumed. Asked
+            # only at junctions it scores no better than dot-seeker (4058 vs
+            # 3860, noise at n=5); asked every frame it averages 4688. Danger is
+            # a continuously moving quantity and junction cadence samples it too
+            # coarsely. Goals are different: dots barely move, so dot-seeker is
+            # perfectly served by the sparse trigger.
+            trigger=Trigger.EVERY_FRAME,
+            strict_moves=True,
+        ),
+        lambda seed: GhostAwareAgent(seed=seed),
     )
     register(
         AgentSpec(

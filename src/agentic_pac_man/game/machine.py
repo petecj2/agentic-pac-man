@@ -54,8 +54,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from . import maze
+from .ghosts import DEATH_ANIMATION_FRAMES
 from .memory_map import GameMode
 from .state import GameView
+
+Tile = tuple[int, int]
 
 
 class Phase(StrEnum):
@@ -104,6 +108,16 @@ class LifeRecord:
     #: "death" or "game_over". The last life ends by the game ending, not by
     #: dying, so a closed record is not evidence of a death.
     ended_by: str | None = None
+    #: Which ghost caught Pac-Man, and where. Both come from the *collision*,
+    #: which precedes the lives decrement by the death animation - by the time
+    #: the counter drops, the ghosts have been reset to the house.
+    killed_by: str | None = None
+    death_tile: Tile | None = None
+    death_frame: int | None = None
+    #: "threat" when a ghost that could kill was seen next to Pac-Man;
+    #: "uncertain" when only a nominally-edible one was, which happens because
+    #: frightened mode is tracked globally rather than per ghost.
+    attribution: str | None = None
 
     @property
     def points(self) -> int | None:
@@ -156,6 +170,14 @@ class Game:
     #: Counted from DIED signals. Inferring it from closed life records
     #: over-counts by one, because game over closes the final life too.
     death_count: int = 0
+    #: Kills per ghost, and where Pac-Man died. The raw material for a death
+    #: heatmap and for asking which ghost is actually the dangerous one.
+    deaths_by_ghost: dict[str, int] = field(default_factory=dict)
+    death_tiles: list[Tile] = field(default_factory=list)
+    #: Deaths with no ghost near Pac-Man in the window at all. Should be zero;
+    #: a non-zero count means the attribution window or the ghost addresses are
+    #: wrong, so it is reported rather than hidden.
+    unattributed_deaths: int = 0
     play_began_frame: int | None = None
     end_frame: int | None = None
     abort_reason: str | None = None
@@ -167,6 +189,15 @@ class Game:
     _prev_level: int | None = None
     _last_progress_frame: int = 0
     _progress_key: tuple | None = None
+    #: (frame, ghost name, Pac-Man's tile, tile distance) for the closest a
+    #: dangerous ghost has come. Remembered because a death is reported about 160
+    #: frames later, by which point the ghosts have been reset.
+    _pending_collision: tuple[int, str, Tile, int] | None = None
+    #: The same, but ignoring whether the ghost was edible. Used only when no
+    #: dangerous-ghost collision was seen, because frightened mode is tracked
+    #: globally: a ghost Pac-Man has eaten respawns able to kill while the flag
+    #: still reads frightened, and that death would otherwise go unattributed.
+    _pending_any: tuple[int, str, Tile, int] | None = None
 
     # -- properties --------------------------------------------------------
 
@@ -278,8 +309,50 @@ class Game:
             self._prev_level = view.level
             self.level = view.level
 
+        # Remember how close a ghost that can actually kill has come. A frightened
+        # ghost sharing Pac-Man's tile is Pac-Man eating it, not a death.
+        #
+        # Adjacency counts, not just an exact tile match: Pac-Man and a ghost
+        # approaching each other at a pixel or two per frame can swap tiles
+        # between two samples without ever sharing one, which lost one death in
+        # three when the test was equality.
+        if view.tile is not None:
+            closest_threat = None
+            closest_any = None
+            # Adjacency through the maze, not Manhattan distance: the side
+            # tunnels wrap, so a ghost one step away across the wrap is 27
+            # columns away arithmetically. That lost a death at the tunnel mouth.
+            adjacent = set(maze.neighbours(view.tile))
+            for ghost in view.ghosts:
+                if ghost.tile is None:
+                    continue
+                if ghost.tile == view.tile:
+                    distance = 0
+                elif ghost.tile in adjacent:
+                    distance = 1
+                else:
+                    continue
+                candidate = (frame, ghost.name, view.tile, distance)
+                if closest_any is None or distance < closest_any[3]:
+                    closest_any = candidate
+                if not view.frightened and (
+                    closest_threat is None or distance < closest_threat[3]
+                ):
+                    closest_threat = candidate
+
+            # Prefer a nearer encounter, but let a newer one of equal closeness
+            # replace it: the last thing to touch Pac-Man is the likeliest killer.
+            for candidate, attr in ((closest_threat, "_pending_collision"),
+                                    (closest_any, "_pending_any")):
+                if candidate is None:
+                    continue
+                previous = getattr(self, attr)
+                if previous is None or candidate[3] <= previous[3]:
+                    setattr(self, attr, candidate)
+
         if view.lives is not None:
             if self._prev_lives is not None and view.lives < self._prev_lives:
+                self._attribute_death(view)
                 self._close_life(view, "death")
                 self.death_count += 1
                 signals.append(Signal.DIED)
@@ -321,6 +394,35 @@ class Game:
         )
         return [Signal.PLAY_BEGAN]
 
+    def _attribute_death(self, view: GameView) -> None:
+        """Name the killer and the place, from the remembered collision.
+
+        The window allows a little slack past the measured animation length
+        rather than demanding an exact match; a collision far older than that is
+        a different event and is better left unattributed than guessed at.
+        """
+        life = self.current_life
+        window = DEATH_ANIMATION_FRAMES * 2
+
+        def usable(pending):
+            return pending is not None and view.frame - pending[0] <= window
+
+        pending, certainty = self._pending_collision, "threat"
+        if not usable(pending):
+            pending, certainty = self._pending_any, "uncertain"
+        self._pending_collision = self._pending_any = None
+
+        if life is None or not usable(pending):
+            self.unattributed_deaths += 1
+            return
+        frame, name, tile, _distance = pending
+        life.killed_by = name
+        life.death_tile = tile
+        life.death_frame = frame
+        life.attribution = certainty
+        self.deaths_by_ghost[name] = self.deaths_by_ghost.get(name, 0) + 1
+        self.death_tiles.append(tile)
+
     def _close_life(self, view: GameView, ended_by: str) -> None:
         life = self.current_life
         if life is not None:
@@ -347,6 +449,9 @@ class Game:
             "score": self.final_score,
             "level": self.level,
             "deaths": self.deaths,
+            "deaths_by_ghost": dict(sorted(self.deaths_by_ghost.items())),
+            "death_tiles": [list(t) for t in self.death_tiles],
+            "unattributed_deaths": self.unattributed_deaths,
             "lives_used": len(self.lives),
             "lives_at_start": self.lives_at_start,
             "extra_lives": self.extra_lives,
@@ -365,6 +470,10 @@ class Game:
                     "points": life.points,
                     "decisions": life.decisions,
                     "ended_by": life.ended_by,
+                    "killed_by": life.killed_by,
+                    "death_tile": list(life.death_tile) if life.death_tile else None,
+                    "death_frame": life.death_frame,
+                    "attribution": life.attribution,
                 }
                 for life in self.lives
             ],

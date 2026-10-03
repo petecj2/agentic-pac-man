@@ -40,7 +40,8 @@ class Capability(StrEnum):
     #: Game state: attract / credit / playing. Step 6. Mostly a host concern -
     #: an agent is only ever asked while playing - but exposed for completeness.
     MODE = "mode"
-    #: Ghost positions and their chase/scatter/frightened modes. Phase 2.
+    #: Ghost positions, and whether they are edible. Chase/scatter is not
+    #: decoded; frightened is, and globally rather than per ghost.
     GHOSTS = "ghosts"
 
 
@@ -52,13 +53,13 @@ AVAILABLE: dict[Capability, bool] = {
     Capability.MAZE: True,       # step 5: frozen grid derived from video RAM
     Capability.DOTS: True,       # step 5: read from the video-RAM tilemap
     Capability.MODE: True,       # step 6: 0x4E00, attract/credit/playing
-    Capability.GHOSTS: False,    # Phase 2
+    Capability.GHOSTS: True,     # step 6+: 0x4D00-0x4D07, frightened from sprite colour
 }
 
 #: Why a capability is missing, shown when an agent cannot run.
-BLOCKED_BY: dict[Capability, str] = {
-    Capability.GHOSTS: "Phase 2: ghost addresses have not been probed",
-}
+#: Nothing is blocked any more; kept because the registry reads it and the next
+#: capability to be added will need it again.
+BLOCKED_BY: dict[Capability, str] = {}
 
 
 class Instruction(StrEnum):

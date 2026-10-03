@@ -617,8 +617,14 @@ assumption.
    `random-intersection` ~1,943, `dot-seeker` ~4,105. Each rung roughly doubles the
    one below, and `dot-seeker` is the first to clear a level.
 
-   Phase 1 is complete. The remaining capability is `ghosts`, which both
-   `ghost-aware` and the Phase 2 `llm` policy need.
+   Phase 1 is complete. Ghosts have since been probed too (ARCHITECTURE §4.5), so
+   `ghost-aware` exists and **every capability the `llm` policy needs is available**.
+
+   One finding from that rung is worth carrying into Phase 2: `ghost-aware` scores
+   no better than `dot-seeker` when asked only at decision points, and 15% better
+   when asked every frame. A goal barely moves; a threat moves every frame. Since a
+   local model cannot be asked 60 times a second, an LLM policy will be working with
+   the sparse trigger - the one that was *not* enough for danger.
 
 Phase 2 begins only after step 7 produces clean records.
 

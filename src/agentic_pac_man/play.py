@@ -310,6 +310,17 @@ def format_result(result: GameResult) -> str:
         )
         lines.append(f"  per life   {detail}")
 
+    killers = game.get("deaths_by_ghost") or {}
+    if killers:
+        lines.append(
+            "  killed by  " + ", ".join(f"{name} x{n}" for name, n in killers.items())
+        )
+    tiles = game.get("death_tiles") or []
+    if tiles:
+        lines.append(
+            "  died at    " + ", ".join(f"({t[0]},{t[1]})" for t in tiles)
+        )
+
     if rec:
         rate = rec.get("turn_accept_rate")
         lines.append(

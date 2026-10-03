@@ -303,8 +303,12 @@ def watch_addresses() -> dict[str, int]:
     """The addresses bridge.lua should report every frame, by name.
 
     Keeps the Lua-side watch list derived from this module rather than duplicated
-    in the script, so a corrected address only has to change here.
+    in the script, so a corrected address only has to change here. Ghost positions
+    and colours are included so they ride along in the ordinary state packet
+    instead of costing a round trip per frame.
     """
+    from .ghosts import watch_addresses as ghost_watch
+
     out: dict[str, int] = {}
     for spec in ALL:
         if spec.size == 1:
@@ -312,4 +316,5 @@ def watch_addresses() -> dict[str, int]:
         else:
             for i in range(spec.size):
                 out[f"{spec.name}{i}"] = spec.addr + i
+    out.update(ghost_watch())
     return out

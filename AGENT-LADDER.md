@@ -126,7 +126,7 @@ agent                status        asked           requires
 random-walk          ready         every_frame     nothing
 random-intersection  ready         decision_point  maze, position
 dot-seeker           ready         decision_point  dots, maze, position
-ghost-aware          unavailable   decision_point  dots, ghosts, maze, position
+ghost-aware          ready         every_frame     dots, ghosts, maze, position
 llm                  unavailable   decision_point  dots, ghosts, maze, mode, position, score
 ```
 
@@ -138,25 +138,26 @@ design document — and each build step has a concrete definition of done.
 
 Four seeds each, complete games, coin-up to game over:
 
-| | `random-walk` | `random-intersection` | `dot-seeker` |
-|---|---|---|---|
-| Sees | nothing | the maze | the maze and the dots |
-| Chooses | uniformly at random | uniformly among legal moves | the move nearest a dot |
-| Scores | 620, 580, 1370, 810 | 1530, 2080, 1670, 2490 | 5470, 2680, 2800, 5470 |
-| **Mean** | **845** | **1,943** | **4,105** |
-| Best level | 1 | 1 | **2** |
-| Decisions per game | ~370 | ~105 | ~135 |
-| Moves into walls | ~45% | 0 | 0 |
-| `decide()` p50 | 0.00 ms | 0.01 ms | 0.42 ms |
+| | `random-walk` | `random-intersection` | `dot-seeker` | `ghost-aware` |
+|---|---|---|---|---|
+| Sees | nothing | the maze | + the dots | + the ghosts |
+| Chooses | at random | among legal moves | nearest dot | nearest dot, away from danger |
+| Asked | every frame | at junctions | at junctions | **every frame** |
+| Mean score | 845 | 1,943 | 3,860 | **4,688** |
+| Best | 1,370 | 2,490 | 5,470 | **7,140** |
+| Turns taken | 100% | 100% | 100% | ~92% |
 
-Each rung roughly doubles the one below. The jumps are for different reasons, which
-is the point of keeping them separate: knowing the maze stops moves being wasted,
-and having a goal stops the walk being a walk.
+Each rung improves on the one below, though not all for the reasons you might
+expect. Knowing the maze stops moves being wasted; having a goal stops the walk
+being a walk; and knowing the ghosts helps **only once the policy is asked often
+enough to react** - see below.
 
-`dot-seeker` is also the first policy to **clear a level** - twice in four games.
-Note that two of those games scored exactly 5470: a greedy policy is close to
-deterministic, so its seed mostly breaks ties and the remaining variance comes from
-the ghosts rather than from the agent.
+`dot-seeker` is the only policy to have cleared a level, which is worth noting
+against its lower mean: it is bimodal, scoring either ~2,800 or ~5,470 depending on
+whether it survives long enough to finish level 1. Two of its games scored
+identically, because a greedy policy is close to deterministic - its seed mostly
+breaks ties, and the remaining variance comes from the ghosts rather than the
+agent.
 
 ---
 
@@ -250,15 +251,50 @@ too slow for the policy, not that the policy is bad.
 
 ---
 
-## 7. Planned rungs
+## 7. `ghost-aware`
 
-### `ghost-aware`
+Keeps the greedy dot objective and adds two things: a **danger penalty** on moves
+near a ghost that can kill, and an **appetite** - while the ghosts are frightened it
+chases the nearest one instead of avoiding it, because a ghost is worth 200–1600
+points against a dot's 10. Both are distance fields, so a decision stays a handful
+of lookups.
 
-*Requires `ghosts` (Phase 2).* Dot-seeking with a danger penalty: avoid moves that
-close distance on a chasing ghost, chase frightened ones after an energizer.
+### The trigger mattered more than the policy
 
-Blocked on probing ghost positions and mode encoding, which is the same empirical
-exercise as step 4 applied to four more actors.
+This is the first policy to declare `every_frame`, and that was measured rather than
+assumed:
+
+| asked | mean over 5 games |
+|---|---|
+| at decision points | 4,058 — indistinguishable from `dot-seeker`'s 3,860 |
+| **every frame** | **4,688**, best 7,140 |
+
+The principle generalises: **a goal barely moves, a threat moves every frame.** A dot
+stays where it is, so the sparse trigger costs `dot-seeker` nothing. Danger sampled
+two or three times a second is too coarse to act on. What a policy reasons about
+should determine how often it is asked.
+
+The cost is visible in the records — re-deciding mid-corridor means about one request
+in ten is refused by the hardware, so `turn_accepted` falls from 100% to ~92%. That
+is the price of reacting, not a defect.
+
+### What it still does not do
+
+Note that it does **not** die less: still three deaths in every game. The gain is
+that it eats more before dying, not that it survives longer.
+
+**Energizer timing.** A good player saves an energizer until ghosts converge, then
+eats it. Here energizers are just dots worth more, so the policy sometimes spends
+one while perfectly safe. Doing better needs to reason about where ghosts *will* be.
+
+**Ghost personalities.** Blinky chases, Pinky aims ahead, Inky is erratic, Clyde
+gives up at close range. All four are treated identically: their positions and
+release order are known, their targeting rules are not decoded, and guessing them
+would be guessing.
+
+---
+
+## 8. Planned rungs
 
 ### `llm`
 
@@ -275,7 +311,7 @@ is a small tool surface over `GameView`: `get_game_state()`, `get_legal_moves()`
 
 ---
 
-## 8. Out-of-process agents
+## 9. Out-of-process agents
 
 **Agents are language-agnostic.** The protocol leaves the process: newline-delimited
 JSON over a TCP socket, mirroring the MAME bridge so the codebase has one pattern
@@ -352,7 +388,7 @@ so the view is still being **changed freely rather than migrated**.
 
 ---
 
-## 9. Adding an agent
+## 10. Adding an agent
 
 1. Write the policy. It needs a `name`, and `decide(view) -> Direction | None`.
 2. Register it in `agents/registry.py` with an `AgentSpec` and a **factory**, not an
@@ -400,7 +436,7 @@ blocking what.
 
 ---
 
-## 10. Game records
+## 11. Game records
 
 One JSON line per decision, in `runs/<id>/game_NNN.jsonl`:
 
@@ -411,6 +447,18 @@ One JSON line per decision, in `runs/<id>/game_NNN.jsonl`:
  "latency_s": 2.2e-05, "violation": null, "substituted": false,
  "score": 50, "lives": 3, "dots_left": null}
 ```
+
+Every record carries the **outcome** of the movement it caused, attached
+retroactively, and a life that ended in a death records **which ghost** and
+**where**:
+
+```json
+"killed_by": "blinky", "death_tile": [24, 30], "attribution": "threat"
+```
+
+`pacman-agent deaths` aggregates those across runs into a per-ghost tally and a
+maze heatmap. Over 36 games: **Blinky 41%, Inky 32%, Pinky 22%, Clyde 5%** — Blinky
+is far and away the most dangerous, Clyde barely a threat.
 
 `legal` and `at_decision_point` are what distinguish a real decision from a blind
 re-roll. `latency_s`, `violation` and `substituted` come from the runner and are what

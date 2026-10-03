@@ -332,10 +332,60 @@ several decrements of one, which is what separates a life counter from a mode by
 switch, and Pac-Man awards a bonus life at the `:DSW1 Bonus Life` threshold, so the
 counter can go *up*. Nothing downstream may assume otherwise.
 
-### 4.5 What we still don't know
+### 4.5 Ghosts, and attributing deaths
 
-**Ghosts** — positions and chase/scatter/frightened modes. Not probed yet, and the
-last capability the ladder is waiting on.
+The actor table runs from `0x4D00`, two bytes per actor as (y, x), with Pac-Man last
+at `0x4D08/09`. The four before him are the ghosts:
+
+| address | identity | evidence |
+|---|---|---|
+| `0x4D00/01` | **Blinky** | the only ghost that starts outside the house, at (14, 12) |
+| `0x4D02/03` | Pinky | starts inside at (14, 15); 25% of frames in the house |
+| `0x4D04/05` | Inky | starts inside at (16, 15); 36% in the house |
+| `0x4D06/07` | Clyde | starts inside at (12, 15); 57% in the house |
+
+Three independent lines agree: starting positions, time-in-house matching release
+order, and death attribution. *Blinky is measured* — it is the one outside. The other
+three names follow canonical release order rather than direct measurement, and that
+caveat is kept visible in `game/ghosts.py`.
+
+**Frightened** is read from the sprite colour bytes `0x4FF5/7/9/B`, which move
+together to `0x11` (blue) and alternate with `0x12` (the white flash as the timer
+expires). It is exposed as a single global flag, because an energizer frightens all
+four at once. Per-ghost edibility is *not* resolved: a ghost Pac-Man eats returns
+dangerous while the flag still reads frightened, and one sprite slot shows a colour
+belonging to no ghost for about a third of a game — unexplained, so not claimed.
+
+#### The death animation hides the killer
+
+`lives` decrements about **160 frames** after the collision, and by then the ghosts
+have been reset to the house. Reading ghost positions at the death signal therefore
+finds nothing, which is exactly what the first attempt found. The killer has to be
+identified at the *collision* and remembered until the death resolves.
+
+Three details were each worth a bug:
+
+- **Adjacency, not equality.** Two actors closing at a pixel or two per frame can
+  swap tiles between samples without ever sharing one.
+- **Adjacency through the maze, not Manhattan distance.** The tunnels wrap, so a
+  ghost one step away across the wrap is 27 columns away arithmetically.
+- **A ghost in the house still counts.** The house is wall in the maze grid, so such
+  a ghost has `on_playfield` False — and can still kill Pac-Man in the corridor
+  above it. Filtering those out lost one death in three.
+
+Attribution carries a certainty: `threat` when a ghost that could kill was beside
+Pac-Man, `uncertain` when only a nominally-edible one was — the global-frightened
+case above. Deaths with no ghost nearby at all are counted in
+`unattributed_deaths` rather than hidden; it currently runs about one in nine.
+
+### 4.6 What we still don't know
+
+**Ghost targeting.** Each ghost has its own rule for choosing a direction, and none
+of them is decoded. Positions are enough for a policy to avoid danger; predicting
+where a ghost will *go* would need them.
+
+**Chase/scatter phases.** Ghosts alternate between pursuing and retreating on a
+level-dependent schedule. Not probed.
 
 ---
 
@@ -505,6 +555,7 @@ src/agentic_pac_man/
   cli.py                         pacman-agent
   play.py                        the play loop
   recording.py                   decision records with retroactive outcomes
+  deaths.py                      per-ghost death tally and maze heatmap
   probe.py                       RAM address identification (step 4)
   runs.py                        run-directory naming, discovery and pruning
   mame/
@@ -519,6 +570,8 @@ src/agentic_pac_man/
     vram.py                      video RAM layout, tile codes, dot reading
     maze.py                      frozen maze grid + geometry
     pathing.py                   multi-source BFS: distance to the nearest dot
+    ghosts.py                    ghost positions, frightened state, death timing
+    machine.py                   the game state machine (coin -> game over)
     state.py                     GameView: the decoded view policies see
   agents/
     base.py                      Instruction, Trigger, Capability, AgentSpec
@@ -527,7 +580,7 @@ src/agentic_pac_man/
     external.py                  adapter making a remote agent look like a policy
     ...                          see AGENT-LADDER.md
 examples/                        reference external agents (Python, Node)
-tests/                           320 tests, no emulator required
+tests/                           363 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

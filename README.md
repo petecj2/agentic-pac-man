@@ -93,6 +93,7 @@ uv run pacman-agent doctor    # confirms MAME, the ROM and bridge.lua
 | `pacman-agent handshake` | Proves the bridge round-trips and input reaches the game. |
 | `pacman-agent mock-handshake` | The same driver against a fake client — **no MAME needed.** |
 | `pacman-agent clean` | Prunes old run directories. Dry run unless `--yes`. |
+| `pacman-agent deaths` | Per-ghost death tally and a maze heatmap, across runs. |
 
 Pass `--port 0` to pick a free port and avoid colliding with another run. Artifacts —
 MAME's own log, decision records, findings — land in `runs/<timestamp>-<command>/`.
@@ -163,6 +164,15 @@ uv run pacman-agent handshake --port 0
 Coins up, holds one direction, and reports which RAM addresses moved. `--rom <set>`
 smoke-tests the transport against any romset you happen to have; game-level checks are
 reported but do not fail the run, since they are meaningless on other hardware.
+
+### Where Pac-Man dies
+
+```bash
+uv run pacman-agent deaths
+```
+
+Aggregates death records across runs into a per-ghost tally and a heatmap drawn on
+the maze. Over 36 games: **Blinky 41%, Inky 32%, Pinky 22%, Clyde 5%.**
 
 ### Prune old runs
 
