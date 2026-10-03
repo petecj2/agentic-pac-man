@@ -334,6 +334,10 @@ a triple reaching 65000, which a random walk cannot score. Score detection now
 also requires starting at zero, increments that are multiples of 10, and a
 plausible ceiling.
 
+**Game mode and lives.** `0x4E00` was recorded as `lives` for two build steps and is
+the game mode; the real counter is `0x4E14`. See §5.4 - it is the most instructive
+mistake in this project.
+
 **Dots are not in work RAM.** Several bytes rise monotonically from zero, and
 cross-run agreement promoted `0x4E02` as verified — but the score proved 47 dots
 had been eaten while that byte read 35. Cross-checking the dot count against
@@ -399,6 +403,27 @@ The column axis stays aligned with the video RAM column index rather than the
 screen, so `vram.address_of` stays a straight index calculation and
 `verify_against_vram` stays a direct comparison. Policies never need to know which
 way is visually left; they choose among legal moves.
+
+### 5.4 The misidentification worth remembering
+
+A predicate of "reads exactly 3 at game start, never increases, stays small"
+identified the **game mode** as `lives`, and three independent probe runs agreed.
+
+The mode byte reads 3 while playing and 1 in attract, and the game ends every run,
+so "starts at 3 and counts down" is true of it. Agreement across runs did not help,
+because the confounder is systematic:
+
+> Cross-run agreement protects against noise, not against a predicate that is
+> systematically wrong.
+
+What caught it: watching a *death* specifically - the real counter steps
+3 → 2 → 1 → 0 while the mode jumps 3 → 1, skipping 2 - and then *using* the byte
+rather than correlating with it, by driving coin-up and start off it with no frame
+delays. A merely-correlated byte could not have done that.
+
+The probe's predicate now requires several decrements of one, and permits increases,
+because lives genuinely are not monotone: the starting count is a DIP and a bonus
+life is awarded at a score threshold.
 
 ### 5.3 Decision points
 
@@ -568,9 +593,16 @@ assumption.
    tier-1 `random-intersection` policy — the one this document specifies — landed
    with it and averages ~1940 points against the blind walk's ~713 over four
    seeds.
-6. `Recorder` and the real episode state machine: three lives, death as a
-   within-episode event, score per life. **Blocked on decoding game state**, which
-   is what turns "ends at a frame budget" into "ends at game over".
+6. ~~`Recorder` and the real episode state machine.~~ Done. Game mode is `0x4E00`
+   (1 attract / 2 credit / 3 playing) and the real lives counter is `0x4E14` - see
+   §5.4. Episodes now run coin-up to game over, death is a within-episode event,
+   and every decision carries the outcome of its movement.
+
+   **This fixed the measurements, not just the features.** A complete game is about
+   3600 frames and the old budget was 8000, so every previous episode spent its
+   second half recording decisions against the attract-mode demo. For tier 1 at
+   seed 1337 that was 118 of 188 "decisions" - 63% - made against a demo no agent
+   controls. Final scores were always right; the decision data was mostly fiction.
 7. `summary.json` and a short look at the numbers.
 
 Phase 2 begins only after step 7 produces clean records.

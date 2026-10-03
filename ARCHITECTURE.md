@@ -192,11 +192,11 @@ seeds, and an address counts only if it qualifies in every one.
 | Field | Address | Encoding | Status |
 |---|---|---|---|
 | `score` | `0x4E80` | 3-byte BCD, little-endian | chosen |
-| `lives` | `0x4E00` | u8 | **verified** |
+| `mode` | `0x4E00` | u8: 1 attract, 2 credit, 3 playing | **verified** |
+| `lives` | `0x4E14` | u8, not monotone | **verified** |
 | `pac_y` | `0x4D08` | u8 (pixels) | chosen |
 | `pac_x` | `0x4D09` | u8 (pixels) | chosen |
 | `level` | `0x4E13` | u8, **zero-based** | **verified** |
-| game mode | — | — | **unidentified** |
 
 `verified` = uniquely identified. `chosen` = several addresses qualified in every
 run and are indistinguishable in one-player play; `memory_map.py` records which was
@@ -306,14 +306,36 @@ producing a policy that walks into walls.
 and a corrected address changes in one place. The Lua defaults match, for standalone
 use.
 
+### 4.4a A wrong answer that survived three agreeing runs
+
+`0x4E00` was recorded as **`lives`** for two build steps. It is the **game mode**.
+
+The predicate that found it — "reads exactly 3 at game start, never increases,
+stays small" — is also satisfied by a mode byte whose *playing* state happens to be
+3, because the game leaves `playing` (3) for `attract` (1) at the end of every run.
+Three independent probe runs agreed on it. That felt like verification and was not:
+
+> **Cross-run agreement protects against noise, not against a predicate that is
+> systematically wrong.** The confounder was present in every run.
+
+Two things would have caught it sooner. Watching a *death* specifically — the real
+counter steps 3 → 2 → 1 → 0 while `0x4E00` jumps 3 → 1, skipping 2 entirely. And
+*using* the value rather than correlating with it: the test that settled it was
+driving coin-up and start off the byte with no frame delays at all, which a
+merely-correlated byte could not do.
+
+The real lives counter is `0x4E14`, the one address in work RAM that decrements
+*repeatedly* inside a single playing stretch. `probe.py`'s predicate now requires
+several decrements of one, which is what separates a life counter from a mode byte.
+
+**Lives are not monotone and not always 3.** The starting count is the `:DSW1 Lives`
+switch, and Pac-Man awards a bonus life at the `:DSW1 Bonus Life` threshold, so the
+counter can go *up*. Nothing downstream may assume otherwise.
+
 ### 4.5 What we still don't know
 
-**Game mode** — attract, ready, playing, dying, level-clear, game-over. The probe
-lists candidate bytes with few distinct values, but mapping values to states needs a
-deliberate test per state (die on purpose, clear a level). Until then `play` coins
-up on a fixed frame schedule and ends an episode on a frame budget.
-
-**Ghosts** — positions and chase/scatter/frightened modes. Not probed yet.
+**Ghosts** — positions and chase/scatter/frightened modes. Not probed yet, and the
+last capability the ladder is waiting on.
 
 ---
 
@@ -481,7 +503,8 @@ mame/bridge.lua                  the MAME half: coroutine loop, RAM reads, input
 src/agentic_pac_man/
   config.py                      paths, ports, MAME and ROM discovery
   cli.py                         pacman-agent
-  play.py                        the play loop and episode records
+  play.py                        the play loop
+  recording.py                   decision records with retroactive outcomes
   probe.py                       RAM address identification (step 4)
   runs.py                        run-directory naming, discovery and pruning
   mame/
@@ -492,6 +515,7 @@ src/agentic_pac_man/
     mock.py                      fake bridge.lua, for testing without MAME
   game/
     memory_map.py                verified RAM addresses + decoders
+    episode.py                   the episode state machine (coin -> game over)
     vram.py                      video RAM layout, tile codes, dot reading
     maze.py                      frozen maze grid + geometry
     state.py                     GameView: the decoded view policies see
@@ -502,7 +526,7 @@ src/agentic_pac_man/
     external.py                  adapter making a remote agent look like a policy
     ...                          see AGENT-LADDER.md
 examples/                        reference external agents (Python, Node)
-tests/                           240 tests, no emulator required
+tests/                           289 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

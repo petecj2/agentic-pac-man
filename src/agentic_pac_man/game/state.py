@@ -17,6 +17,7 @@ from functools import cached_property
 from ..mame.protocol import Direction, State
 from . import maze, memory_map
 from .fruit import Fruit, fruit_for_level
+from .memory_map import GameMode
 
 Tile = tuple[int, int]
 
@@ -41,6 +42,9 @@ class GameView:
     #: One-based level. Drives ghost speed and frightened duration, so policies
     #: that care about danger need it.
     level: int | None = None
+    #: What the machine is doing. The episode state machine runs on this; a
+    #: policy rarely needs it, because it is only ever asked while playing.
+    mode: GameMode = GameMode.UNKNOWN
     #: Remaining dots and energizers, or None when not sampled this frame. Only
     #: sampled for policies that declare the DOTS capability, because it costs a
     #: round trip to read the tilemap.
@@ -116,6 +120,7 @@ class GameView:
             out["score"] = self.score
             out["lives"] = self.lives
             out["level"] = self.level
+            out["mode"] = self.mode.value
             fruit = self.fruit
             out["fruit"] = (
                 None if fruit is None else {"name": fruit.name, "points": fruit.points}
@@ -147,6 +152,7 @@ def view_of(
         score=memory_map.score(by_addr),
         lives=memory_map.lives(by_addr),
         level=memory_map.level(by_addr),
+        mode=memory_map.mode(by_addr),
         dots=dots,
         energizers=energizers,
         raw=dict(state.raw),

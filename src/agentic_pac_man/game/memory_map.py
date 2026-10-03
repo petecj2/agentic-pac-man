@@ -23,6 +23,7 @@ Status meanings:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 #: Where the probe sampled. Work RAM only; see DOTS_NOTE for why that matters.
 WRAM_LO = 0x4C00
@@ -53,11 +54,44 @@ class Addr:
 # Verified: uniquely identified in every run
 # --------------------------------------------------------------------------
 
-LIVES = Addr(
-    name="lives",
+#: The game state machine. **This was misidentified as `lives` for two build
+#: steps**, because a mode byte whose playing state happens to read 3 also
+#: satisfies "starts at 3 and counts down". See :data:`LIVES` for how it was
+#: caught, and MISIDENTIFICATION_NOTE for the methodological lesson.
+#:
+#: Verified by *driving the game off it*: wait for attract, insert a coin, wait
+#: for the credit state, press start, wait for playing. That sequence completes
+#: with no fixed frame delays at all, and the full life cycle - coin, start,
+#: three deaths, game over - reads exactly as the values below predict. A byte
+#: that merely correlated would have hung the sequence instead.
+MODE = Addr(
+    name="mode",
     addr=0x4E00,
     status="verified",
-    evidence="reads exactly 3 at game start, counts down monotonically (3 -> 2 -> 1)",
+    evidence=(
+        "1 attract / 2 credit inserted / 3 playing; drives coin-up and start with "
+        "no frame delays, and returns to 1 at game over"
+    ),
+)
+
+#: Spare lives plus the one in play. **Not always 3, and not monotone.**
+#:
+#: The starting count is set by the `:DSW1 Lives` switch (this project leaves the
+#: DIPs at their defaults, which gives 3), and Pac-Man awards a bonus life at a
+#: score threshold set by `:DSW1 Bonus Life` - so the counter can *increase*
+#: mid-game. Nothing downstream may assume it starts at 3 or only counts down.
+#:
+#: The *only* byte in all of work RAM that steps down repeatedly inside a single
+#: playing stretch. Observed 3 -> 2 -> 1 -> 0 across exactly three deaths in a
+#: game where Pac-Man stood still and let the ghosts take him.
+LIVES = Addr(
+    name="lives",
+    addr=0x4E14,
+    status="verified",
+    evidence=(
+        "3 -> 2 -> 1 -> 0 across three deaths; sole candidate in 0x4C00-0x4FFF "
+        "that decrements inside one playing stretch"
+    ),
 )
 
 #: Zero-based: the first level reads 0. Use :func:`level` for a one-based value.
@@ -147,18 +181,28 @@ state therefore has to be read from the tilemap, which is step 5's job and needs
 the probe's sampling window widened past work RAM.
 """
 
-MODE_NOTE = """\
-Game state (attract / ready / playing / dying / level-clear / game-over) is not
-decoded. The probe lists byte candidates with few distinct values and a handful of
-transitions, but mapping values to states needs a deliberate test per state - die
-on purpose, clear a level - which the probe does not perform.
+MISIDENTIFICATION_NOTE = """\
+0x4E00 was recorded as `lives` for two build steps. It is the game mode.
 
-Until then `play` coins up and presses start on a fixed frame schedule and ends an
-episode on a frame budget. Step 6 needs this resolved for real episode boundaries.
+The predicate that found it - "reads exactly 3 at game start, never increases,
+stays small" - is satisfied by a mode byte whose playing state happens to be 3,
+because the game leaves `playing` for `attract` at the end of every run. Three
+independent probe runs agreed on it, which felt like verification and was not:
+**cross-run agreement protects against noise, not against a predicate that is
+systematically wrong.** The confounder was present in every run.
+
+Two things would have caught it earlier. Watching a *death* specifically: the real
+counter steps 3 -> 2 -> 1 -> 0 while 0x4E00 jumps 3 -> 1 as the game ends, skipping
+2 entirely. And *using* the value rather than correlating with it - the test that
+settled it was driving coin-up and start off the byte with no frame delays, which
+a merely-correlated byte could not have done.
+
+The real lives counter is 0x4E14, the one address in work RAM that decrements
+repeatedly inside a single playing stretch.
 """
 
 
-ALL: tuple[Addr, ...] = (LIVES, LEVEL, SCORE, PAC_X, PAC_Y)
+ALL: tuple[Addr, ...] = (MODE, LIVES, LEVEL, SCORE, PAC_X, PAC_Y)
 
 BY_NAME: dict[str, Addr] = {a.name: a for a in ALL}
 
@@ -191,10 +235,49 @@ def score(raw: dict[int, int]) -> int | None:
     return decode_bcd(raw, SCORE)
 
 
+class GameMode(StrEnum):
+    """What the machine is doing, from :data:`MODE`."""
+
+    ATTRACT = "attract"
+    #: A coin is in and the game is waiting for start to be pressed.
+    CREDIT = "credit"
+    PLAYING = "playing"
+    #: Boot junk, or a value this project has not characterised.
+    UNKNOWN = "unknown"
+
+
+_MODE_VALUES = {1: GameMode.ATTRACT, 2: GameMode.CREDIT, 3: GameMode.PLAYING}
+
+
+def mode(raw: dict[int, int]) -> GameMode:
+    """Decode the game mode, defaulting to UNKNOWN rather than guessing.
+
+    During the power-on self-test this byte holds a descending junk pattern
+    (176, 128, 80, 32, 16) before settling, so an unrecognised value means "not
+    yet meaningful" and must not be treated as a state.
+    """
+    value = raw.get(MODE.addr)
+    return _MODE_VALUES.get(value, GameMode.UNKNOWN) if value is not None else GameMode.UNKNOWN
+
+
+#: Above this, a reading is boot junk rather than a life count. The self-test
+#: pattern observed in these bytes starts at 176 and halves (128, 80, 32, 16), so
+#: the ceiling only has to exclude 16 while leaving room for a generous starting
+#: DIP plus bonus lives.
+MAX_PLAUSIBLE_LIVES = 10
+
+
 def lives(raw: dict[int, int]) -> int | None:
+    """Lives remaining, or None if the reading is not plausible.
+
+    Deliberately *not* capped at 3: the starting count is a DIP setting and a
+    bonus life can push it higher. Only trust this while the mode is `playing` -
+    outside a game the byte holds whatever was last there.
+    """
     value = raw.get(LIVES.addr)
-    # Above 5 is boot-time junk rather than a life count.
-    return value if value is not None and value <= 5 else None
+    if value is None or value > MAX_PLAUSIBLE_LIVES:
+        return None
+    return value
 
 
 def level(raw: dict[int, int]) -> int | None:

@@ -56,15 +56,41 @@ def test_score_is_none_when_bytes_are_missing():
 
 
 def test_lives_accepts_plausible_counts():
-    assert mm.lives({0x4E00: 3}) == 3
-    assert mm.lives({0x4E00: 0}) == 0
+    assert mm.lives({mm.LIVES.addr: 3}) == 3
+    assert mm.lives({mm.LIVES.addr: 0}) == 0
+
+
+def test_lives_allows_more_than_three():
+    """The starting count is a DIP and a bonus life pushes it higher."""
+    assert mm.lives({mm.LIVES.addr: 5}) == 5
+    assert mm.lives({mm.LIVES.addr: 6}) == 6
 
 
 def test_lives_rejects_boot_junk():
-    """96 was a real reading from the power-on self-test pattern."""
-    assert mm.lives({0x4E00: 96}) is None
-    assert mm.lives({0x4E00: 6}) is None
+    """176, 128, 80, 32, 16 is the real self-test pattern in these bytes."""
+    for junk in (16, 32, 80, 128, 176):
+        assert mm.lives({mm.LIVES.addr: junk}) is None, junk
     assert mm.lives({}) is None
+
+
+def test_lives_and_mode_are_different_addresses():
+    """0x4E00 was recorded as lives for two build steps. It is the mode."""
+    assert mm.MODE.addr == 0x4E00
+    assert mm.LIVES.addr == 0x4E14
+    assert mm.MODE.addr != mm.LIVES.addr
+
+
+def test_mode_decodes_the_three_known_states():
+    assert mm.mode({mm.MODE.addr: 1}) is mm.GameMode.ATTRACT
+    assert mm.mode({mm.MODE.addr: 2}) is mm.GameMode.CREDIT
+    assert mm.mode({mm.MODE.addr: 3}) is mm.GameMode.PLAYING
+
+
+def test_mode_defaults_to_unknown_rather_than_guessing():
+    """The self-test leaves junk here; an unrecognised value is not a state."""
+    for junk in (0, 16, 176, 255):
+        assert mm.mode({mm.MODE.addr: junk}) is mm.GameMode.UNKNOWN, junk
+    assert mm.mode({}) is mm.GameMode.UNKNOWN
 
 
 def test_position_returns_x_then_y():
@@ -79,6 +105,7 @@ def test_position_is_none_when_incomplete():
 
 def test_watch_addresses_expands_multibyte_entries():
     watch = mm.watch_addresses()
+    assert watch["mode"] == mm.MODE.addr
     assert watch["score0"] == 0x4E80
     assert watch["score1"] == 0x4E81
     assert watch["score2"] == 0x4E82
@@ -103,7 +130,14 @@ def test_watch_addresses_round_trip_through_decoders():
 
 
 def test_unidentified_fields_are_documented():
-    """Dots and mode are absent on purpose; the reason must be written down."""
+    """Dots are absent on purpose; the reason must be written down."""
     assert "video RAM" in mm.DOTS_NOTE
     assert "47" in mm.DOTS_NOTE  # the score-implied count that rejected the rivals
-    assert mm.MODE_NOTE.strip()
+
+
+def test_the_misidentification_is_recorded():
+    """A wrong answer that survived three runs is worth keeping written down."""
+    note = mm.MISIDENTIFICATION_NOTE
+    assert "0x4E00" in note
+    assert "0x4E14" in note
+    assert "cross-run agreement" in note

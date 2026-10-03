@@ -88,11 +88,11 @@ def test_every_unavailable_capability_has_a_reason():
 
 
 def test_delivered_capabilities_are_marked_available():
-    """Step 4 gave position and score; step 5 gave maze and dots."""
-    assert AVAILABLE[Capability.POSITION]
-    assert AVAILABLE[Capability.SCORE]
-    assert AVAILABLE[Capability.MAZE]
-    assert AVAILABLE[Capability.DOTS]
+    """Steps 4, 5 and 6 between them deliver everything but ghosts."""
+    for capability in (Capability.POSITION, Capability.SCORE, Capability.MAZE,
+                       Capability.DOTS, Capability.MODE):
+        assert AVAILABLE[capability], capability
+    assert not AVAILABLE[Capability.GHOSTS]
 
 
 def test_missing_lists_only_unavailable_capabilities():
@@ -100,11 +100,11 @@ def test_missing_lists_only_unavailable_capabilities():
         name="probe-test",
         tier=9,
         summary="fixture",
-        requires=frozenset({Capability.POSITION, Capability.MODE}),
+        requires=frozenset({Capability.POSITION, Capability.GHOSTS}),
     )
-    assert spec.missing == [Capability.MODE]
+    assert spec.missing == [Capability.GHOSTS]
     assert not spec.runnable
-    assert "step 6" in spec.why_not()
+    assert "Phase 2" in spec.why_not()
 
 
 def test_runnable_names_are_a_subset_of_all_names():
@@ -129,5 +129,5 @@ def test_format_table_shows_status_and_blockers():
     assert "random-intersection" in table
     assert "ready" in table
     assert "unavailable" in table
-    # The blocker text names the build step that would unblock it.
-    assert "step 6" in table or "Phase 2" in table
+    # The blocker text names the work that would unblock it.
+    assert "Phase 2" in table

@@ -221,12 +221,7 @@ def cmd_play(args: argparse.Namespace) -> int:
         print(f"{exc}", file=sys.stderr)
         return 1
 
-    play_cfg = PlayConfig(
-        coin_at_frame=args.coin_at_frame,
-        start_at_frame=args.start_at_frame,
-        max_frames=args.max_frames,
-        step_timeout=cfg.step_timeout,
-    )
+    play_cfg = PlayConfig(max_frames=args.max_frames, step_timeout=cfg.step_timeout)
 
     external = bool(args.agent_cmd or args.agent_addr)
     spec: AgentSpec | None = None
@@ -250,10 +245,8 @@ def cmd_play(args: argparse.Namespace) -> int:
     else:
         print(f"agent        {spec.name} (tier {spec.tier}, seed {args.seed})")
     print(
-        f"schedule     coin at frame {play_cfg.coin_at_frame}, start at "
-        f"{play_cfg.start_at_frame}, readings trusted from {play_cfg.trust_from}\n"
-        f"caveat       game state is not decoded yet, so the episode ends at frame "
-        f"{play_cfg.max_frames} rather than on game over\n"
+        f"episode      one full game: coin up, play all lives, stop at game over\n"
+        f"watchdog     {play_cfg.max_frames} frames (a complete game is ~3600)\n"
     )
 
     results = []
@@ -552,9 +545,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     play_p.add_argument("--episodes", type=int, default=1)
     play_p.add_argument("--seed", type=int, default=1337)
-    play_p.add_argument("--coin-at-frame", type=int, default=700)
-    play_p.add_argument("--start-at-frame", type=int, default=800)
-    play_p.add_argument("--max-frames", type=int, default=12_000)
+    play_p.add_argument(
+        "--max-frames", type=int, default=60_000,
+        help="watchdog, not an episode length: a complete game is ~3600 frames",
+    )
     play_p.add_argument(
         "--on-failure", default=OnFailure.HOLD.value,
         choices=[f.value for f in OnFailure],

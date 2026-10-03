@@ -375,25 +375,42 @@ def find_score(samples: list[Sample], _varying_addrs: list[int]) -> list[Finding
     return [finding for _, finding in findings[:4]]
 
 
-def find_lives(samples: list[Sample], addrs: list[int]) -> list[Finding]:
-    """Bytes that read 3 at the start of play and only ever count down.
+#: A life counter must step down this many separate times to qualify. The whole
+#: point: the game *mode* byte also "starts at 3 and counts down", because it
+#: leaves `playing` (3) for `attract` (1) at the end of every run - a single
+#: decrement event. Requiring several is what separates them.
+MIN_LIFE_DECREMENTS = 2
 
-    Several addresses match, because Pac-Man keeps a working copy and a display
-    copy. All of them are returned; cross-run agreement decides.
+
+def find_lives(samples: list[Sample], addrs: list[int]) -> list[Finding]:
+    """Bytes that step down repeatedly, i.e. once per death.
+
+    This predicate is deliberately not "reads 3 at game start and never
+    increases". That version identified the **game mode** as lives and held the
+    wrong answer through three agreeing probe runs, because the confounder is
+    systematic rather than noisy - see memory_map.MISIDENTIFICATION_NOTE.
+
+    Two corrections. A real counter decrements *several* times, once per death,
+    where a mode byte makes one jump as the game ends. And increases are allowed:
+    the starting count is a DIP setting and Pac-Man awards a bonus life at a score
+    threshold, so lives are genuinely not monotone.
     """
     findings = []
     for addr in addrs:
         series = [s.mem[addr] for s in samples]
-        if series[0] != 3 or max(series) > 5:
+        if max(series) > 10:
+            continue  # boot junk, not a life count
+        decrements = [(a, b) for a, b in zip(series, series[1:]) if b < a]
+        if len(decrements) < MIN_LIFE_DECREMENTS:
             continue
-        if any(b > a for a, b in zip(series, series[1:])):
+        # Each step should be small; a mode byte's 3 -> 1 is a jump, not a death.
+        if any(a - b > 1 for a, b in decrements):
             continue
-        if series[-1] >= series[0]:
-            continue  # require an observed death, else it is just a constant 3
-        steps = " -> ".join(str(v) for v in sorted(set(series), reverse=True))
-        findings.append(
-            Finding(name="lives", addr=addr, evidence=f"starts at 3, counts down ({steps})")
-        )
+        increments = sum(1 for a, b in zip(series, series[1:]) if b > a)
+        detail = f"{len(decrements)} decrements of 1"
+        if increments:
+            detail += f", {increments} increases (bonus lives)"
+        findings.append(Finding(name="lives", addr=addr, evidence=detail))
     return findings[:4]
 
 

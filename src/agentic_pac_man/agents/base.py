@@ -37,7 +37,8 @@ class Capability(StrEnum):
     MAZE = "maze"
     #: Which tiles still hold dots, read from the video-RAM tilemap. Step 5.
     DOTS = "dots"
-    #: Game state machine: attract / ready / playing / dying / game over. Step 6.
+    #: Game state: attract / credit / playing. Step 6. Mostly a host concern -
+    #: an agent is only ever asked while playing - but exposed for completeness.
     MODE = "mode"
     #: Ghost positions and their chase/scatter/frightened modes. Phase 2.
     GHOSTS = "ghosts"
@@ -50,13 +51,12 @@ AVAILABLE: dict[Capability, bool] = {
     Capability.SCORE: True,      # step 4: 0x4E80 bcd-le, lives 0x4E00
     Capability.MAZE: True,       # step 5: frozen grid derived from video RAM
     Capability.DOTS: True,       # step 5: read from the video-RAM tilemap
-    Capability.MODE: False,      # step 6
+    Capability.MODE: True,       # step 6: 0x4E00, attract/credit/playing
     Capability.GHOSTS: False,    # Phase 2
 }
 
 #: Why a capability is missing, shown when an agent cannot run.
 BLOCKED_BY: dict[Capability, str] = {
-    Capability.MODE: "step 6: game-state values are not decoded yet",
     Capability.GHOSTS: "Phase 2: ghost addresses have not been probed",
 }
 
