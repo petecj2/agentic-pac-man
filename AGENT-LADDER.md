@@ -986,6 +986,44 @@ A detail worth not over-reading: Sonnet's *turn acceptance* was higher (13/24 ag
 28/60). It died early, so it never reached the crowded junctions where turns are hardest
 to make - a shorter game flatters that statistic.
 
+##### Jev: latency stops mattering below ~200 ms, and then judgement is the gap
+
+`jev-board` is a decision model rather than a language model - a typed `Choice` over
+the six instructions, with probabilities and a confidence, instead of prose a regex
+has to mine. Same seed, same board, same real-time mechanism as the two Claude runs:
+
+| model | score | decisions | p50 | slip | playing frames | turns taken |
+|---|---|---|---|---|---|---|
+| Haiku 4.5 | **2,000** | 66 | 558 ms | 3.4 t | 992 | 28/60 = 47% |
+| Sonnet 5.5 | 470 | 31 | 1,165 ms | 7.1 t | 502 | 13/24 = 54% |
+| **Jev 1.13** | 1,420 | 74 | **179 ms** | **1.1 t** | **1,458** | **30/37 = 91%** |
+
+**Turn acceptance jumps to 91%, from Haiku's 47%.** That is the latency hypothesis
+confirmed as cleanly as this project can: at 1.1 tiles of slip the instruction lands
+while Pac-Man is still on the tile it applied to. Jev also survived 1,458 playing
+frames against 992 - about 50% longer alive.
+
+**And it scored less.** That is the finding. Jev executes nearly every turn it picks
+and still collects fewer points, so it is *choosing* worse rather than being prevented
+from acting. Which is what a System One model with no deliberation should look like:
+reflexes without depth. Its own confidence said so - 0.16-0.28 on real boards against
+0.59-0.68 on a trivial state, i.e. "these are close calls".
+
+So the three games together bound the problem: **latency dominates until roughly
+200 ms and then stops mattering.** Jev crossed that line, which retires latency as the
+binding constraint for the first time and replaces it with a different question -
+whether a model that answers instantly can be made to choose better. The confidence
+value is the handle on that, since it marks which decisions were hard.
+
+Caveats: one game each, and this seed has produced 620, 920, 1,420 and 2,000 across
+configurations, so the spread swamps a 580-point difference. The numbers separate
+latency from judgement; they do not rank the models.
+
+**Cost, for the record: one cent.** That covers the schema probing, the live checks and
+the full game - 74 decisions at ~$0.000065 each. Jev is ~30x cheaper than Haiku and
+~1/40th of a cent per decision, which means cost has stopped being a consideration for
+this rung entirely.
+
 ##### Two corrections to figures used earlier in this document
 
 - **The payload is 717 tokens, not ~310.** Measured from API token counts. ASCII art
