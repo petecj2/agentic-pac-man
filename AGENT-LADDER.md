@@ -939,6 +939,43 @@ shortening it, or the agent silently loses both.
   distillation element the earlier ones did not. It weakens any claim that the model
   reasoned its way there unaided, and is recorded here rather than left implicit.
 
+##### Sonnet 5.5: better behaved, equally accurate, and the worse agent
+
+Run through the identical cached probe. Both hosted models read the board perfectly,
+so the whole difference is latency and cost:
+
+| model | board | p50 | slip | out tok | per game | 114 games |
+|---|---|---|---|---|---|---|
+| **Haiku 4.5** | 20/20 | **558 ms** | **3.4 tiles** | 140 | $0.218 | $24.82 |
+| Sonnet 5.5 | 20/20 | 1,232 ms | 7.5 tiles | **6** | $0.311 | $35.48 |
+
+**Sonnet is twice the per-token price but only 1.43x the per-game cost**, because it
+answers in 6 output tokens where Haiku writes 140, and output bills at 5x the input
+rate. Its token discipline claws back most of the premium.
+
+**It also solved the terseness problem that a prompt rewrite could not.** All 20
+replies were a single word. Haiku ignores the same instruction on most calls, so
+terseness is a model property here, not a prompting one - which retires the idea that
+the few-shot examples were the lever for it.
+
+**And it is still the worse choice**, which the price would not predict. 1,232 ms is
+7.5 tiles of slip against 3.4, and slip is what costs turns. More obedient, equally
+accurate, cheaper per output token, worse agent - because in this task **latency is
+the score**.
+
+##### Two corrections to figures used earlier in this document
+
+- **The payload is 717 tokens, not ~310.** Measured from API token counts. ASCII art
+  tokenises at roughly 1.5 chars/token rather than 3.5, because the maze is mostly
+  single-character tokens. Every cost estimate above that predates this was
+  understated by about 2.3x - Haiku's game was ~$0.22, not the $0.108 first reported.
+  Relative comparisons hold; absolute figures were low.
+- **`claude-sonnet-5-5` refuses `temperature=0`**, raising rather than ignoring it.
+  That is not cosmetic: temperature 0 is what keeps "a seed is a sample" true (§3.1),
+  so a model that refuses it cannot be replayed and its scores carry extra variance.
+  The agent now tries the requested temperature, falls back without it, and records
+  the outcome in `agent.deterministic` so a run says which it got.
+
 ##### What is still in the way
 
 47% of real turns are refused. At 558 ms Pac-Man slips ~3.4 tiles per decision, so

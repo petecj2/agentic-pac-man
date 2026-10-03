@@ -835,3 +835,47 @@ def test_a_short_unusable_reply_is_not_called_truncation():
     assert a.truncated_replies == 0
     assert a.unparseable == 1
     assert out == "no idea"
+
+
+def test_a_model_refusing_temperature_still_builds(monkeypatch):
+    """claude-sonnet-5-5 raises on a non-default temperature. The agent must fall
+    back rather than crash - and must record that determinism was lost, because
+    "a seed is a sample" depends on it."""
+    import agentic_pac_man.agents.llm_stateless as mod
+    calls = []
+
+    class FakeChat:
+        def __init__(self, **kw):
+            calls.append(kw)
+            if "temperature" in kw:
+                raise ValueError("`temperature` is not supported for x at non-default values.")
+            self.temperature = 1.0
+
+    class FakeModule:
+        ChatAnthropic = FakeChat
+
+    monkeypatch.setitem(__import__("sys").modules, "langchain_anthropic", FakeModule)
+    chat = mod.LlmStatelessAgent._build_chat("claude-sonnet-5-5", 8192, 0.0, None, False)
+    assert len(calls) == 2, "should try with temperature, then without"
+    assert "temperature" in calls[0] and "temperature" not in calls[1]
+    assert chat.temperature == 1.0
+
+
+def test_an_unrelated_build_error_is_not_swallowed(monkeypatch):
+    import agentic_pac_man.agents.llm_stateless as mod
+
+    class Boom:
+        def __init__(self, **kw):
+            raise ValueError("no such model")
+
+    class FakeModule:
+        ChatAnthropic = Boom
+
+    monkeypatch.setitem(__import__("sys").modules, "langchain_anthropic", FakeModule)
+    with pytest.raises(ValueError, match="no such model"):
+        mod.LlmStatelessAgent._build_chat("claude-whatever", 8192, 0.0, None, False)
+
+
+def test_deterministic_flag_tracks_whether_temperature_took():
+    a = LlmStatelessAgent(chat=StubChat(["DOWN"]), system_prompt=PROMPT)
+    assert a.deterministic is True, "a stub has no temperature, so the ask stands"

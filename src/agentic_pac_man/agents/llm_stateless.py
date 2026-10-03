@@ -435,6 +435,10 @@ class LlmStatelessAgent:
         self._chat = chat if chat is not None else self._build_chat(
             model, num_ctx, temperature, base_url, self.reasoning
         )
+        #: Whether the sampling temperature we asked for actually took. False means
+        #: the model refused it and runs at its default, so the same seed will not
+        #: replay and scores carry extra variance.
+        self.deterministic = getattr(self._chat, "temperature", temperature) == temperature
 
     @staticmethod
     def _reply_budget(reasoning) -> int:
@@ -491,12 +495,25 @@ class LlmStatelessAgent:
             # a game is ~112 calls over a network.
             from langchain_anthropic import ChatAnthropic
 
-            return ChatAnthropic(
+            kwargs = dict(
                 model=model,
-                temperature=temperature,
                 max_tokens=LlmStatelessAgent._reply_budget(reasoning),
                 max_retries=3,
             )
+            # Some models reject a non-default temperature outright - measured on
+            # `claude-sonnet-5-5`, which raises "`temperature` is not supported at
+            # non-default values". Passed when accepted and dropped when not, rather
+            # than omitted for everyone: temperature 0 is what makes a seed a sample
+            # for this project (section 3.1), so it is worth having wherever it is
+            # allowed. Where it is refused, the games are not replayable and any
+            # eval against them carries extra variance. That is a property of the
+            # model, and :attr:`deterministic` records which happened.
+            try:
+                return ChatAnthropic(temperature=temperature, **kwargs)
+            except Exception as exc:
+                if "temperature" not in str(exc):
+                    raise
+            return ChatAnthropic(**kwargs)
 
         from langchain_ollama import ChatOllama
         kwargs = dict(
