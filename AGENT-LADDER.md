@@ -963,6 +963,29 @@ the few-shot examples were the lever for it.
 accurate, cheaper per output token, worse agent - because in this task **latency is
 the score**.
 
+##### Playing it confirms latency is the score
+
+The probe says both models read the board perfectly, so a head-to-head game isolates
+latency. Same seed, same prompt, same board, real time at human speed:
+
+| model | score | decisions | p50 | slip | playing frames | real turns | dots |
+|---|---|---|---|---|---|---|---|
+| **Haiku 4.5** | **2,000** | 66 | 558 ms | 3.4 tiles | 992 | 28/60 | 113 |
+| Sonnet 5.5 | 470 | 31 | 1,165 ms | 7.1 tiles | 502 | 13/24 | 28 |
+
+**2.1x the latency, 4.3x less score, and half the game length.** Sonnet is the more
+capable model, obeys the output format where Haiku does not, and is equally accurate
+on the board - and it plays far worse, because every decision lands two tiles later.
+It died three times in 502 frames where Haiku lasted 992.
+
+One sample each, and Sonnet cannot be replayed (it refuses `temperature=0`), so this
+is one game against one game. But it matches the slip arithmetic, and the mechanism is
+not in doubt: **in real time, latency is not a cost of playing, it is the score.**
+
+A detail worth not over-reading: Sonnet's *turn acceptance* was higher (13/24 against
+28/60). It died early, so it never reached the crowded junctions where turns are hardest
+to make - a shorter game flatters that statistic.
+
 ##### Two corrections to figures used earlier in this document
 
 - **The payload is 717 tokens, not ~310.** Measured from API token counts. ASCII art

@@ -9,6 +9,7 @@ error, just worse play.
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -838,18 +839,29 @@ def test_a_short_unusable_reply_is_not_called_truncation():
 
 
 def test_a_model_refusing_temperature_still_builds(monkeypatch):
-    """claude-sonnet-5-5 raises on a non-default temperature. The agent must fall
-    back rather than crash - and must record that determinism was lost, because
-    "a seed is a sample" depends on it."""
+    """claude-sonnet-5-5 rejects a non-default temperature **at invoke time**, not
+    at construction - langchain validates when it builds the request payload.
+
+    This test previously used a fake that raised in __init__, which encoded the
+    wrong assumption and passed against code that was broken in play: the client
+    built, every decide() raised, the runner substituted HOLD, and Pac-Man held his
+    opening direction into a wall for a whole game. The fake now fails where the
+    real one does.
+    """
     import agentic_pac_man.agents.llm_stateless as mod
     calls = []
 
     class FakeChat:
         def __init__(self, **kw):
             calls.append(kw)
-            if "temperature" in kw:
-                raise ValueError("`temperature` is not supported for x at non-default values.")
-            self.temperature = 1.0
+            self.temperature = kw.get("temperature", 1.0)
+
+        def invoke(self, messages):
+            if "temperature" in calls[-1]:
+                raise ValueError(
+                    "`temperature` is not supported for x at non-default values."
+                )
+            return type("M", (), {"content": "LEFT"})()
 
     class FakeModule:
         ChatAnthropic = FakeChat
@@ -859,6 +871,28 @@ def test_a_model_refusing_temperature_still_builds(monkeypatch):
     assert len(calls) == 2, "should try with temperature, then without"
     assert "temperature" in calls[0] and "temperature" not in calls[1]
     assert chat.temperature == 1.0
+
+
+def test_a_model_accepting_temperature_is_used_as_is(monkeypatch):
+    """The happy path must not be broken by the fallback, and must cost exactly one
+    validation call rather than building twice."""
+    import agentic_pac_man.agents.llm_stateless as mod
+    calls = []
+
+    class FakeChat:
+        def __init__(self, **kw):
+            calls.append(kw); self.temperature = kw.get("temperature")
+
+        def invoke(self, messages):
+            return type("M", (), {"content": "LEFT"})()
+
+    class FakeModule:
+        ChatAnthropic = FakeChat
+
+    monkeypatch.setitem(__import__("sys").modules, "langchain_anthropic", FakeModule)
+    chat = mod.LlmStatelessAgent._build_chat("claude-haiku-4-5", 8192, 0.0, None, False)
+    assert len(calls) == 1
+    assert chat.temperature == 0.0
 
 
 def test_an_unrelated_build_error_is_not_swallowed(monkeypatch):
@@ -879,3 +913,23 @@ def test_an_unrelated_build_error_is_not_swallowed(monkeypatch):
 def test_deterministic_flag_tracks_whether_temperature_took():
     a = LlmStatelessAgent(chat=StubChat(["DOWN"]), system_prompt=PROMPT)
     assert a.deterministic is True, "a stub has no temperature, so the ask stands"
+
+
+def test_importing_the_agent_loads_dotenv():
+    """The agent must not rely on another module having imported config first.
+    A path that skipped it failed with "no API key provided" while the CLI worked,
+    because cli.py imports config for unrelated reasons."""
+    import subprocess, sys
+    out = subprocess.run(
+        [sys.executable, "-c",
+         "import agentic_pac_man.agents.llm_stateless as m;"
+         "import os;"
+         "print('loaded' if 'ANTHROPIC_API_KEY' in os.environ else 'missing')"],
+        capture_output=True, text=True, cwd="/Users/pete.johnson/agentic-pac-man",
+        env={**os.environ, "PYTHONPATH": "/Users/pete.johnson/agentic-pac-man/src"},
+    )
+    # Only meaningful when a .env actually exists; skip rather than fail otherwise.
+    from pathlib import Path
+    if not Path("/Users/pete.johnson/agentic-pac-man/.env").is_file():
+        pytest.skip("no .env in this checkout")
+    assert "loaded" in out.stdout, out.stderr[-300:]

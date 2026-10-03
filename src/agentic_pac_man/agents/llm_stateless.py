@@ -46,6 +46,11 @@ import os
 import re
 from pathlib import Path
 
+# Imported for its side effect: loading .env, which is where ANTHROPIC_API_KEY
+# lives. The agent must not depend on some other module having been imported first
+# - a construction path that skipped config.py got "no API key provided" while the
+# CLI worked, purely because cli.py imports config for other reasons.
+from .. import config as _config  # noqa: F401  (side effect: loads .env)
 from ..game import maze, vram
 from ..game.memory_map import GameMode
 from ..game.state import GameView
@@ -439,6 +444,13 @@ class LlmStatelessAgent:
         #: the model refused it and runs at its default, so the same seed will not
         #: replay and scores carry extra variance.
         self.deterministic = getattr(self._chat, "temperature", temperature) == temperature
+        if not self.deterministic:
+            # Loud, because a non-replayable run invalidates the eval's core
+            # assumption and would otherwise be invisible in the summary.
+            print(
+                f"  note: {model} refused temperature={temperature}; running at its "
+                f"default, so this game cannot be replayed from its seed"
+            )
 
     @staticmethod
     def _reply_budget(reasoning) -> int:
@@ -500,16 +512,26 @@ class LlmStatelessAgent:
                 max_tokens=LlmStatelessAgent._reply_budget(reasoning),
                 max_retries=3,
             )
-            # Some models reject a non-default temperature outright - measured on
-            # `claude-sonnet-5-5`, which raises "`temperature` is not supported at
-            # non-default values". Passed when accepted and dropped when not, rather
-            # than omitted for everyone: temperature 0 is what makes a seed a sample
-            # for this project (section 3.1), so it is worth having wherever it is
-            # allowed. Where it is refused, the games are not replayable and any
-            # eval against them carries extra variance. That is a property of the
-            # model, and :attr:`deterministic` records which happened.
+            # Some models reject a non-default temperature - measured on
+            # `claude-sonnet-5-5`: "`temperature` is not supported at non-default
+            # values". **The check happens when the request payload is built, inside
+            # invoke, not in the constructor**, so it cannot be caught by wrapping
+            # construction. An earlier version of this did exactly that: the client
+            # built fine, every decide() then raised, the runner substituted HOLD on
+            # each one, and Pac-Man held his opening direction into a wall and stood
+            # there for the whole game. So the client is validated with one real
+            # call, which is the only way to find out.
+            #
+            # Temperature is worth this trouble rather than simply omitting it:
+            # temperature 0 is what makes a seed a sample for this project (§3.1).
+            # Where a model refuses it, games are not replayable and scores carry
+            # extra variance - a fact about the model, recorded in `deterministic`.
+            from langchain_core.messages import HumanMessage
+
             try:
-                return ChatAnthropic(temperature=temperature, **kwargs)
+                client = ChatAnthropic(temperature=temperature, **kwargs)
+                client.invoke([HumanMessage(content="ok")])
+                return client
             except Exception as exc:
                 if "temperature" not in str(exc):
                     raise
