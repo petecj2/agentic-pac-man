@@ -122,12 +122,13 @@ happens in the two dead ends, where refusing it would wedge Pac-Man against a wa
 ## 3. The ladder
 
 ```
-agent                status        asked           requires
-random-walk          ready         every_frame     nothing
-random-intersection  ready         decision_point  maze, position
-dot-seeker           ready         decision_point  dots, maze, position
-ghost-aware          ready         every_frame     dots, ghosts, maze, position
-llm                  unavailable   decision_point  dots, ghosts, maze, mode, position, score
+agent                   status       asked           requires
+random-walk             ready        every_frame     nothing
+random-intersection     ready        decision_point  maze, position
+dot-seeker              ready        decision_point  dots, maze, position
+ghost-aware             ready        every_frame     dots, ghosts, maze, position
+ghost-aware-frightened  ready        every_frame     dots, ghosts, maze, position
+llm                     unavailable  decision_point  dots, ghosts, maze, mode, position, score
 ```
 
 Planned policies are registered too, with `planned=True` and no factory, so the
@@ -138,26 +139,26 @@ design document — and each build step has a concrete definition of done.
 
 Four seeds each, complete games, coin-up to game over:
 
-| | `random-walk` | `random-intersection` | `dot-seeker` | `ghost-aware` |
-|---|---|---|---|---|
-| Sees | nothing | the maze | + the dots | + the ghosts |
-| Chooses | at random | among legal moves | nearest dot | nearest dot, away from danger |
-| Asked | every frame | at junctions | at junctions | **every frame** |
-| Mean score | 845 | 1,943 | 3,860 | **4,688** |
-| Best | 1,370 | 2,490 | 5,470 | **7,140** |
-| Turns taken | 100% | 100% | 100% | ~92% |
+| | `random-walk` | `random-intersection` | `dot-seeker` | `ghost-aware` | `+frightened` |
+|---|---|---|---|---|---|
+| Sees | nothing | the maze | + the dots | + the ghosts | + the flash |
+| Asked | every frame | at junctions | at junctions | every frame | every frame |
+| Mean score | 845 | 1,943 | 3,860 | **3,977** | **3,976** |
+| Games measured | 4 | 4 | 5 | 10 | 10 |
 
-Each rung improves on the one below, though not all for the reasons you might
-expect. Knowing the maze stops moves being wasted; having a goal stops the walk
-being a walk; and knowing the ghosts helps **only once the policy is asked often
-enough to react** - see below.
+The first three rungs each roughly double the one below. **The last two are
+indistinguishable** — 3,977 against 3,976 over ten games each, a one-point
+difference. See §8.
 
-`dot-seeker` is the only policy to have cleared a level, which is worth noting
-against its lower mean: it is bimodal, scoring either ~2,800 or ~5,470 depending on
-whether it survives long enough to finish level 1. Two of its games scored
-identically, because a greedy policy is close to deterministic - its seed mostly
-breaks ties, and the remaining variance comes from the ghosts rather than the
-agent.
+Knowing the maze stops moves being wasted; having a goal stops the walk being a
+walk; knowing the ghosts helps only once the policy is asked often enough to react.
+Beyond that, the measurement runs out before the ladder does.
+
+`dot-seeker` is the only policy to have cleared a level more than once, which is
+worth noting against its lower mean: it is bimodal, scoring either ~2,800 or ~5,470
+depending on whether it survives level 1. Two of its games scored identically,
+because a greedy policy is close to deterministic — its seed mostly breaks ties, and
+the remaining variance comes from the ghosts rather than the agent.
 
 ---
 
@@ -294,7 +295,54 @@ would be guessing.
 
 ---
 
-## 8. Planned rungs
+## 8. `ghost-aware-frightened`
+
+`ghost-aware` treats the whole frightened window as open season. It is not: the
+window ends, and a ghost that un-freezes beside Pac-Man kills him. Pac-Man warns you
+— the ghosts flash white for the last stretch — so this rung commits early and
+disengages late.
+
+Measured on level 1: a frightened window runs **~470 frames (7.9 s)** and the flash
+begins **~294 frames in**, leaving roughly **3 seconds** of warning. That is a long
+time at Pac-Man's speed, which is what makes it a strategy rather than a reflex.
+
+The whole change is two overridden judgements, with all the plumbing inherited:
+
+- `_should_chase` becomes "frightened **and not yet flashing**"
+- `_killers` adds the flashing ghosts, so the inherited danger gradient pushes
+  Pac-Man away from them exactly as it does from a normal ghost
+
+**The flash has to be latched.** `view.frightened_flashing` is instantaneous and the
+colour oscillates blue/white roughly every 14 frames, so reading it directly makes
+the policy flip between chasing and fleeing several times a second. Once a flash is
+seen the agent stays disengaged until the window ends — which also handles the good
+case where Pac-Man eats all four and the window ends early without ever flashing.
+
+### It does not score better, and that is the finding
+
+| | mean | median | sd | range |
+|---|---|---|---|---|
+| `ghost-aware` | 3,977 | 4,015 | 1,561 | 1,640–7,140 |
+| `ghost-aware-frightened` | 3,976 | 3,680 | 1,385 | 2,360–7,490 |
+
+Ten games each. **A one-point difference.** The behaviour change is real — its own
+counters confirm it disengages, and the tests pin the latch — but the score effect
+is not detectable.
+
+Three plausible reasons, none of them tested: being caught by an un-freezing ghost
+may simply be rare; disengaging forgoes ghost kills worth 200–1,600 each, offsetting
+any safety gained; and score variance is dominated by whether level 1 gets cleared,
+which swamps a tactical difference.
+
+The useful conclusion is about method rather than policy. With a pooled sd of ~1,476,
+resolving even a 10% effect would take roughly **220 games per agent**. Comparing
+policies by eye at n=10 cannot answer this question, and no further rung will change
+that. What the project needs next is the eval harness in DESIGN §12.2 item I, not
+another agent.
+
+---
+
+## 9. Planned rungs
 
 ### `llm`
 
@@ -311,7 +359,7 @@ is a small tool surface over `GameView`: `get_game_state()`, `get_legal_moves()`
 
 ---
 
-## 9. Out-of-process agents
+## 10. Out-of-process agents
 
 **Agents are language-agnostic.** The protocol leaves the process: newline-delimited
 JSON over a TCP socket, mirroring the MAME bridge so the codebase has one pattern
@@ -388,7 +436,7 @@ so the view is still being **changed freely rather than migrated**.
 
 ---
 
-## 10. Adding an agent
+## 11. Adding an agent
 
 1. Write the policy. It needs a `name`, and `decide(view) -> Direction | None`.
 2. Register it in `agents/registry.py` with an `AgentSpec` and a **factory**, not an
@@ -436,7 +484,7 @@ blocking what.
 
 ---
 
-## 11. Game records
+## 12. Game records
 
 One JSON line per decision, in `runs/<id>/game_NNN.jsonl`:
 

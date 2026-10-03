@@ -17,7 +17,7 @@ from functools import cached_property
 from ..mame.protocol import Direction, State
 from . import maze, memory_map
 from .fruit import Fruit, fruit_for_level
-from .ghosts import Ghost, read_frightened, read_ghosts
+from .ghosts import Ghost, read_flashing, read_frightened, read_ghosts
 from .memory_map import GameMode
 
 Tile = tuple[int, int]
@@ -52,6 +52,10 @@ class GameView:
     #: Whether the ghosts are currently edible. Global, not per ghost - an
     #: energizer frightens all four at once.
     frightened: bool = False
+    #: Whether a ghost is showing the white flash *this frame*. The flash
+    #: oscillates, so a policy wanting "the window is nearly over" must latch
+    #: this rather than read it directly.
+    frightened_flashing: bool = False
     #: Remaining dots and energizers, or None when not sampled this frame. Only
     #: sampled for policies that declare the DOTS capability, because it costs a
     #: round trip to read the tilemap.
@@ -154,6 +158,7 @@ class GameView:
             )
         if include("ghosts"):
             out["frightened"] = self.frightened
+            out["frightened_flashing"] = self.frightened_flashing
             out["ghosts"] = [
                 {
                     "name": g.name,
@@ -198,6 +203,7 @@ def view_of(
         mode=mode,
         ghosts=read_ghosts(state.raw) if playing else (),
         frightened=read_frightened(state.raw) if playing else False,
+        frightened_flashing=read_flashing(state.raw) if playing else False,
         dots=dots,
         energizers=energizers,
         raw=dict(state.raw),

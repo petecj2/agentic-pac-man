@@ -351,7 +351,10 @@ caveat is kept visible in `game/ghosts.py`.
 
 **Frightened** is read from the sprite colour bytes `0x4FF5/7/9/B`, which move
 together to `0x11` (blue) and alternate with `0x12` (the white flash as the timer
-expires). It is exposed as a single global flag, because an energizer frightens all
+expires). Measured on level 1, a window runs ~470 frames (7.9 s) with the flash
+beginning ~294 frames in, so there is about 3 s of warning. The flash *oscillates*,
+so a policy wanting "the window is nearly over" must latch it rather than read it
+per frame. It is exposed as a single global flag, because an energizer frightens all
 four at once. Per-ghost edibility is *not* resolved: a ghost Pac-Man eats returns
 dangerous while the flag still reads frightened, and one sprite slot shows a colour
 belonging to no ghost for about a third of a game — unexplained, so not claimed.
@@ -580,7 +583,7 @@ src/agentic_pac_man/
     external.py                  adapter making a remote agent look like a policy
     ...                          see AGENT-LADDER.md
 examples/                        reference external agents (Python, Node)
-tests/                           363 tests, no emulator required
+tests/                           375 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

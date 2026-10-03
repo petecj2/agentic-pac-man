@@ -104,6 +104,16 @@ class GhostAwareAgent:
             self._threat_field = pathing.distance_field(tiles)
         return self._threat_field
 
+    # -- hooks, so a subclass can change the judgement without the plumbing ---
+
+    def _should_chase(self, view: GameView) -> bool:
+        """Whether to go after the ghosts rather than avoid them."""
+        return view.frightened
+
+    def _killers(self, view: GameView) -> frozenset[Tile]:
+        """Tiles to treat as dangerous when scoring moves."""
+        return frozenset(g.tile for g in view.threats if g.on_playfield)
+
     # -- the policy --------------------------------------------------------
 
     def decide(self, view: GameView) -> Instruction:
@@ -113,7 +123,7 @@ class GhostAwareAgent:
 
         self.decisions += 1
 
-        if view.frightened:
+        if self._should_chase(view):
             # Only walkable tiles can seed a distance field, so a ghost sitting
             # in the house contributes nothing - which is right for a gradient,
             # even though such a ghost still counts as a threat for attribution.
@@ -127,7 +137,7 @@ class GhostAwareAgent:
             return Instruction.of(self.rng.choice(moves))
 
         dot_field = self._dots(targets)
-        killers = frozenset(g.tile for g in view.threats if g.on_playfield)
+        killers = self._killers(view)
         threat_field = self._threats(killers) if killers else {}
 
         scored: list[tuple[int, Direction]] = []

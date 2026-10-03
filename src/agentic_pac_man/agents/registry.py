@@ -95,6 +95,7 @@ def _register_builtins() -> None:
     """
     from .dot_seeker import DotSeekerAgent
     from .ghost_aware import GhostAwareAgent
+    from .ghost_aware_frightened import GhostAwareFrightenedAgent
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
@@ -174,10 +175,35 @@ def _register_builtins() -> None:
         ),
         lambda seed: GhostAwareAgent(seed=seed),
     )
+
+    register(
+        AgentSpec(
+            name="ghost-aware-frightened",
+            tier=4,
+            summary=(
+                "ghost-aware, but it disengages once the ghosts start flashing. "
+                "The frightened window ends, and a ghost that un-freezes beside "
+                "Pac-Man kills him; the flash is about three seconds of warning."
+            ),
+            requires=frozenset(
+                {
+                    Capability.POSITION,
+                    Capability.MAZE,
+                    Capability.DOTS,
+                    Capability.GHOSTS,
+                }
+            ),
+            # Same reasoning as ghost-aware: danger moves every frame, and so does
+            # the decision about whether a blue ghost is still worth chasing.
+            trigger=Trigger.EVERY_FRAME,
+            strict_moves=True,
+        ),
+        lambda seed: GhostAwareFrightenedAgent(seed=seed),
+    )
     register(
         AgentSpec(
             name="llm",
-            tier=4,
+            tier=5,
             summary=(
                 "Phase 2: a LangChain agent over a local Ollama model, given a "
                 "compact board view and the legal moves, asked for a direction."

@@ -67,8 +67,19 @@ POSITION_ADDRS: tuple[tuple[int, int], ...] = (
 #: Sprite colour bytes that move together when the ghosts are frightened.
 COLOUR_ADDRS: tuple[int, ...] = (0x4FF5, 0x4FF7, 0x4FF9, 0x4FFB)
 
-#: Frightened blue, and the white it flashes as the timer expires.
-FRIGHTENED_COLOURS = frozenset({0x11, 0x12})
+#: Frightened blue: safe to chase.
+BLUE_COLOUR = 0x11
+#: The white it flashes as the timer runs out: a warning, not yet safe again.
+FLASH_COLOUR = 0x12
+#: Either counts as edible-right-now.
+FRIGHTENED_COLOURS = frozenset({BLUE_COLOUR, FLASH_COLOUR})
+
+#: Measured on level 1: a frightened window runs about 470 frames (7.9 s) and the
+#: flash begins about 294 frames in, leaving roughly 3 s - 38% of the window - of
+#: warning. Recorded because it is what makes "chase while blue, retreat while
+#: flashing" a strategy with room to act rather than a reflex.
+FRIGHTENED_FRAMES_LEVEL_1 = 470
+FLASH_BEGINS_AFTER_FRAMES = 294
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +119,22 @@ def read_frightened(raw: dict[str, int]) -> bool:
     """
     return any(
         raw.get(f"ghost_colour{i}") in FRIGHTENED_COLOURS
+        for i in range(len(COLOUR_ADDRS))
+    )
+
+
+def read_flashing(raw: dict[str, int]) -> bool:
+    """Whether any ghost is showing the white flash **this frame**.
+
+    Instantaneous, and that matters: during the flash phase the colour
+    *oscillates* between blue and white roughly every 14 frames, so a policy that
+    reads this directly sees the warning blink on and off. Latch it - once the
+    flash has been seen, stay in the warned state until frightened mode ends.
+    :class:`agentic_pac_man.agents.ghost_aware_frightened.GhostAwareFrightenedAgent`
+    does exactly that.
+    """
+    return any(
+        raw.get(f"ghost_colour{i}") == FLASH_COLOUR
         for i in range(len(COLOUR_ADDRS))
     )
 
