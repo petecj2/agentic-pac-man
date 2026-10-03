@@ -671,6 +671,48 @@ numbers — would be the first information the model could actually act on away 
 ghosts. That does cross the "nothing derived" line §9.2 set, but that line existed to
 keep this A/B clean, and the A/B has now been run.
 
+#### Inspecting what the model actually receives
+
+`samples/` holds real decision frames from a game (seed 20001), one file each: the
+payload **verbatim**, a JSON line then 32 lines of board, which is the whole message
+alongside `samples/system-prompt.md`. Interesting states are picked out rather than
+taken in sequence — the first decision, three ghosts loose, frightened-blue,
+frightened-flashing, a half-cleared board, the last life — with `all-frames.jsonl`
+carrying all 72.
+
+Captured with `ghost-aware` driving, not an LLM. The payload is a pure function of
+`GameView`, so the frames are byte-identical to what the LLM rung sees, while a
+competent driver actually reaches frightened mode and clears real dots instead of
+dying in the first corridor.
+
+**One state is missing, and its absence is the point.** Nothing got below 60 dots
+remaining, because no policy in this project has ever cleared a level. So the
+late-level board — mostly `-`, with the last dots scattered in the corners — has
+never been observed. That is exactly the regime where `dot-seeker`'s
+distance-to-nearest-dot stops being degenerate (§9.2 below), so the one situation
+where dot-seeking logic bites is the one with no sample. Forcing it needs the Rack
+Test level skip, which is how a DIP setting once got left enabled, so it wants a
+deliberate isolated `-cfg_directory` rather than a casual probe.
+
+#### The token cap silently breaks every reasoning model
+
+`num_predict` was 8 for all models — right for one that answers directly, fatal for
+one that reasons. **A reasoning model spends the budget on hidden thinking and
+returns empty visible content**, which the parser then recorded as an unparseable
+reply. Measured: `gpt-oss:120b` at 8 tokens returns `""` with its reasoning cut off
+mid-sentence and answers normally at 120; `muse-glimmer:30b` did the same.
+
+The first run of the model sweep scored both at **0/20**, one step from being written
+up as "these models cannot read the board". The budget now depends on whether the
+model reasons — 8 tokens direct, 400 reasoning — and an empty reply is its own
+counter with a message naming the cap, rather than blaming the model for a
+configuration mistake.
+
+400 was still not enough: `qwen3.6:35b-a3b` with reasoning on returned **18 of 20
+empty** at that cap. So the escalation is a property of the model, not a constant,
+and any sweep has to raise the cap until the empties stop before reporting a score.
+A number computed from mostly-empty replies is not a measurement of anything.
+
 #### A dots data bug worth knowing about
 
 One segment in nine runs reported `dots_eaten = -176` with no score change and no death.
