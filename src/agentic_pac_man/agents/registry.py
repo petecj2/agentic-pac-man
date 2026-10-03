@@ -96,6 +96,7 @@ def _register_builtins() -> None:
     from .dot_seeker import DotSeekerAgent
     from .ghost_aware import GhostAwareAgent
     from .ghost_aware_frightened import GhostAwareFrightenedAgent
+    from .llm_stateless import LlmStatelessAgent
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
@@ -223,26 +224,58 @@ def _register_builtins() -> None:
         ),
         lambda seed: GhostAwareFrightenedAgent(seed=seed),
     )
+    llm_requires = frozenset(
+        {
+            Capability.POSITION,
+            Capability.MAZE,
+            Capability.DOTS,
+            Capability.GHOSTS,
+            Capability.SCORE,
+            Capability.MODE,
+        }
+    )
     register(
         AgentSpec(
-            name="llm",
+            name="llm-stateless",
             tier=5,
             summary=(
-                "Phase 2: a LangChain agent over a local Ollama model, given a "
-                "compact board view and the legal moves, asked for a direction."
+                "A local Ollama model given the board as JSON and asked for a "
+                "direction. No memory between decisions."
             ),
-            requires=frozenset(
-                {
-                    Capability.POSITION,
-                    Capability.MAZE,
-                    Capability.DOTS,
-                    Capability.GHOSTS,
-                    Capability.SCORE,
-                    Capability.MODE,
-                }
+            requires=llm_requires,
+            # Mandatory rather than an optimisation: the ladder runs in real time,
+            # so each call costs game time. At ~50 ms that is a third of a tile of
+            # slip per junction; asking 60 times a second would cost 20 tiles a
+            # second and there would be no game left to play.
+            trigger=Trigger.DECISION_POINT,
+            # Not strict: holding into a wall is how pre-turning works, and
+            # refusing it silently improved tier 0 once already. Off-menu answers
+            # are counted on the agent instead.
+            strict_moves=False,
+        ),
+        lambda seed: LlmStatelessAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="llm-st",
+            tier=6,
+            summary=(
+                "llm-stateless plus short-term memory: a MongoDB-backed LangGraph "
+                "checkpointer, one thread per game."
             ),
-            # A model answers in seconds; asking it 60 times a second is not an
-            # option, so this is mandatory rather than an optimisation.
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            planned=True,
+        )
+    )
+    register(
+        AgentSpec(
+            name="llm-st-lt",
+            tier=7,
+            summary=(
+                "llm-st plus long-term memory: a MongoDB store read across games."
+            ),
+            requires=llm_requires,
             trigger=Trigger.DECISION_POINT,
             planned=True,
         )

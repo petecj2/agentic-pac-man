@@ -59,7 +59,7 @@ def test_implemented_agents_are_runnable():
 
 
 def test_planned_agents_are_listed_but_not_runnable():
-    for name in ("llm",):
+    for name in ("llm-st", "llm-st-lt"):
         spec = registry.get(name)
         assert spec.planned
         assert not spec.runnable
@@ -67,10 +67,11 @@ def test_planned_agents_are_listed_but_not_runnable():
 
 
 def test_creating_an_unimplemented_agent_explains_why():
-    """llm is registered so the ladder is visible, but has no factory yet."""
+    """The memory rungs are registered so the ladder is visible, but have no
+    factory yet. `llm-stateless` does, so it is deliberately not in this list."""
     with pytest.raises(registry.AgentUnavailable) as info:
-        registry.create("llm", seed=1)
-    assert "llm" in str(info.value)
+        registry.create("llm-st", seed=1)
+    assert "llm-st" in str(info.value)
     assert "not implemented" in str(info.value)
 
 

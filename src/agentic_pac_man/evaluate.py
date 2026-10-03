@@ -5,16 +5,11 @@ This exists because the ladder outran the measurement. `ghost-aware` and
 standard deviation near 1,500 - and every comparison before that was quoted from
 four or five games. At that spread, five games cannot distinguish a 40% effect.
 
-Three things make a real comparison possible:
+What makes a comparison possible:
 
-**Determinism.** A policy and a seed produce the same game every time, because MAME
-is deterministic and the policy's only randomness is its seed. So a "sample" is a
-seed, variance comes entirely from the seed, and re-running costs nothing in
-validity. Every agent is given the *same* seed set.
-
-**Unthrottled emulation.** A throttled game spends almost all of its ten seconds
-with MAME asleep. Unthrottled, the bridge round trip is the bound and a game takes
-about four seconds.
+**A shared seed set.** Every agent is given the *same* seeds, so the comparison is
+paired and the difference between two agents is not a difference in which games they
+happened to be dealt.
 
 **Parallelism.** Games are independent, so they run in separate processes - which
 also sidesteps the GIL, since a policy doing breadth-first searches every frame is
@@ -22,6 +17,27 @@ not I/O bound.
 
 Results are appended as they finish, so a long run can be inspected while it runs
 and resumed if it stops.
+
+**What changed when the ladder moved to real time.** Two properties this harness was
+built on are gone, and pretending otherwise would be worse than losing them:
+
+*Games are no longer deterministic.* Under the "realtime" mechanism emulation keeps
+advancing while the agent decides, so how many frames elapse during a decision
+depends on wall clock and host load. The same policy and seed will not replay
+identically. A seed is still a sample, but variance now includes the agent's own
+latency - which is the point, since a policy that answers too slowly to make its turn
+*should* score worse. Expect wider intervals and therefore larger samples.
+
+*Games are no longer unthrottled.* Speed stays at 1.0, human speed. Unthrottled
+emulation reaches ~1,285 fps here, which would make a 50 ms decision cost 64 emulated
+frames instead of 3 - a penalty twenty times harsher than real play, and varying with
+host load. So a game costs ~86 s of wall clock rather than ~4 s, and the sample size
+that used to take six minutes takes hours. That is the price of measuring latency at
+all.
+
+Consequently the figures in AGENT-LADDER.md section 3 are a *lockstep* baseline and
+are not comparable with anything measured here. The agents that matter need
+re-running before any new rung is judged against them.
 """
 
 from __future__ import annotations

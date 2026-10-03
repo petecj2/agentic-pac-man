@@ -405,16 +405,30 @@ nothing races and there is no polling.
 | Maze verification | once per run | A constant only needs checking against reality once |
 | Probe sampling | every 4 frames | Pac-Man moves ~0.8 px/frame, so ~3 px per sample |
 
-Because emulation is frozen while Python thinks, **wall-clock time and emulated time
-are decoupled**. A slow policy makes a run take longer; it never makes Pac-Man walk
-into a ghost while the agent is deciding. That is the property Phase 2 depends on.
+### Latency is part of the policy
 
-`--speed` passes through to MAME for fast-forwarding batches; the lockstep is
-unaffected. **`--speed 0` means unthrottled**, which is what batch evaluation wants:
-a throttled game spends almost all of its wall clock with MAME asleep, so dropping
-the throttle takes a game from 13 s to 4 s with an identical result. Scores are
-unchanged because the emulator is deterministic and the bridge is lockstep - speed
-changes only how fast wall-clock time passes.
+`bridge.lua` can wait three ways, and the choice decides whether a slow agent is
+penalised. `block` and `pause` freeze emulation while Python thinks - measured, a 250 ms
+non-yielding spin advances emulated time by 0.000000 s - so wall-clock and emulated time
+decouple entirely and a slow policy never walks into a ghost while deciding.
+
+**`realtime` is the default, and it does not do that.** Emulation keeps advancing, so a
+decision that takes too long arrives too late: Pac-Man continues in the direction he is
+already holding and may coast past the junction being decided, and the ghosts keep
+moving. Pac-Man covers ~0.101 tiles/frame, so one tile is ~10 frames (165 ms) and a
+50 ms decision slips ~0.3 tiles.
+
+This is deliberate. Lockstep measures a policy with latency removed, which flatters a
+slow one; real play does not wait. The cost is that two properties are gone - games are
+no longer reproducible from a seed, and emulated time no longer runs faster than wall
+clock - so measurement is slower and noisier. See AGENT-LADDER.md section 9.2.
+
+**Keep `--speed 1.0` under `realtime`.** Unthrottled emulation reaches ~1,285 fps here,
+which would make a 50 ms decision cost 64 emulated frames rather than 3 - a penalty
+twenty times harsher than real play, and one that varies with host load. **`--speed 0`
+means unthrottled** and is only coherent in lockstep, where emulated time does not pass
+during a decision at all; there it takes a game from 13 s to 4 s with an identical
+result.
 
 ---
 

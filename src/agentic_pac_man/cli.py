@@ -608,7 +608,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     real_p.add_argument("--rom-dir", default=None, help=f"ROM search path (default {ROM_DIR})")
-    real_p.add_argument("--mechanism", default="block", choices=list(MECHANISMS))
+    real_p.add_argument("--mechanism", default="realtime", choices=list(MECHANISMS))
     real_p.add_argument("--frame-skip", type=int, default=1)
     real_p.add_argument("--speed", type=float, default=1.0)
     real_p.add_argument("--sound", action="store_true", help="enable sound (off by default)")
@@ -650,7 +650,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[f.value for f in OnFailure],
         help="what to do when the agent raises or answers unusably (default hold)",
     )
-    play_p.add_argument("--mechanism", default="block", choices=list(MECHANISMS))
+    play_p.add_argument("--mechanism", default="realtime", choices=list(MECHANISMS))
     play_p.add_argument("--speed", type=float, default=1.0)
     play_p.add_argument("--sound", action="store_true")
     play_p.add_argument("--headless", action="store_true")
@@ -693,15 +693,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--agents", default=None,
         help="comma-separated policy names (default: every runnable one)",
     )
-    eval_p.add_argument("--games", type=int, default=20,
-                        help="games per agent (default 20)")
+    eval_p.add_argument("--games", type=int, default=3,
+                        help="games per agent (default 3, a functional check only; "
+                             "~114 is the measured threshold for a 10%% effect)")
     eval_p.add_argument("--seed", type=int, default=1000,
                         help="first seed; every agent gets the same set")
     eval_p.add_argument("--workers", type=int, default=4,
                         help="games to run in parallel")
     eval_p.add_argument(
-        "--speed", type=float, default=0.0,
-        help="emulation speed; 0 means unthrottled, which is ~3x faster",
+        "--speed", type=float, default=1.0,
+        help="emulation speed; 1.0 is human speed, which is what the realtime "
+             "mechanism needs. 0 means unthrottled and is only valid in lockstep",
     )
     eval_p.add_argument(
         "--effect", type=float, default=0.10,

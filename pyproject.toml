@@ -10,9 +10,9 @@ requires-python = ">=3.13"
 
 # Deliberately empty through build step 3. The bridge has to be validatable with
 # nothing but the standard library, so that a failing handshake is unambiguously
-# a bridge problem. pydantic/typer/langchain-ollama arrive with the recorder and
-# Phase 2.
-dependencies = []
+# a bridge problem. Phase 2 adds the first real dependency: langchain-ollama, for
+# the LLM rungs. Everything below the LLM rungs still runs with none of it.
+dependencies = ["langchain-ollama>=0.2"]
 
 [project.scripts]
 pacman-agent = "agentic_pac_man.cli:main"

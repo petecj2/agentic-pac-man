@@ -141,6 +141,14 @@ design document — and each build step has a concrete definition of done.
 
 ### Results
 
+> [!IMPORTANT]
+> **These are a lockstep baseline and are no longer comparable with new measurements.**
+> They were taken with `mechanism=block`, which freezes emulation while the agent
+> decides — so they measure policy quality with latency removed. The ladder now runs
+> `mechanism=realtime` at human speed, where a slow decision arrives late and can miss
+> its turn (§9.2). Any rung judged against these numbers has to be compared against a
+> re-run, not against the table below.
+
 **220 games per agent, one seed per game, the same seed set for every agent.** Means
 with 95% bootstrap intervals, from `pacman-agent eval`:
 
@@ -436,11 +444,13 @@ So the three rungs differ by **which of those two MongoDB components is wired in
 | `llm-st` | `MongoDBSaver` | none |
 | `llm-st-lt` | `MongoDBSaver` | `MongoDBStore` |
 
-Switching the model is a flag: `--model qwen3-coder:30b` into `init_chat_model`.
-Available locally today: `qwen3-coder:30b`, `qwen3.6:35b`, `qwen3.6:35b-a3b`,
-`muse-glimmer:30b` and `gpt-oss:120b`. The first real experiment is a model sweep on
-the cheapest rung rather than a jump to the largest model — latency is the binding
-constraint (§9.5) and model size is the biggest lever on it.
+Switching the model is a flag: `--model qwen3-coder:30b` into `init_chat_model`. Seven
+models are installed locally; **`qwen3-coder:30b` is the first brain**, measured and
+argued for in §9.2. The first real experiment is a model sweep on the cheapest rung
+rather than a jump to the largest, because whether a model *reasons before answering*
+turns out to dominate its cost by two to three orders of magnitude while changing its
+answer not at all (§9.2). Being able to swap a model in is worth more than picking the
+right one up front.
 
 **What this project still owns** is the part LangChain has no opinion about: turning a
 `GameView` into a prompt, parsing a direction back out, and the `Agent` protocol seam
@@ -450,32 +460,183 @@ three rungs share.
 
 ### 9.2 `llm-stateless` — the model in the loop
 
-No checkpointer, so every decision starts from an empty thread. The system prompt
-carries four things:
+No checkpointer, so every decision starts from an empty thread.
 
-1. **The job.** It is playing Pac-Man, scoring by eating dots, and dying if a
-   non-blue ghost reaches it.
-2. **The rules that actually bite.** Movement is a *held direction* and the hardware
-   commits a turn only when geometry allows, so an impossible direction is ignored
-   rather than rejected. Reversing is usually not offered. Energizers make ghosts
-   edible for a few seconds; they flash white before that ends.
-3. **The input format**, which is the serialised `GameView` already built for
-   out-of-process agents (§10) — tile, heading, legal moves, score, lives, level,
-   fruit, dots remaining, ghost tiles, frightened flag.
-4. **The output format**, which is one of the six `Instruction` values. Worth using a
-   structured output schema rather than asking for a bare word, so the parse is the
-   framework's problem; the runner already records an unparseable answer as a
-   violation and applies the `OnFailure` policy, so a model that explains itself is
-   measurable rather than fatal.
+**The prompt lives in [`prompts/llm-stateless.md`](prompts/llm-stateless.md).** The
+whole file is the prompt — no commentary, nothing to strip — so it can be read by a
+human and loaded verbatim by the agent, and changes to it show up in `git log` as
+changes to the policy, which is what they are.
 
-And one thing easy to overlook: **tell it how often it will be asked.** At the
-decision-point trigger that is two to three times per second of game time, on arrival
-at a junction — not every frame, and not on a clock. A model told nothing about
-cadence writes plans it will never be asked to continue.
+#### The model: `qwen3-coder:30b`, plain text, temperature 0
 
-The prompt needs no instruction to hurry. Emulation is frozen while the model thinks,
-which is proven rather than assumed: an agent stalling 100 ms per decision produced a
-byte-identical game. Slowness costs wall clock, never score.
+Chosen by measurement, not reputation. Seven models are installed locally; the split
+that matters is not size but **whether the model reasons before answering**, and
+`qwen3-coder:30b` is the only one with no `thinking` capability at all.
+
+Timed on the real prompt and a real serialised state, warm, on an M5 Max / 128 GB:
+
+| model | config | warm latency | per game (~112 decisions) |
+|---|---|---|---|
+| **`qwen3-coder:30b`** | **plain text** | **~0.13 s** | **~15 s** |
+| `gpt-oss:120b` | reasoning `low` | ~0.77 s | ~86 s |
+| `qwen3.6:35b-a3b` | `think:true` | **~12 s** | ~22 min |
+| `gpt-oss:120b` | reasoning `high` | **~78 s** | ~2.4 h |
+
+> [!WARNING]
+> **An earlier version of this table said 0.05 s, and that measurement was wrong.**
+> It was taken by sending the *same* payload repeatedly, so Ollama's prefix cache was
+> serving the entire prompt, user message included, and what got timed was a cache hit
+> rather than a decision. Re-timed with a payload that varies the way a game does:
+> **121 ms**, which matches the 120–140 ms floor observed in live play. The identical
+> payload still returns in 27 ms, which is what makes the mistake easy to miss.
+>
+> The lesson generalises past this table: a benchmark that repeats one input measures
+> caching, not work. The same trap caught `qwen3.6:35b-a3b` with `think:false` and the
+> structured-enum variant, whose numbers are withdrawn rather than restated.
+
+Where the 121 ms goes is worth knowing, because it says what to optimise. The system
+prompt is ~1,120 tokens but *identical every call*, so it is a prefix-cache hit and
+effectively free. The ~170-token user message is new every time and must be evaluated
+from scratch, and that evaluation is the bulk of the latency. **Shrinking the state
+payload is therefore the lever; shrinking the system prompt buys nothing.**
+
+**Reasoning is roughly 100× to 600× more expensive and bought nothing here.**
+`qwen3.6:35b-a3b` spent 1,252 tokens and 4,505 characters of thinking to reach the same
+one-word answer it gives in 2 tokens with thinking off; `gpt-oss:120b` at high effort
+spent 5,571 tokens and 78 seconds to reach that same answer. One sample each, so not a
+measurement — but the mechanism is plain, because there is nothing to deliberate over
+for 20,000 characters when the reply is one of two legal moves.
+
+So §9.5's original 1–3 s estimate was pessimistic, but only by about an order of
+magnitude rather than the 20–60× the bad benchmark suggested. Latency remains the
+limiting factor on *play quality* — see the slip table below — rather than on
+evaluation cost.
+
+Also settled, and both are behavioural rather than cosmetic:
+
+- **Plain text, not a structured enum schema.** Constrained decoding guarantees a
+  parseable answer and costs only ~40 ms, which is tempting. But on an identical state
+  it *changed the chosen move* — `DOWN` plain, `RIGHT` constrained — so the output
+  format is part of the policy, not packaging. Plain text is the baseline; switching
+  later invalidates earlier results rather than refactoring them.
+- **`temperature: 0`.** The eval harness rests on "a policy and a seed produce the same
+  game every time", which is what makes a seed a sample (§3.1). A sampling model breaks
+  that property. Temperature 0 gave byte-identical replies across 8 consecutive calls,
+  but MoE routing and GPU float ordering mean it is not a *guarantee*, so one seed
+  replaying identically is worth verifying before trusting a resumed eval.
+- **Pin `num_ctx` explicitly.** Unset, Ollama 0.32.15 chose **262,144** on this
+  machine, which pushed the model's footprint from 19 GB to **45 GB** of KV cache. See
+  §9.4.1 — the window is an experimental variable, not a default to inherit.
+
+#### The game does not wait: `realtime` at human speed
+
+An earlier draft of the prompt told the model to take as long as it needed, because
+emulation is frozen while it thinks. That was true of the *default* and wrong about the
+intent, and the two have now been reconciled in favour of the intent.
+
+`bridge.lua` has three waiting mechanisms. `block` (the old default) and `pause` both
+freeze emulation — measured on 0.289, a 250 ms non-yielding spin advanced emulated time
+by 0.000000 s. `realtime` yields without pausing, so the game keeps running while Python
+decides. **`realtime` is now the default** (`BridgeConfig.mechanism`), at
+`speed=1.0` — human speed.
+
+That makes latency a score penalty rather than a free parameter, which is the honest
+thing to measure: an agent that cannot answer in time should miss its turn. Pac-Man
+covers ~0.101 tiles per frame, so one tile is ~10 frames (165 ms):
+
+| decision latency | frames lost at 1x | tiles of slip |
+|---|---|---|
+| **0.13 s — `qwen3-coder`, no thinking** | **~8** | **~0.8** |
+| 0.77 s — `gpt-oss:120b` low | 46 | 4.7 |
+| 12 s — a 30B with thinking on | 720 | 73 |
+| 78 s — `gpt-oss:120b` high | 4,680 | 473 |
+
+**Nearly a full tile of slip is enough to miss turns, and it does.** In live play
+`llm-stateless` gets 71–75% of its turns accepted: roughly a quarter of its decisions
+arrive after Pac-Man has already passed the tile they applied to. Every refused turn in
+the records resolved in a single frame, which is the signature — he overshoots the
+junction and is immediately asked again.
+
+That matters more than it sounds, because the *judgement* is clean: across two games
+there were zero unparseable replies, zero illegal moves and zero substitutions. The
+model picks a legal, sensible direction essentially every time. **What limits this rung
+today is latency, not reasoning** — which makes the payload-shrinking lever above the
+first thing to try, ahead of any prompt or model change.
+
+It also promotes the no-thinking decision from an optimisation to a **correctness
+requirement**: 73 tiles of travel per decision is not slow play, it is no play at all.
+The prompt says so — answer on sight, do not deliberate — which is unusual advice to
+give a model and exactly right here.
+
+Two consequences, both paid willingly:
+
+- **Throttle has to stay at 1.0.** Unthrottled emulation reaches ~1,285 fps here, so
+  the same 50 ms decision would cost **64 frames instead of 3** — a penalty twenty
+  times harsher than real play, varying with host load. So an eval game costs ~86 s
+  instead of ~4 s. Evaluation gets much slower; this is a deliberate trade.
+- **Determinism is gone.** §3.1 rested on "a policy and a seed produce the same game
+  every time", which is what made a seed a sample and a resumed eval valid. Under
+  `realtime` the frames elapsed during a decision depend on wall clock, so a seed will
+  not replay. Intervals widen and samples need to be larger. `temperature: 0` still
+  fixes the model's answer to a *given* state, but the states will no longer repeat.
+
+**During development, 3 games per agent is the working sample** — enough to see whether
+the functionality works and whether missed turns are happening, and explicitly *not* a
+measurement. `pacman-agent eval --games` now defaults to 3 for that reason. ~114 remains
+the threshold for resolving a 10% effect, and no score claim should be made below it.
+
+#### The coordinate frame has to be flipped before the model sees it
+
+`maze.STEPS` is measured, and its horizontal axis is **inverted**: pressing `LEFT`
+*increases* the column index, because the monitor is rotated 90° in hardware and the
+column axis stays aligned with video RAM rather than with the screen.
+
+Hand-written policies never notice. They choose among `legal_moves` and reason over BFS
+distance fields, so no code ever asserts "left means a smaller column" — `maze.py` says
+as much.
+
+**An LLM notices, because it reasons about the numbers.** Shown a raw tile and raw ghost
+tiles, it would conclude that a ghost at a larger column is to its right, and be wrong
+every time — so every avoidance would steer *into* the threat. The adapter therefore
+presents `column' = 27 - column` for Pac-Man and every ghost, giving a screen-aligned
+frame where `LEFT` decreases the column, which is what the prompt declares. This is the
+first real consequence of the inversion outside `maze.py` and worth stating loudly,
+since nothing fails loudly if it is forgotten — play just gets quietly worse.
+
+#### The prompt states mechanics, not strategy
+
+Deliberately. The prompt explains scoring, dying, the frightened states, the tunnel, the
+held-direction model and the cadence, and then stops. It does not say to seek dots, keep
+distance, or chase ghosts. If it did, `llm-stateless` would measure how well
+`ghost-aware` was transcribed into English rather than whether a model can play from a
+symbolic view, and beating `ghost-aware` (§9.7) would mean nothing.
+
+#### What a smoke test showed
+
+Six hand-built states, one call each — a check that the prompt communicates the rules,
+not a measurement of play:
+
+| state | expected | answered |
+|---|---|---|
+| lethal ghost 2 tiles right | `LEFT` | `LEFT` |
+| blue ghost 2 tiles right | `RIGHT` | `RIGHT` |
+| flashing ghost 2 tiles right | `LEFT` | `LEFT` |
+| lethal ghost 3 tiles left | `RIGHT` | `RIGHT` |
+| blue ghost 3 tiles left | `LEFT` | `RIGHT` |
+| nothing nearby, ghost in house | any legal | `LEFT` |
+
+All six answers were legal and correctly formatted, with no preamble. Five of six
+matched.
+
+The first draft of the prompt got the **frightened cases exactly backwards** — it fled
+edible ghosts and chased flashing ones, which is the actively dangerous error. The prose
+had explained the mechanic but buried the consequence, so that section was rewritten as
+a three-row state table (`frightened` × `frightened_flashing` → lethal / edible / about
+to be lethal), after which all three flipped to correct.
+
+The remaining miss was left alone on purpose. Tuning a prompt against six hand-made
+states is the same error as drawing conclusions from five games (§3), and this project
+has already been wrong twice that way. It is a question for the eval.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
@@ -626,37 +787,51 @@ only job is to test whether pruning restores the benefit the bloat took away. Wo
 building only once `llm-st` has actually been seen to turn, with the cap set from the
 measured turning point rather than guessed.
 
-### 9.5 Latency is the real constraint, and it constrains *evaluation*
+### 9.5 How many calls a game costs, and when that starts to bite
 
 Counted from the records of 14 decision-point games: **69 to 189 calls per game,
 median ~112**. The spread is not noise — it tracks survival. The 189-decision game
 scored 5,470; the 69-decision game scored 2,370. **A better agent is a more expensive
 agent**, so these figures are a floor for a rung that works.
 
-At ~115 calls per game:
+That count is what turns a per-decision latency into a cost, and §9.2 has the measured
+latencies. Note that **wall clock is no longer the interesting column**: the ladder runs
+at human speed, so a game costs ~86 s regardless of the agent, and the thinking time is
+spent *inside* that budget rather than added to it. What latency buys is missed turns,
+not a longer run.
 
-| per-decision latency | thinking per game | wall clock per game | 114 games |
+| per-decision latency | thinking per game (~112) | frames lost per decision | what that is |
 |---|---|---|---|
-| 0.4 ms (`dot-seeker`) | 0.05 s | 4 s *(bridge-bound)* | 8 min |
-| 1 s | ~2 min | ~2 min | ~4 hours |
-| 3 s | ~6 min | ~6 min | ~11 hours |
-| 10 s | ~19 min | ~19 min | ~36 hours |
+| 0.4 ms | 0.05 s | 0 | the hand-written policies |
+| **0.13 s** | **~15 s** | **~8** | **`qwen3-coder:30b`, no thinking** |
+| 0.77 s | ~86 s | 46 | `gpt-oss:120b`, reasoning low |
+| 12 s | ~22 min | 720 | a 30B with thinking on |
+| 78 s | ~2.4 h | 4,680 | `gpt-oss:120b`, reasoning high |
 
-The third column collapses into the second as soon as the model is slow: a
-hand-written game takes four seconds because of its ~5,000 frames of bridge round
-trips, not because of its thinking — and a model answering in seconds makes that a
-rounding error.
+A game only takes materially longer than ~86 s once the thinking time exceeds it, which
+happens from the `gpt-oss low` row down.
 
-Play is fine at any of these. **Measurement is not.** The hand-written ladder was
-measured in six minutes because 1,320 games ran unthrottled across twelve worker
-processes (§3.1). LLM games cannot parallelise that way: every worker queues behind
-one GPU, so twelve workers buy throughput only if the model is small enough that
-twelve copies fit.
+A hand-written game takes four seconds because of its ~5,000 frames of bridge round
+trips, not because of its thinking, so anything above a second or so a call makes the
+emulator a rounding error and the model the whole cost.
+
+**Both play and measurement degrade in the slow rows**, because the ladder now runs in
+real time (§9.2): the frames in that table are frames Pac-Man travels without new
+instructions, not just wall clock spent waiting. Only the top two rows are playable at
+all. And the old parallelism argument is weaker than it was — the hand-written ladder
+managed 1,320 games in six minutes unthrottled across twelve workers, but throttled
+games cannot be compressed that way and twelve LLM workers all queue behind one GPU,
+which inflates per-decision latency exactly where it hurts.
 
 Levers, roughly in order of how much they buy:
 
-- **Model size.** The difference between a 30B and a 120B is the difference between
-  hours and days for one eval.
+- **Thinking, by far.** Turning reasoning off is worth roughly 100× to 600× (§9.2) —
+  more than every other lever here combined, and it cost nothing in answer quality on
+  the states tried.
+- **The size of the state payload.** The system prompt is cached and free; the ~170-token
+  state message is re-evaluated every call and is most of the 121 ms. This is the first
+  lever to pull on `llm-stateless`, and the only one that attacks missed turns directly.
+- **Model size.** A 30B against a 120B is minutes against hours for one eval.
 - **Prompt length.** The memory rungs are structurally slower than the stateless one
   and get slower as a game goes on, so a fair comparison has to report latency
   alongside score — and per §9.4.1 that growth is the thing being measured, so it is
@@ -683,6 +858,12 @@ A local model physically cannot be asked 60 times a second. That constraint was
 looking like the main handicap of an LLM policy, and the measurement says the sparse
 cadence it forces is the *better* one. The LLM rungs start at the cadence the
 hand-written policies had to be corrected back to.
+
+Worth being careful about how far that consolation stretches, now that the ladder runs
+in real time (§9.2). It says a *lower decision rate* is not a handicap. It says nothing
+about *latency within* a decision, which is a straight cost: at 50 ms Pac-Man slips a
+third of a tile, and the dithering finding does not buy that back. Being asked less often
+is free; being slow to answer is not.
 
 ### 9.7 What would make these rungs worth keeping
 
@@ -775,8 +956,10 @@ failures map onto what the runner already understands:
 | dies mid-game | exception, not a crash |
 
 The timeout is the one genuinely new risk: an in-process policy cannot hang
-indefinitely, and because **emulation is frozen while we wait**, a hang would stall
-the run silently rather than noisily.
+indefinitely. Under the lockstep mechanisms a hang stalls the run silently rather than
+noisily; under `realtime` (now the default, §9.2) it is louder but worse — the game
+carries on without instructions until `--decide-timeout` fires, so Pac-Man keeps running
+in his last direction into whatever is waiting for him.
 
 ### Versioning
 

@@ -85,7 +85,16 @@ class BridgeConfig:
     #:                window stays live. For slow Phase 2 inference.
     #:   "realtime" - yield while waiting, so emulation keeps running and the
     #:                game does not wait for the agent. Real-time play.
-    mechanism: str = "block"
+    #:
+    #: **"realtime" is the default, deliberately.** The other two freeze emulation
+    #: while the agent decides, which measures a policy with latency factored out.
+    #: That flatters a slow agent: it can take a second to answer and the ghosts
+    #: wait for it. Real play does not work that way, so the ladder runs in real
+    #: time and a slow decision arrives late - Pac-Man coasts past the junction it
+    #: was deciding about, and the ghosts keep coming. See AGENT-LADDER.md section
+    #: 9.2. Lockstep stays available for debugging, where a frozen frame is the
+    #: point.
+    mechanism: str = "realtime"
 
     #: Seconds to wait for bridge.lua to call home before giving up.
     connect_timeout: float = 30.0
@@ -99,9 +108,14 @@ class BridgeConfig:
     rom_dir: Path = ROM_DIR
     window: bool = True
     sound: bool = False
-    #: Emulation speed as a multiple of realtime. **0 or less means unthrottled**,
-    #: which is what batch evaluation wants: a throttled game costs ten seconds of
-    #: wall clock almost all of which is MAME waiting.
+    #: Emulation speed as a multiple of realtime. **0 or less means unthrottled.**
+    #:
+    #: Keep this at 1.0 whenever ``mechanism`` is "realtime". Unthrottled emulation
+    #: reaches ~1,285 fps here, so a 50 ms decision would cost 64 emulated frames
+    #: instead of 3 - a latency penalty twenty times harsher than real play, and one
+    #: that varies with host load, which makes it unreproducible. Unthrottled only
+    #: makes sense in lockstep, where emulated time does not pass while the agent
+    #: thinks at all.
     speed: float = 1.0
 
     def __post_init__(self) -> None:
