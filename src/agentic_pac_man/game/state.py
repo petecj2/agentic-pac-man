@@ -83,6 +83,52 @@ class GameView:
         """
         return None if self.level is None else fruit_for_level(self.level)
 
+    def to_dict(self, capabilities: "frozenset[str] | None" = None) -> dict:
+        """JSON-ready view, for an out-of-process agent.
+
+        Tiles become ``[col, row]`` pairs and tile *sets* become sorted lists, so
+        the output is deterministic - an agent diffing two frames should see
+        changes only where the game changed, not where a set happened to iterate
+        differently.
+
+        ``capabilities`` restricts the payload to what an agent declared it needs.
+        Omitting a field it never asked for keeps the declaration honest and keeps
+        the payload small: the dot set alone is 240 pairs.
+        """
+        wants = None if capabilities is None else set(capabilities)
+
+        def include(name: str) -> bool:
+            return wants is None or name in wants
+
+        out: dict = {
+            # Always present: an agent cannot act without these.
+            "frame": self.frame,
+            "heading": self.heading.value,
+            "in_play": self.in_play,
+            "at_decision_point": self.at_decision_point,
+            "legal_moves": [d.value for d in self.legal_moves],
+            "open_directions": [d.value for d in self.open_directions],
+        }
+        if include("position"):
+            out["tile"] = list(self.tile) if self.tile else None
+            out["pixel"] = list(self.pixel) if self.pixel else None
+        if include("score"):
+            out["score"] = self.score
+            out["lives"] = self.lives
+            out["level"] = self.level
+            fruit = self.fruit
+            out["fruit"] = (
+                None if fruit is None else {"name": fruit.name, "points": fruit.points}
+            )
+        if include("dots"):
+            out["dots"] = None if self.dots is None else [list(t) for t in sorted(self.dots)]
+            out["energizers"] = (
+                None if self.energizers is None
+                else [list(t) for t in sorted(self.energizers)]
+            )
+            out["dots_left"] = self.dots_left
+        return out
+
 
 def view_of(
     state: State,

@@ -498,8 +498,11 @@ src/agentic_pac_man/
   agents/
     base.py                      Instruction, Trigger, Capability, AgentSpec
     runner.py                    the agent boundary: triggers, validation, timing
+    wire.py                      the out-of-process agent protocol
+    external.py                  adapter making a remote agent look like a policy
     ...                          see AGENT-LADDER.md
-tests/                           194 tests, no emulator required
+examples/                        reference external agents (Python, Node)
+tests/                           240 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

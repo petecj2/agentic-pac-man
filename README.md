@@ -76,7 +76,7 @@ mame puckman -rompath mame/roms -window
 
 ```bash
 uv sync
-uv run pytest                 # 216 tests, no MAME or ROM needed
+uv run pytest                 # 240 tests, no MAME or ROM needed
 uv run pacman-agent doctor    # confirms MAME, the ROM and bridge.lua
 ```
 
@@ -128,7 +128,17 @@ uv run pacman-agent agents
 uv run pacman-agent play --agent random-walk --episodes 3 --headless --speed 5
 ```
 
-See [AGENT-LADDER.md](AGENT-LADDER.md) for what each one sees and how it decides.
+Agents can also be **written in any language** and run out of process, speaking
+newline-delimited JSON over a socket:
+
+```bash
+uv run pacman-agent play --agent-cmd "python3 examples/random_agent.py"
+uv run pacman-agent play --agent-cmd "node examples/random_agent.js"
+uv run pacman-agent play --agent-addr 127.0.0.1:8901   # already running
+```
+
+See [AGENT-LADDER.md](AGENT-LADDER.md) for the protocol, what each policy sees, and
+how to add one.
 
 ### Re-verify the RAM map
 

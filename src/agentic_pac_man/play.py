@@ -77,10 +77,11 @@ class EpisodeResult:
     frames_off_field: int = 0
     #: Distinct decision-point tiles visited, as a sanity check on the geometry.
     decision_tiles_seen: int = 0
-    #: Diagnostics bridge.lua sent in band. Surfaced because they are the only
-    #: explanation for a Lua-side shutdown - a wait timeout logs here and then
-    #: closes the socket, which Python sees only as "connection closed".
-    lua_logs: list[str] = field(default_factory=list)
+    #: Diagnostics sent in band by bridge.lua or by an external agent, each
+    #: prefixed with its source. Surfaced because they are often the only
+    #: explanation for a far-side shutdown - a wait timeout logs here and then
+    #: closes the socket, which this side sees only as "connection closed".
+    logs: list[str] = field(default_factory=list)
     #: Timing, violations and failure counts from the agent boundary.
     runner: dict = field(default_factory=dict)
     direction_counts: dict[str, int] = field(default_factory=dict)
@@ -104,7 +105,7 @@ class EpisodeResult:
             "frames_in_play": self.frames_in_play,
             "frames_off_field": self.frames_off_field,
             "decision_tiles_seen": self.decision_tiles_seen,
-            "lua_logs": self.lua_logs,
+            "logs": self.logs,
             "runner": self.runner,
             "direction_counts": self.direction_counts,
             "raw_changes": self.raw_changes,
@@ -263,7 +264,7 @@ def play_episode(
 
     result.decision_tiles_seen = len(seen_decision_tiles)
     result.raw_final = dict(prev_raw)
-    result.lua_logs = [f"[{log.level}] {log.msg}" for log in server.drain_logs()]
+    result.logs = [f"lua [{log.level}] {log.msg}" for log in server.drain_logs()]
     result.runner = runner.stats.to_json()
     try:
         server.send(protocol.quit_())
@@ -381,8 +382,8 @@ def format_result(result: EpisodeResult) -> str:
                 f"  violations {sum(runner['violations'].values())}"
                 f" ({detail}), {runner['substitutions']} substituted"
             )
-    if result.lua_logs:
-        lines.append("  lua said   " + "; ".join(result.lua_logs))
+    if result.logs:
+        lines.append("  reported   " + "; ".join(result.logs))
     if result.error:
         lines.append(f"  ERROR      {result.error}")
     return "\n".join(lines)

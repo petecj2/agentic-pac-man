@@ -42,7 +42,8 @@ from .mame.launcher import (
     check_prerequisites,
 )
 from .agents import registry
-from .agents.base import AVAILABLE, BLOCKED_BY, Capability, OnFailure
+from .agents.base import AVAILABLE, BLOCKED_BY, AgentSpec, Capability, OnFailure
+from .agents.external import ExternalAgentError, ExternalAgentHost
 from .mame.protocol import Direction
 from .play import PlayConfig, format_result, play_episode
 from .runs import (
@@ -227,20 +228,27 @@ def cmd_play(args: argparse.Namespace) -> int:
         step_timeout=cfg.step_timeout,
     )
 
-    try:
-        spec = registry.get(args.agent)
-    except registry.UnknownAgent as exc:
-        print(f"{exc}", file=sys.stderr)
-        print(f"\nrunnable now: {', '.join(registry.runnable_names())}", file=sys.stderr)
-        return 1
-    if not spec.runnable:
-        print(f"agent {spec.name!r} cannot run: {spec.why_not()}", file=sys.stderr)
-        print(f"\nrunnable now: {', '.join(registry.runnable_names())}", file=sys.stderr)
-        return 1
+    external = bool(args.agent_cmd or args.agent_addr)
+    spec: AgentSpec | None = None
+    if not external:
+        try:
+            spec = registry.get(args.agent)
+        except registry.UnknownAgent as exc:
+            print(f"{exc}", file=sys.stderr)
+            print(f"\nrunnable now: {', '.join(registry.runnable_names())}", file=sys.stderr)
+            return 1
+        if not spec.runnable:
+            print(f"agent {spec.name!r} cannot run: {spec.why_not()}", file=sys.stderr)
+            print(f"\nrunnable now: {', '.join(registry.runnable_names())}", file=sys.stderr)
+            return 1
 
     run_dir = _run_dir("play")
     print(f"run dir      {run_dir}")
-    print(f"agent        {spec.name} (tier {spec.tier}, seed {args.seed})")
+    if external:
+        where = args.agent_cmd or f"connect {args.agent_addr}"
+        print(f"agent        external: {where}")
+    else:
+        print(f"agent        {spec.name} (tier {spec.tier}, seed {args.seed})")
     print(
         f"schedule     coin at frame {play_cfg.coin_at_frame}, start at "
         f"{play_cfg.start_at_frame}, readings trusted from {play_cfg.trust_from}\n"
@@ -250,7 +258,50 @@ def cmd_play(args: argparse.Namespace) -> int:
 
     results = []
     for episode in range(1, args.episodes + 1):
-        agent = registry.create(spec.name, seed=args.seed + episode - 1)
+        agent_host: ExternalAgentHost | None = None
+        if external:
+            agent_host = ExternalAgentHost(decide_timeout=args.decide_timeout)
+            port = agent_host.listen()
+            if args.agent_addr:
+                print(f"             waiting for an agent on {cfg.host}:{port}")
+            else:
+                agent_host.spawn(args.agent_cmd, run_dir / f"episode_{episode:03d}")
+            try:
+                agent = agent_host.accept(game=cfg.rom)
+            except ExternalAgentError as exc:
+                print(f"external agent failed: {exc}", file=sys.stderr)
+                print(f"agent log tail:\n{agent_host.tail_log()}", file=sys.stderr)
+                agent_host.close()
+                return 1
+            # The agent declared its own name, trigger, requirements and
+            # strictness in the handshake, so build its spec from that rather
+            # than from the registry.
+            spec = AgentSpec(
+                name=agent.name,
+                tier=-1,
+                summary="external agent",
+                requires=agent.requires,
+                trigger=agent.trigger,
+                strict_moves=agent.strict_moves,
+            )
+            missing = spec.missing
+            if missing:
+                print(
+                    f"external agent {agent.name!r} requires "
+                    f"{', '.join(c.value for c in missing)}, which this host cannot "
+                    f"supply: {spec.why_not()}",
+                    file=sys.stderr,
+                )
+                agent.close("unsupported requirements")
+                agent_host.close()
+                return 1
+            print(
+                f"             {agent.name} trigger={agent.trigger.value} "
+                f"requires={sorted(c.value for c in agent.requires) or ['nothing']}"
+            )
+        else:
+            agent = registry.create(spec.name, seed=args.seed + episode - 1)
+
         with BridgeServer(cfg.host, cfg.port) as server:
             cfg.port = server.port
             mame = MameProcess(cfg, run_dir / f"episode_{episode:03d}")
@@ -272,6 +323,11 @@ def cmd_play(args: argparse.Namespace) -> int:
                     verify_maze=Capability.MAZE in spec.requires,
                     on_failure=OnFailure(args.on_failure),
                 )
+        if agent_host is not None:
+            for entry in agent.drain_logs():
+                result.logs.append(f"agent {entry}")
+            agent.close()
+            agent_host.close()
         print(format_result(result))
         results.append(result)
 
@@ -281,6 +337,7 @@ def cmd_play(args: argparse.Namespace) -> int:
             {
                 "agent": spec.name,
                 "tier": spec.tier,
+                "external": external,
                 "episodes": [r.to_json() for r in results],
             },
             indent=2,
@@ -477,7 +534,21 @@ def build_parser() -> argparse.ArgumentParser:
     play_p.add_argument("--port", type=int, default=8900, help="0 picks a free port")
     play_p.add_argument(
         "--agent", default="random-walk",
-        help="policy to run; see `pacman-agent agents`",
+        help="built-in policy to run; see `pacman-agent agents`",
+    )
+    play_p.add_argument(
+        "--agent-cmd", default=None, metavar="CMD",
+        help="run an out-of-process agent: the command is spawned and told where "
+             "to connect via PACMAN_AGENT_HOST/PORT",
+    )
+    play_p.add_argument(
+        "--agent-addr", default=None, metavar="HOST:PORT",
+        help="wait for an already-running external agent to connect instead of "
+             "spawning one (the port is chosen by the host and printed)",
+    )
+    play_p.add_argument(
+        "--decide-timeout", type=float, default=30.0,
+        help="seconds to wait for an external agent's instruction (default 30)",
     )
     play_p.add_argument("--episodes", type=int, default=1)
     play_p.add_argument("--seed", type=int, default=1337)

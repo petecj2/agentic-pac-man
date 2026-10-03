@@ -240,7 +240,84 @@ is a small tool surface over `GameView`: `get_game_state()`, `get_legal_moves()`
 
 ---
 
-## 7. Adding an agent
+## 7. Out-of-process agents
+
+**Agents are language-agnostic.** The protocol leaves the process: newline-delimited
+JSON over a TCP socket, mirroring the MAME bridge so the codebase has one pattern
+for "another process drives part of the loop".
+
+```bash
+# the host spawns it, and tells it where to connect via the environment
+uv run pacman-agent play --agent-cmd "python3 examples/random_agent.py"
+uv run pacman-agent play --agent-cmd "node examples/random_agent.js"
+
+# or wait for something already running, possibly on another machine
+uv run pacman-agent play --agent-addr 127.0.0.1:8901
+```
+
+Both examples in `examples/` are the tier-1 policy reimplemented externally. The
+Python one, given the same seed, produces **byte-identical results to the built-in**
+— 188 decisions, 1530 points — which is how the wire path was verified. The Node one
+scores differently only because `Math.random` is unseeded.
+
+### A session
+
+```
+agent → host   {"type":"hello","protocol":1,"name":"my-llm",
+                "trigger":"decision_point","requires":["position","maze"],
+                "strict_moves":true}
+host  → agent  {"type":"ready","protocol":1,"view_version":1,"game":"puckman"}
+
+host  → agent  {"type":"state","view":{...}}
+agent → host   {"type":"instruction","value":"LEFT"}
+   ... repeated ...
+
+host  → agent  {"type":"bye","reason":"episode complete"}
+```
+
+An agent may send `{"type":"log","level":"info","msg":"..."}` at any time; those are
+surfaced in the episode report. Sending diagnostics **in band** rather than on stdout
+is deliberate — an agent's own logging must not collide with the protocol, and its
+stdout is redirected to `runs/<id>/episode_NNN/agent.log` for exactly that reason.
+
+### The handshake is the gate
+
+An external agent declares its own `name`, `trigger`, `requires` and `strict_moves`,
+and the host builds its spec from that. So it is gated exactly like a built-in: a
+host that cannot supply a declared capability **refuses the agent** rather than
+quietly sending less than it asked for. A typo in `requires` fails loudly.
+
+The declaration also drives serialisation — only declared capabilities are sent, so
+the payload stays small (the dot set alone is 240 pairs) and the declaration cannot
+be a lie.
+
+### Everything that can go wrong is already handled
+
+`ExternalAgent` satisfies the same `Agent` protocol as a built-in, so the runner's
+triggers, validation, failure policy, timing and records all apply unchanged. Remote
+failures map onto what the runner already understands:
+
+| Remote failure | Becomes |
+|---|---|
+| unknown instruction name, or garbage | a recorded violation |
+| hangs | `--decide-timeout` (default 30s) → exception → failure policy |
+| dies mid-episode | exception, not a crash |
+
+The timeout is the one genuinely new risk: an in-process policy cannot hang
+indefinitely, and because **emulation is frozen while we wait**, a hang would stall
+the run silently rather than noisily.
+
+### Versioning
+
+`protocol` covers the packet envelope; `view_version` covers the shape of the
+serialised state, which will keep growing as more of the game is decoded — ghosts
+and game mode are not in it yet. Both are stamped in `ready` so an agent can refuse
+a host it does not understand. Nothing outside this repository consumes either yet,
+so the view is still being **changed freely rather than migrated**.
+
+---
+
+## 8. Adding an agent
 
 1. Write the policy. It needs a `name`, and `decide(view) -> Direction | None`.
 2. Register it in `agents/registry.py` with an `AgentSpec` and a **factory**, not an
@@ -288,7 +365,7 @@ blocking what.
 
 ---
 
-## 8. Episode records
+## 9. Episode records
 
 One JSON line per decision, in `runs/<id>/episode_NNN.jsonl`:
 
