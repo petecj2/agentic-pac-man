@@ -46,7 +46,7 @@ import os
 import re
 from pathlib import Path
 
-from ..game import vram
+from ..game import maze, vram
 from ..game.memory_map import GameMode
 from ..game.state import GameView
 from .base import Instruction
@@ -115,6 +115,77 @@ MODEL_FIELDS = (
     "frightened", "flashing", "dots_left", "level", "lives",
 )
 
+#: The board glyphs. **The legend is chosen to avoid fighting the model's priors,
+#: which an earlier version did.**
+#:
+#: That version used ``.`` for an uneaten dot and a space for cleared floor. In
+#: roguelike convention - which is most of what a model has read - ``.`` *is* empty
+#: floor and ``#`` is wall, so the one glyph the model has the strongest prior about
+#: meant the opposite of what the prompt said. Measured: with that legend the model
+#: followed the dots 30% of the time against a 50% chance baseline, and its answers
+#: changed markedly when the board was added, so it was reading the board and
+#: misreading it rather than ignoring it.
+#:
+#: So ``-`` is cleared floor and ``.`` is a dot. Now "nothing here" has its own
+#: glyph, and ``.`` is unambiguously *a thing* because ``-`` is unambiguously not.
+#: Spaces are avoided entirely: trailing whitespace is easy to strip by accident and
+#: runs of it tokenise unpredictably.
+WALL = "#"
+FLOOR = "-"
+DOT = "."
+ENERGIZER = "O"
+PACMAN = "P"
+#: Ghosts carry their danger in the glyph rather than only in a flag, so the board
+#: alone says what is safe to touch. Frightened state is global in Pac-Man, so all
+#: ghosts on the playfield share a glyph.
+GHOST_LETHAL = "G"
+GHOST_EDIBLE = "B"
+GHOST_FLASHING = "W"
+
+
+def board_render(view: GameView) -> str:
+    """The whole 28x32 board as ASCII, in the screen-aligned frame.
+
+    One character per tile, rows top to bottom, columns left to right, so a row
+    index and column index in the text are the same ``[column, row]`` the JSON
+    header uses. **No rows are trimmed even though the top two and bottom one are
+    solid wall**, because dropping them would shift every row index and silently
+    break that correspondence - which is the only thing making the picture and the
+    coordinates talk about the same board.
+    """
+    pac = view.tile
+    ghost_glyph = (
+        GHOST_FLASHING if view.frightened and view.frightened_flashing
+        else GHOST_EDIBLE if view.frightened
+        else GHOST_LETHAL
+    )
+    ghosts = {g.tile for g in view.ghosts if g.on_playfield}
+    dots = view.dots or frozenset()
+    energizers = view.energizers or frozenset()
+
+    rows = []
+    for row in range(vram.FIELD_ROWS):
+        line = []
+        for column in range(vram.FIELD_COLS):
+            # The text is screen-aligned, so walk it left to right and flip back to
+            # raw coordinates to ask the maze and the dot set about each tile.
+            raw = (FLIP_COLUMN - column, row)
+            if raw == pac:
+                line.append(PACMAN)
+            elif raw in ghosts:
+                line.append(ghost_glyph)
+            elif raw in energizers:
+                line.append(ENERGIZER)
+            elif raw in dots:
+                line.append(DOT)
+            elif maze.is_open(*raw):
+                line.append(FLOOR)
+            else:
+                line.append(WALL)
+        rows.append("".join(line))
+    return "\n".join(rows)
+
+
 #: Matches the first instruction word anywhere in a reply, so "DOWN." and
 #: "I would go LEFT" both parse. A reply needing this is still *recorded* as
 #: untidy via :attr:`LlmStatelessAgent.untidy_replies` - the prompt asks for one
@@ -140,6 +211,11 @@ MECHANICS_PROMPT = _PROMPTS / "llm-stateless.md"
 #: the ~109 ms a decision costs - so tripling its length barely touches latency.
 #: Only the state payload is re-evaluated each time (see :data:`MODEL_FIELDS`).
 STRATEGY_PROMPT = _PROMPTS / "llm-stateless-strategy.md"
+
+#: Strategy, plus a documented legend for the full-board render. Pairs with
+#: ``send_board=True``; the two must travel together, since a board the prompt does
+#: not explain is worse than no board at all (see :data:`FLOOR`).
+BOARD_PROMPT = _PROMPTS / "llm-stateless-board.md"
 
 
 def prompt_path(default: Path = MECHANICS_PROMPT) -> Path:
@@ -228,8 +304,13 @@ class LlmStatelessAgent:
         system_prompt: str | None = None,
         prompt_file: Path = MECHANICS_PROMPT,
         name: str = "llm-stateless",
+        send_board: bool = False,
     ) -> None:
         self.name = name
+        #: Whether to append :func:`board_render`. Off for the rungs whose prompts
+        #: do not document it - an undocumented board is measurably worse than none,
+        #: because the model reads it and cannot interpret it.
+        self.send_board = send_board
         self.seed = seed
         self.model = model
         self.prompt_file = prompt_file
@@ -297,6 +378,8 @@ class LlmStatelessAgent:
             return Instruction.HOLD
 
         payload = json.dumps(model_view(view), separators=(",", ":"))
+        if self.send_board:
+            payload = f"{payload}\n{board_render(view)}"
         self.calls += 1
         try:
             reply = self._chat.invoke(

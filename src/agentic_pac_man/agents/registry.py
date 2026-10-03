@@ -96,7 +96,7 @@ def _register_builtins() -> None:
     from .dot_seeker import DotSeekerAgent
     from .ghost_aware import GhostAwareAgent
     from .ghost_aware_frightened import GhostAwareFrightenedAgent
-    from .llm_stateless import STRATEGY_PROMPT, LlmStatelessAgent
+    from .llm_stateless import BOARD_PROMPT, STRATEGY_PROMPT, LlmStatelessAgent
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
@@ -273,6 +273,26 @@ def _register_builtins() -> None:
             seed=seed,
             prompt_file=STRATEGY_PROMPT,
             name="llm-stateless-strategy",
+        ),
+    )
+    register(
+        AgentSpec(
+            name="llm-stateless-board",
+            tier=5,
+            summary=(
+                "llm-stateless-strategy plus the whole 28x32 board as ASCII every "
+                "decision, with the legend documented in the prompt. The first rung "
+                "that can see where the dots are."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: LlmStatelessAgent(
+            seed=seed,
+            prompt_file=BOARD_PROMPT,
+            name="llm-stateless-board",
+            send_board=True,
         ),
     )
     register(

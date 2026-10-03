@@ -15,7 +15,17 @@ import pytest
 from agentic_pac_man.agents import registry
 from agentic_pac_man.agents.base import Instruction, Trigger
 from agentic_pac_man.agents.llm_stateless import (
+    BOARD_PROMPT,
+    DOT,
+    ENERGIZER,
     FLIP_COLUMN,
+    FLOOR,
+    GHOST_EDIBLE,
+    GHOST_FLASHING,
+    GHOST_LETHAL,
+    PACMAN,
+    WALL,
+    board_render,
     MAX_REPLY_TOKENS,
     MECHANICS_PROMPT,
     MODEL_FIELDS,
@@ -521,3 +531,158 @@ def test_prompt_path_env_override_wins(monkeypatch, tmp_path):
     monkeypatch.setenv("PACMAN_LLM_PROMPT", str(custom))
     assert prompt_path() == custom
     assert prompt_path(STRATEGY_PROMPT) == custom
+
+
+# -- the board render ---------------------------------------------------------
+
+
+def test_board_is_the_full_grid_with_no_rows_trimmed():
+    """Row and column indices must line up with `tile`, so nothing is cropped -
+    not even the solid-wall rows at the top and bottom."""
+    rows = board_render(make_view()).split("\n")
+    assert len(rows) == vram.FIELD_ROWS
+    assert all(len(r) == vram.FIELD_COLS for r in rows)
+
+
+def test_board_puts_pacman_where_tile_says_he_is():
+    pac = (9, 24)
+    rows = board_render(make_view(tile=pac)).split("\n")
+    col, row = flip_tile(pac)
+    assert rows[row][col] == PACMAN
+
+
+def test_board_legend_does_not_use_dot_for_empty_floor():
+    """The bug this legend exists to fix.
+
+    An earlier version used `.` for a dot and a space for cleared floor, which
+    inverts roguelike convention where `.` *is* empty floor. Measured at 30%
+    against a 50% chance baseline. `-` now carries "nothing here".
+    """
+    assert FLOOR == "-"
+    assert DOT == "."
+    assert FLOOR != DOT
+    assert " " not in {FLOOR, DOT, WALL, PACMAN, ENERGIZER}
+
+
+def test_board_marks_dots_and_cleared_floor_distinctly():
+    all_open = sorted(maze.all_open_tiles())
+    eaten, left = set(all_open[:30]), set(all_open[30:])
+    view = make_view(tile=(9, 24))
+    object.__setattr__(view, "dots", frozenset(left))
+    rows = board_render(view).split("\n")
+
+    def glyph(tile):
+        col, row = flip_tile(tile)
+        return rows[row][col]
+
+    sample_left = next(t for t in left if t != view.tile)
+    sample_eaten = next(t for t in eaten
+                        if t != view.tile and t not in maze.ENERGIZER_TILES)
+    assert glyph(sample_left) == DOT
+    assert glyph(sample_eaten) == FLOOR
+
+
+def test_board_marks_walls():
+    house = (14, 15)
+    assert not maze.is_open(*house)
+    rows = board_render(make_view()).split("\n")
+    col, row = flip_tile(house)
+    assert rows[row][col] == WALL
+
+
+@pytest.mark.parametrize(
+    "frightened,flashing,expected",
+    [(False, False, GHOST_LETHAL),
+     (True, False, GHOST_EDIBLE),
+     (True, True, GHOST_FLASHING)],
+)
+def test_ghost_glyph_carries_its_danger(frightened, flashing, expected):
+    """The board alone should say what is safe to touch."""
+    spot = (14, 12)
+    view = make_view(tile=(9, 24), ghosts=(("blinky", spot, True),),
+                     frightened=frightened, flashing=flashing)
+    rows = board_render(view).split("\n")
+    col, row = flip_tile(spot)
+    assert rows[row][col] == expected
+
+
+def test_board_omits_housed_ghosts_like_the_json_does():
+    house = (14, 15)
+    view = make_view(tile=(9, 24), ghosts=(("pinky", house, False),))
+    rows = board_render(view).split("\n")
+    col, row = flip_tile(house)
+    assert rows[row][col] == WALL
+
+
+def test_board_is_screen_aligned_like_the_json():
+    """One frame, not two. A board in raw columns beside a flipped `tile` would
+    be a mirror image of the numbers, which is the whole bug the flip prevents."""
+    pac = FOUR_WAY
+    right = maze.step(pac, Direction.RIGHT)
+    view = make_view(tile=pac, ghosts=(("blinky", right, True),))
+    rows = board_render(view).split("\n")
+    pcol, prow = flip_tile(pac)
+    gcol, grow = flip_tile(right)
+    assert rows[prow][pcol] == PACMAN
+    assert rows[grow][gcol] == GHOST_LETHAL
+    assert gcol > pcol, "RIGHT must be a larger column in the rendered frame"
+
+
+# -- the board agent ---------------------------------------------------------
+
+
+def test_board_agent_appends_the_board_to_the_payload(monkeypatch):
+    monkeypatch.setattr(
+        LlmStatelessAgent, "_build_chat",
+        staticmethod(lambda *a, **k: StubChat(["DOWN"])),
+    )
+    agent_ = registry.create("llm-stateless-board", seed=1)
+    view = make_view()
+    agent_.decide(view)
+    _, payload = agent_._chat.calls[0][1]
+    head, _, board = payload.partition("\n")
+    assert json.loads(head) == model_view(view)
+    assert board == board_render(view)
+
+
+def test_the_other_rungs_send_no_board(monkeypatch):
+    """An undocumented board is worse than none: the model reads it and cannot
+    interpret it, which measured below chance."""
+    monkeypatch.setattr(
+        LlmStatelessAgent, "_build_chat",
+        staticmethod(lambda *a, **k: StubChat(["DOWN"])),
+    )
+    for name in ("llm-stateless", "llm-stateless-strategy"):
+        a = registry.create(name, seed=1)
+        assert a.send_board is False
+        a.decide(make_view())
+        _, payload = a._chat.calls[0][1]
+        assert "\n" not in payload
+
+
+def test_board_prompt_documents_every_glyph_the_renderer_emits():
+    """Prompt and renderer are one contract. A glyph the prompt never explains is
+    a character the model has to guess at."""
+    text = BOARD_PROMPT.read_text(encoding="utf-8")
+    for glyph in (WALL, DOT, FLOOR, ENERGIZER, PACMAN,
+                  GHOST_LETHAL, GHOST_EDIBLE, GHOST_FLASHING):
+        assert f"`{glyph}`" in text, f"prompt does not document {glyph!r}"
+
+
+def test_board_prompt_states_the_real_grid_size():
+    text = BOARD_PROMPT.read_text(encoding="utf-8")
+    assert f"{vram.FIELD_ROWS} rows" in text
+    assert f"{vram.FIELD_COLS} characters" in text
+
+
+def test_board_prompt_warns_about_the_glyph_that_was_misread():
+    text = BOARD_PROMPT.read_text(encoding="utf-8")
+    assert "`.` is food and `-` is" in text
+
+
+def test_board_prompt_keeps_the_strategy_section():
+    assert "# How to play well" in BOARD_PROMPT.read_text(encoding="utf-8")
+
+
+def test_board_prompt_no_longer_claims_nothing_else_is_sent():
+    assert "Nothing else is sent" not in BOARD_PROMPT.read_text(encoding="utf-8")
