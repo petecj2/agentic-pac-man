@@ -786,21 +786,85 @@ ruled out:
 model, a model ten times faster does not make a game ten times quicker, and the
 arithmetic for any smaller-model plan is wrong until this is understood.
 
+##### A smaller reasoning model is worse, not better
+
+The obvious next move was a small reasoning model - the one quadrant nothing local
+occupied, every installed reasoning model being 28B or larger. `qwen3:4b` was pulled
+and put through the same paired board probe. **The hypothesis was wrong, and wrong in
+the opposite direction from the guess.**
+
+| model | params | thinking tokens | s/decision | reads the board |
+|---|---|---|---|---|
+| `qwen3-coder:30b` | 30B MoE, 3B active | none | **0.19** | 11/20 = 55% *(chance)* |
+| `qwen3.6:35b-a3b` | 35B MoE, 3B active | 1,982 | 32 | **20/20 = 100%** |
+| `qwen3:4b` | **4B dense** | **4,783** | **70** | 9/9 answered = **100%** |
+
+Two findings, pulling opposite ways:
+
+**Board comprehension survives scaling down completely.** `qwen3:4b` chose the
+dot-rich direction correctly on every one of the 9 calls it managed to answer. A 4B
+model reads a 28x32 ASCII maze and gets it right - which is a genuinely surprising
+result and worth keeping.
+
+**But it is twice as slow as a model nine times its size.** Dropping from 35B to 4B
+*increased* thinking from 1,982 to 4,783 tokens - 2.4x more - while decode improved
+only from 61 to 76 tokens/sec, because 4B dense computes more per token than 3B-active
+MoE. The token count dominates and the two effects do not cancel.
+
+**And it became unreliable.** 11 of 20 calls (55%) produced no usable answer at all,
+having spent the whole 6,000-token budget thinking. The calls that failed used *more*
+thinking than the ones that succeeded - mean 5,046 against 4,610 - so these are
+budget overruns, not refusals. The 35B had zero.
+
+So the bottleneck is **reasoning tokens, and they are a property of the task rather
+than of the model**. A smaller model does not think less; it thinks less efficiently.
+At any local decode rate (60-200 tok/s), two to five thousand tokens is 10-80 seconds,
+and no amount of shrinking reaches the sub-second budget that real-time play needs.
+That closes the lighter-model line of attack.
+
+> [!NOTE]
+> `qwen3:4b` with reasoning *off* scored 0/20, and that figure is **invalid** - it is
+> a configuration artifact, not a result. Every reply was non-empty but contained no
+> direction: with thinking nominally disabled the model still deliberates, inside the
+> visible content, and the 8-token cap truncated it before any answer. This was the
+> fourth appearance of the same trap (empty at 8 tokens, empty at 400, empty at
+> 2,000 on a real board, and now non-empty-but-useless at 8), so the agent now reports
+> an unparseable reply that *fills* the cap as truncated thinking rather than as a
+> model that cannot play.
+
 ##### Where that leaves the local models
 
-Across the four installed models this line of attack is finished, and the result is a
-clean frontier rather than a failure:
+Across five local models this line of attack is finished, and the result is a clean
+frontier rather than a failure:
 
-- **Models fast enough to play cannot read the board.** `qwen3-coder:30b` at 191 ms
-  scores 55% on a probe where chance is 50%.
-- **Models that read the board cannot play fast enough.** All three competent
-  configurations exceed 11 s per decision, which under `realtime` is 67+ tiles of slip,
-  and in lockstep is an hour-plus per game.
+- **Models fast enough to play cannot read the board.** `qwen3-coder:30b` answers in
+  191 ms and scores 55% where chance is 50%.
+- **Models that read the board cannot play fast enough.** Every competent
+  configuration exceeds 11 s per decision - 67+ tiles of slip under `realtime`, and an
+  hour-plus per game in lockstep.
+- **And the frontier does not move by changing model size.** Scaling from 35B to 4B
+  kept comprehension at 100% and made latency *worse*, because reasoning tokens went
+  up 2.4x.
 
-The next thing to try is therefore a **smaller reasoning model** - the one quadrant
-nothing installed here occupies, since every local reasoning model is 28B or larger.
-That is a question about whether board comprehension survives scaling down, and it is
-worth asking before concluding that an LLM cannot play Pac-Man from a board.
+What would move it is **fewer reasoning tokens per decision**, not a different model.
+Three directions are open, in rough order of how much they would prove:
+
+1. **Ask the model less often.** Let `ghost-aware` drive and consult the LLM only at
+   genuinely hard junctions - a ghost within N tiles, or three-plus exits. A game of
+   112 decisions might need 20 LLM calls, which at 32 s is manageable in lockstep. It
+   also changes the claim: a consultant, not a driver.
+2. **Give the board in a form needing less deliberation.** Not pre-digested features -
+   that answers a different question (§9.2) - but the same information laid out so
+   counting is cheaper. Untested, and the ASCII/hex result says encoding matters less
+   than expected.
+3. **Accept lockstep as the honest setting for this rung.** It cannot answer "can an
+   LLM play Pac-Man at human speed" - the answer there is already no - but it can
+   answer "can an LLM play Pac-Man well", which is unresolved and still interesting.
+   Needs a model fast enough to finish a game, which on these numbers means ~10 s a
+   decision at most.
+
+Worth stating plainly: on local models of this class, **real-time LLM Pac-Man from a
+raw board is out of reach**, and that is a finding rather than a gap to close.
 
 #### Inspecting what the model actually receives
 

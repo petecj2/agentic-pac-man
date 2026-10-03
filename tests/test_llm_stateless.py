@@ -804,3 +804,22 @@ def test_window_must_hold_prompt_and_reasoning_together(monkeypatch):
     assert prompt_tokens + REASONING_REPLY_TOKENS > 4000, (
         "if this ever fits comfortably in 8192, revisit default_num_ctx"
     )
+
+
+def test_unparseable_reply_that_fills_the_cap_is_named_as_truncation():
+    """Third variant of the same trap. qwen3:4b with reasoning nominally off
+    spends its 8-token budget deliberating inside `content` and returns no
+    direction - which scored a spurious 0/20 before this was distinguished."""
+    a, _ = agent(["x" * (MAX_REPLY_TOKENS * 4)])
+    out = a.decide(make_view())
+    assert a.truncated_replies == 1
+    assert "thinking is probably leaking" in out
+    assert str(a.reply_tokens) in out
+
+
+def test_a_short_unusable_reply_is_not_called_truncation():
+    a, _ = agent(["no idea"])
+    out = a.decide(make_view())
+    assert a.truncated_replies == 0
+    assert a.unparseable == 1
+    assert out == "no idea"

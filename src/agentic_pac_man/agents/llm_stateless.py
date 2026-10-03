@@ -406,6 +406,10 @@ class LlmStatelessAgent:
         self.unparseable = 0
         #: Replies with no visible content whatsoever - the reasoning-budget trap.
         self.empty_replies = 0
+        #: Unparseable replies that filled the token cap, which means thinking
+        #: leaked into the answer and was truncated. A distinct failure from a
+        #: model that answered something short and unusable.
+        self.truncated_replies = 0
         #: Replies naming a direction that is not in ``legal_moves``. Counted, not
         #: refused: holding into a wall is how pre-turning works, so the spec does
         #: not set ``strict_moves``. The rate is a quality signal.
@@ -506,6 +510,24 @@ class LlmStatelessAgent:
         instruction = parse_reply(text)
         if instruction is None:
             self.unparseable += 1
+            # A reply with no instruction word in it has two very different
+            # causes, and saying which saves a day of blaming the model.
+            #
+            # If it is long and runs right up to the token cap, this is almost
+            # certainly thinking that leaked into the visible content and then got
+            # truncated before the answer - `qwen3:4b` does exactly that with
+            # reasoning nominally off, returning 8 tokens of deliberation and no
+            # direction. That is a configuration fault, not a model that cannot
+            # play, and it scored a spurious 0/20 before this message existed.
+            #
+            # If it is short, the model genuinely answered something unusable.
+            if len(text) / 3.5 >= self.reply_tokens * 0.75:
+                self.truncated_replies += 1
+                return (
+                    f"reply from {self.model} has no direction in it and fills the "
+                    f"{self.reply_tokens}-token cap - thinking is probably leaking "
+                    f"into the answer and being cut off: {text[:80]!r}"
+                )
             return text
         if text.strip().upper() != instruction.value:
             self.untidy_replies += 1
