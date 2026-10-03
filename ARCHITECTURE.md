@@ -195,6 +195,7 @@ seeds, and an address counts only if it qualifies in every one.
 | `lives` | `0x4E00` | u8 | **verified** |
 | `pac_y` | `0x4D08` | u8 (pixels) | chosen |
 | `pac_x` | `0x4D09` | u8 (pixels) | chosen |
+| `level` | `0x4E13` | u8, **zero-based** | **verified** |
 | game mode | — | — | **unidentified** |
 
 `verified` = uniquely identified. `chosen` = several addresses qualified in every
@@ -254,6 +255,35 @@ corners.
 is no dot counter in work RAM — the probe looked, found candidates, and correctly
 rejected all of them when the score proved 47 dots eaten while the best candidate
 read 35. Dot state comes from the tilemap.
+
+### 4.2a Level, and why fruit is not an address
+
+`level` could not be found by playing: verifying a level counter means *reaching*
+level 2, and a random policy never eats 240 dots. The way in is the
+**`Rack Test (Cheat)`** input on `:IN0`, which completes each level instantly.
+
+Across 19 advances, `0x4E13` rose 0 → 18 strictly monotonically **while `lives`
+stayed at 3 and `score` stayed at 0**. Those two controls are what make it
+evidence: without them, "levels advanced" is indistinguishable from "Pac-Man sat
+still, died three times, and the attract demo restarted" — which is exactly what an
+un-applied cheat looks like, and exactly what happened on the first attempt.
+
+**Fruit has no address.** Pac-Man derives the bonus item from the level through a
+ROM table and draws it directly, so `GameView.fruit` is computed, not read. The
+bottom-row fruit indicator *is* in video RAM (`0x4000`–`0x4011`), but it accumulates
+the fruit reached so far as a shifting row of icons, so reading "the current fruit"
+out of it would be far more fragile than a lookup. What that indicator did provide
+is corroboration: twelve of its bytes change only at one-based levels 3, 5, 7, 9, 11
+and 13 — exactly the canonical fruit boundaries. The names and point values in
+`game/fruit.py` are published behaviour and are labelled as not measured here.
+
+#### Inputs must be re-applied every frame
+
+Setting an `ioport` field once and then waiting is **unreliable** — it silently
+failed three times during this probe, each time looking like "the cheat does not
+work" or "the game did not start". `bridge.lua` has always re-applied inputs every
+frame in `apply_inputs()`, which is why the bridge never hit this. Any probe or
+tool that pokes inputs directly must do the same.
 
 ### 4.3 The maze grid
 

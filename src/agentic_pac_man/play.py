@@ -67,6 +67,8 @@ class EpisodeResult:
     score: int | None = None
     lives_start: int | None = None
     lives_end: int | None = None
+    level: int | None = None
+    fruit: str | None = None
     dots_left: int | None = None
     #: Frames where the decoded tile was a real playfield tile, and where it was
     #: not. A high off-field count after play starts means the position decode is
@@ -96,6 +98,8 @@ class EpisodeResult:
             "score": self.score,
             "lives_start": self.lives_start,
             "lives_end": self.lives_end,
+            "level": self.level,
+            "fruit": self.fruit,
             "dots_left": self.dots_left,
             "frames_in_play": self.frames_in_play,
             "frames_off_field": self.frames_off_field,
@@ -219,6 +223,9 @@ def play_episode(
                 result.lives_end = view.lives
                 if result.lives_start is None:
                     result.lives_start = view.lives
+            if view.level is not None and state.frame >= cfg.trust_from:
+                result.level = view.level
+                result.fruit = view.fruit.name if view.fruit else None
             if view.dots_left is not None:
                 result.dots_left = view.dots_left
             if state.frame >= cfg.trust_from:
@@ -333,6 +340,8 @@ def format_result(result: EpisodeResult) -> str:
         f"  score      {result.score if result.score is not None else 'n/a'}",
         f"  lives      {result.lives_start} -> {result.lives_end}",
     ]
+    if result.level is not None:
+        lines.append(f"  level      {result.level} ({result.fruit})")
     if result.dots_left is not None:
         lines.append(f"  dots left  {result.dots_left} of 240")
     total = result.frames_in_play + result.frames_off_field

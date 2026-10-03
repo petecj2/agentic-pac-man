@@ -16,6 +16,7 @@ from functools import cached_property
 
 from ..mame.protocol import Direction, State
 from . import maze, memory_map
+from .fruit import Fruit, fruit_for_level
 
 Tile = tuple[int, int]
 
@@ -37,6 +38,9 @@ class GameView:
     tile: Tile | None = None
     score: int | None = None
     lives: int | None = None
+    #: One-based level. Drives ghost speed and frightened duration, so policies
+    #: that care about danger need it.
+    level: int | None = None
     #: Remaining dots and energizers, or None when not sampled this frame. Only
     #: sampled for policies that declare the DOTS capability, because it costs a
     #: round trip to read the tilemap.
@@ -71,6 +75,14 @@ class GameView:
     def dots_left(self) -> int | None:
         return None if self.dots is None else len(self.dots)
 
+    @property
+    def fruit(self) -> Fruit | None:
+        """The bonus item for this level, derived rather than read.
+
+        Pac-Man keeps no current-fruit byte; the item is a function of the level.
+        """
+        return None if self.level is None else fruit_for_level(self.level)
+
 
 def view_of(
     state: State,
@@ -88,6 +100,7 @@ def view_of(
         tile=None if pixel is None else maze.tile_of_pixel(*pixel),
         score=memory_map.score(by_addr),
         lives=memory_map.lives(by_addr),
+        level=memory_map.level(by_addr),
         dots=dots,
         energizers=energizers,
         raw=dict(state.raw),

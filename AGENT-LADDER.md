@@ -25,6 +25,7 @@ and playing badly for reasons nobody can see.
 | `score` | Score and lives, decoded from verified addresses | ✅ step 4 |
 | `maze` | The static wall grid, decision points, legal moves | ✅ step 5 |
 | `dots` | Which tiles still hold dots, read from the video-RAM tilemap | ✅ step 5 |
+| `level` | One-based level, and the fruit derived from it | ✅ verified |
 | `mode` | Game state: attract / ready / playing / dying / game over | ❌ step 6 |
 | `ghosts` | Ghost positions and chase/scatter/frightened modes | ❌ Phase 2 |
 
@@ -107,6 +108,8 @@ Agents never see the raw state packet — that is named bytes. They get a `GameV
 | `legal_moves` | open directions, reversal excluded unless forced |
 | `open_directions` | every non-wall direction, reversal included |
 | `score`, `lives` | decoded, or `None` if the bytes are not yet valid |
+| `level` | one-based; drives ghost speed and frightened duration |
+| `fruit` | the level's bonus item (name, points), derived from `level` not read |
 | `dots`, `energizers`, `dots_left` | remaining, or `None` if not sampled this frame |
 | `raw` | escape hatch for anything not decoded yet |
 

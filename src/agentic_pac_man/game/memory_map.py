@@ -60,6 +60,23 @@ LIVES = Addr(
     evidence="reads exactly 3 at game start, counts down monotonically (3 -> 2 -> 1)",
 )
 
+#: Zero-based: the first level reads 0. Use :func:`level` for a one-based value.
+#:
+#: Verified by stepping through levels with the "Rack Test (Cheat)" input on :IN0,
+#: which completes each level instantly. Across 19 advances this byte increased
+#: 0 -> 18 strictly monotonically while `lives` stayed at 3 and `score` stayed at
+#: 0 - proof the levels really advanced rather than Pac-Man dying and the attract
+#: demo restarting, which is what an un-applied cheat looks like.
+LEVEL = Addr(
+    name="level",
+    addr=0x4E13,
+    status="verified",
+    evidence=(
+        "0 -> 18 over 19 Rack Test level advances, strictly monotone, "
+        "with lives constant at 3 and score constant at 0"
+    ),
+)
+
 # --------------------------------------------------------------------------
 # Chosen: several addresses agree; one selected with a documented reason
 # --------------------------------------------------------------------------
@@ -141,7 +158,7 @@ episode on a frame budget. Step 6 needs this resolved for real episode boundarie
 """
 
 
-ALL: tuple[Addr, ...] = (LIVES, SCORE, PAC_X, PAC_Y)
+ALL: tuple[Addr, ...] = (LIVES, LEVEL, SCORE, PAC_X, PAC_Y)
 
 BY_NAME: dict[str, Addr] = {a.name: a for a in ALL}
 
@@ -178,6 +195,19 @@ def lives(raw: dict[int, int]) -> int | None:
     value = raw.get(LIVES.addr)
     # Above 5 is boot-time junk rather than a life count.
     return value if value is not None and value <= 5 else None
+
+
+def level(raw: dict[int, int]) -> int | None:
+    """One-based level number, or None if the byte is absent or implausible.
+
+    The stored value is zero-based, so this adds one: a fresh game reads 0 and is
+    level 1. Pac-Man's own counter wraps well beyond any level a policy will
+    reach, so an implausibly large reading is boot junk rather than level 200.
+    """
+    value = raw.get(LEVEL.addr)
+    if value is None or value > 60:
+        return None
+    return value + 1
 
 
 def position(raw: dict[int, int]) -> tuple[int, int] | None:
