@@ -49,7 +49,11 @@ local PAUSE_AFTER_S = tonumber(os.getenv("PACMAN_BRIDGE_PAUSE_AFTER") or "0.1")
 
 -- Hard ceiling on one wait. A non-yielding loop with a dead peer would wedge
 -- MAME into a window the user cannot close, so this is a safety valve.
-local WAIT_TIMEOUT_S = tonumber(os.getenv("PACMAN_BRIDGE_WAIT_TIMEOUT") or "60")
+--
+-- 300s, not 60: an LLM agent that reasons over the board legitimately takes 30-60s
+-- per decision, and a guard meant to catch a *dead* peer must not fire on a merely
+-- slow one. At 60 it aborted games on the second decision.
+local WAIT_TIMEOUT_S = tonumber(os.getenv("PACMAN_BRIDGE_WAIT_TIMEOUT") or "300")
 
 -- ---------------------------------------------------------------------------
 -- Minimal JSON. Hand-rolled on purpose: MAME bundles a json module for its
@@ -483,7 +487,16 @@ end
 --- that by pausing and yielding, but only after PAUSE_AFTER_S, so it is never
 --- cycled per-frame.
 local function await_action()
-  local started = os.clock()
+  -- os.time(), NOT os.clock(). os.clock() returns CPU time consumed by the
+  -- process, and under `block` this loop is a deliberate tight non-yielding spin
+  -- across MAME's threads, so CPU time runs *ahead* of wall clock - measured at
+  -- roughly 3x. A 60s "seconds" guard therefore fired after ~20s of real waiting
+  -- and aborted every game on its second slow decision. In `realtime` the loop
+  -- yields and burns almost no CPU, which is why this never showed until the first
+  -- agent slow enough to need lockstep.
+  --
+  -- Integer-second granularity is fine for a guard measured in minutes.
+  local started = os.time()
   local paused = false
 
   while not stopped do
@@ -498,7 +511,7 @@ local function await_action()
       -- A READ is answered inline and does not count as the action we are owed.
       if not keep_waiting then break end
     else
-      local waited = os.clock() - started
+      local waited = os.time() - started
 
       -- Guard against a dead peer. A non-yielding loop would otherwise wedge
       -- MAME into something the user cannot even close.
