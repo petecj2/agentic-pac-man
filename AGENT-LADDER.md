@@ -866,6 +866,86 @@ Three directions are open, in rough order of how much they would prove:
 Worth stating plainly: on local models of this class, **real-time LLM Pac-Man from a
 raw board is out of reach**, and that is a finding rather than a gap to close.
 
+#### A hosted model crosses into playable: Claude Haiku 4.5
+
+Every model above is local, which was the original goal. `claude-haiku-4-5` was added
+as a **control rather than a rung** - it answers the question the local sweep could
+not: is the fast-XOR-comprehends frontier a property of the task, or of local models
+at this scale? It is the latter.
+
+**The first LLM to finish a game in real time at human speed**, `--mechanism realtime
+--speed 1.0`, seed 20001, window visible:
+
+| | |
+|---|---|
+| score | **2,000** (770 / 0 / 1,230 over three lives) |
+| decisions | 66, zero violations, zero substitutions |
+| latency | p50 **558 ms**, min 470, max 3,140 |
+| real turns accepted | 28/60 = 47% |
+| cost | **$0.108** per game |
+
+Against the other real-time LLM runs - the only valid comparison, since §3's ladder is
+a lockstep baseline:
+
+| agent | score |
+|---|---|
+| `llm-stateless` (lean payload) | 752 |
+| `llm-stateless-strategy` | 667 |
+| `llm-stateless-board`, `qwen3-coder:30b` | 830 |
+| **`llm-stateless-board`, Haiku 4.5** | **2,000** |
+
+One game, on a seed that has produced 620 and 920 from identical code, so 2,000 is a
+sample and not a mean. But it is the first LLM agent that looks like it is *playing*
+rather than wandering.
+
+##### Prompt caching is a latency fix, not a cost optimisation
+
+This is the finding worth carrying forward, because it was wired for the wrong reason.
+
+| | output tok | latency | cost/game |
+|---|---|---|---|
+| uncached | ~220 | 3,100 ms | $0.386 |
+| **cached** | ~140 | **558 ms** | **$0.108** |
+
+3.6x cheaper, as expected - and **5.6x faster**, which was not. A cached 4,800-token
+prefix skips reprocessing entirely, and that latency win is the whole reason a
+real-time game became possible. It had been filed as a cost lever in this document's
+own cost table.
+
+##### The 4,096-token cache minimum, and why the prompt is longer on purpose
+
+Anthropic **declines to cache a prompt below 4,096 tokens, silently** - no error, the
+cache counters simply stay zero. Verified three ways: through LangChain, through the
+raw SDK (ruling out a dropped `cache_control` block), and by padding past the
+threshold, which made it engage immediately. Then bisected: 3,646 not cached, 4,196
+cached.
+
+The board prompt was 2,986 tokens - about 1,100 short - so it could not be cached at
+all. Hence `prompts/llm-stateless-board-examples.md` at 4,551 tokens, which carries
+four worked examples. **A 40% longer prompt is 3.6x cheaper and 5.6x faster**, because
+crossing the threshold moves 97% of the input from $1.00/Mtok to $0.10. That is
+counterintuitive enough to be worth stating plainly: do not "optimise" this prompt by
+shortening it, or the agent silently loses both.
+
+##### Two things about those examples that are not what was intended
+
+- **They do not make it terse.** They were added to stop Haiku writing prose, and it
+  still writes ~140 tokens. The terseness problem is unsolved; the examples earn their
+  place by clearing the cache threshold instead. The prompt already demands one-word
+  answers about as forcefully as prose allows and is ignored on most calls, so the
+  lever is an API-level constraint, not wording.
+- **They teach `ghost-aware`'s choices.** Three of the four show a real board with
+  ghost-aware's actual move as the correct answer, so this rung now carries a mild
+  distillation element the earlier ones did not. It weakens any claim that the model
+  reasoned its way there unaided, and is recorded here rather than left implicit.
+
+##### What is still in the way
+
+47% of real turns are refused. At 558 ms Pac-Man slips ~3.4 tiles per decision, so
+**half the decisions still arrive after the junction they applied to**. That is the
+remaining gap, and it is latency rather than judgement - the model produced zero
+violations and zero substitutions across 66 decisions.
+
 #### Inspecting what the model actually receives
 
 `samples/` holds real decision frames from a game (seed 20001), one file each: the

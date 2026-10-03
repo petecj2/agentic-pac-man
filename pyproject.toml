@@ -12,7 +12,10 @@ requires-python = ">=3.13"
 # nothing but the standard library, so that a failing handshake is unambiguously
 # a bridge problem. Phase 2 adds the first real dependency: langchain-ollama, for
 # the LLM rungs. Everything below the LLM rungs still runs with none of it.
-dependencies = ["langchain-ollama>=0.2"]
+dependencies = [
+    "langchain-anthropic>=1.7.5",
+    "langchain-ollama>=0.2",
+]
 
 [project.scripts]
 pacman-agent = "agentic_pac_man.cli:main"

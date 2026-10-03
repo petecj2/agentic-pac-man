@@ -26,3 +26,10 @@ diff/
 
 # Machine-local Claude Code permission grants
 .claude/settings.local.json
+
+# Secrets. .env holds ANTHROPIC_API_KEY for the API-backed LLM rungs.
+# Never commit it: this repo is committed with `git add -A`, so an unignored
+# .env is one command away from a key in the permanent history.
+.env
+.env.*
+!.env.example

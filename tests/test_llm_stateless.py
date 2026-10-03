@@ -757,9 +757,21 @@ def test_reasoning_env_parsing(monkeypatch, raw, expected):
 
 
 def test_reply_budget_tracks_the_configured_size(monkeypatch):
+    """An explicit cap applies whether or not reasoning is on.
+
+    It used to apply only with reasoning enabled, which ignored the setting for a
+    model that reasons unbidden: claude-haiku-4-5 answers in 4 tokens sometimes and
+    ~220 others from the same prompt, and a cap of 8 truncated the latter.
+    """
     monkeypatch.setenv("PACMAN_LLM_REPLY_TOKENS", "1234")
     assert LlmStatelessAgent._reply_budget(True) == 1234
+    assert LlmStatelessAgent._reply_budget(False) == 1234
+
+
+def test_reply_budget_falls_back_to_the_reasoning_flag(monkeypatch):
+    monkeypatch.delenv("PACMAN_LLM_REPLY_TOKENS", raising=False)
     assert LlmStatelessAgent._reply_budget(False) == MAX_REPLY_TOKENS
+    assert LlmStatelessAgent._reply_budget(True) == REASONING_REPLY_TOKENS
 
 
 def test_default_reasoning_budget_covers_what_models_actually_use():

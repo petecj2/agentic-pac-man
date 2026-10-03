@@ -47,6 +47,32 @@ def find_rom(rom_dir: Path = ROM_DIR) -> str | None:
     return None
 
 
+#: Read once at import. Keeps an API key out of the shell history and out of the
+#: command line, where it would land in a transcript. Never overrides an existing
+#: variable, so an explicit export still wins, and never logs what it loaded.
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+def load_env_file(path: Path = _ENV_FILE) -> list[str]:
+    """Load KEY=VALUE lines from ``.env``. Returns the names set, never the values."""
+    if not path.is_file():
+        return []
+    loaded = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+            loaded.append(key)
+    return loaded
+
+
+load_env_file()
+
+
 def find_mame() -> Path | None:
     """Locate a MAME binary, or None if there isn't one."""
     override = os.environ.get("MAME_BIN")

@@ -128,9 +128,10 @@ REASONING_REPLY_TOKENS = 2000
 _TOKENS_ENV = "PACMAN_LLM_REPLY_TOKENS"
 
 
-def default_reply_tokens() -> int:
+def default_reply_tokens() -> int | None:
+    """Explicit reply cap, or None to let the reasoning flag decide."""
     raw = os.getenv(_TOKENS_ENV)
-    return int(raw) if raw and raw.isdigit() else REASONING_REPLY_TOKENS
+    return int(raw) if raw and raw.isdigit() else None
 
 #: Default for whether the model may think before answering. False because under
 #: ``mechanism=realtime`` reasoning is not slowness but unplayability: a model that
@@ -424,6 +425,13 @@ class LlmStatelessAgent:
         self.reasoning = default_reasoning() if reasoning is None else reasoning
         self.reply_tokens = self._reply_budget(self.reasoning)
         self.num_ctx = num_ctx
+        #: Whether to mark the system prompt cacheable. Only Anthropic, and only
+        #: when the prompt actually clears the minimum - below it the request is
+        #: identical in effect but the markup is noise.
+        self.cache_prompt = (
+            self.is_anthropic(model)
+            and len(self.system_prompt) / 3.5 >= self.ANTHROPIC_CACHE_MINIMUM_TOKENS
+        )
         self._chat = chat if chat is not None else self._build_chat(
             model, num_ctx, temperature, base_url, self.reasoning
         )
@@ -435,7 +443,34 @@ class LlmStatelessAgent:
         A reasoning model needs room for thinking it does not show; starve it and
         the visible answer never arrives. See :data:`MAX_REPLY_TOKENS`.
         """
-        return MAX_REPLY_TOKENS if reasoning is False else default_reply_tokens()
+        # An explicit override wins **regardless of the reasoning flag**. It used to
+        # apply only when reasoning was on, which silently ignored the setting for a
+        # model that reasons without being asked to: `claude-haiku-4-5` answers in 4
+        # tokens sometimes and ~220 others, from the same prompt, and a cap of 8
+        # truncated the latter into unparseable prose. The cap is a property of how
+        # verbose the model is, not of whether we asked it to think.
+        override = default_reply_tokens()
+        if override is not None:
+            return override
+        return MAX_REPLY_TOKENS if reasoning is False else REASONING_REPLY_TOKENS
+
+    #: Models whose name starts with this go to Anthropic rather than Ollama.
+    ANTHROPIC_PREFIX = "claude"
+
+    @classmethod
+    def is_anthropic(cls, model: str) -> bool:
+        return model.startswith(cls.ANTHROPIC_PREFIX)
+
+    #: Anthropic declines to cache a prompt below this, **silently** - no error, the
+    #: cache counters just stay zero. Measured on `claude-haiku-4-5`: 3,646 tokens
+    #: not cached, 4,196 cached. So a prompt under it pays full price on every call
+    #: for content that never changes.
+    #:
+    #: This is why the board prompt carries worked examples. At 2,986 tokens it sat
+    #: ~1,100 short and could not be cached at all; past 4,096 the system prompt -
+    #: 97% of the input - drops from $1.00/Mtok to $0.10. A longer prompt is
+    #: genuinely cheaper, which is not obvious and is worth not re-deriving.
+    ANTHROPIC_CACHE_MINIMUM_TOKENS = 4096
 
     @staticmethod
     def _build_chat(model: str, num_ctx: int, temperature: float, base_url,
@@ -447,10 +482,23 @@ class LlmStatelessAgent:
         ``num_predict``, ``reasoning`` - are explicit on it rather than passed
         through a string. Swapping provider later is a change to this one method.
         """
-        from langchain_ollama import ChatOllama
-
         if reasoning is None:
             reasoning = default_reasoning()
+
+        if LlmStatelessAgent.is_anthropic(model):
+            # A hosted model: no num_ctx (the window is fixed), and the reply cap is
+            # max_tokens. Retries matter here in a way they never did on loopback -
+            # a game is ~112 calls over a network.
+            from langchain_anthropic import ChatAnthropic
+
+            return ChatAnthropic(
+                model=model,
+                temperature=temperature,
+                max_tokens=LlmStatelessAgent._reply_budget(reasoning),
+                max_retries=3,
+            )
+
+        from langchain_ollama import ChatOllama
         kwargs = dict(
             model=model,
             temperature=temperature,
@@ -461,6 +509,27 @@ class LlmStatelessAgent:
         if base_url:
             kwargs["base_url"] = base_url
         return ChatOllama(**kwargs)
+
+    def _messages(self, payload: str):
+        """System prompt plus this decision's state.
+
+        For Anthropic the system prompt is sent as a content block marked
+        cacheable, because it is byte-identical on every call and is ~97% of the
+        input. The payload stays outside the cached block, since it changes every
+        time and a cache entry is only reused on an exact prefix match.
+        """
+        if self.cache_prompt:
+            from langchain_core.messages import HumanMessage, SystemMessage
+
+            return [
+                SystemMessage(content=[{
+                    "type": "text",
+                    "text": self.system_prompt,
+                    "cache_control": {"type": "ephemeral"},
+                }]),
+                HumanMessage(content=payload),
+            ]
+        return [("system", self.system_prompt), ("human", payload)]
 
     # -- the decision ------------------------------------------------------
 
@@ -486,9 +555,7 @@ class LlmStatelessAgent:
             payload = f"{payload}\n{board_render(view)}"
         self.calls += 1
         try:
-            reply = self._chat.invoke(
-                [("system", self.system_prompt), ("human", payload)]
-            )
+            reply = self._chat.invoke(self._messages(payload))
         except Exception:
             self.errors += 1
             raise
