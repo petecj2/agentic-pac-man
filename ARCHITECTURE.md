@@ -518,6 +518,7 @@ src/agentic_pac_man/
     game.py                   the game state machine (coin -> game over)
     vram.py                      video RAM layout, tile codes, dot reading
     maze.py                      frozen maze grid + geometry
+    pathing.py                   multi-source BFS: distance to the nearest dot
     state.py                     GameView: the decoded view policies see
   agents/
     base.py                      Instruction, Trigger, Capability, AgentSpec
@@ -526,7 +527,7 @@ src/agentic_pac_man/
     external.py                  adapter making a remote agent look like a policy
     ...                          see AGENT-LADDER.md
 examples/                        reference external agents (Python, Node)
-tests/                           289 tests, no emulator required
+tests/                           320 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

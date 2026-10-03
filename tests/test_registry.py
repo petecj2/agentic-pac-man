@@ -51,15 +51,15 @@ def test_unknown_agent_names_the_registered_ones():
 
 
 def test_implemented_agents_are_runnable():
-    """Steps 4 and 5 made position, score, maze and dots available."""
-    for name in ("random-walk", "random-intersection"):
+    """Steps 4, 5 and 6 made everything but ghosts available."""
+    for name in ("random-walk", "random-intersection", "dot-seeker"):
         spec = registry.get(name)
         assert not spec.planned
         assert spec.runnable, spec.why_not()
 
 
 def test_planned_agents_are_listed_but_not_runnable():
-    for name in ("dot-seeker", "ghost-aware", "llm"):
+    for name in ("ghost-aware", "llm"):
         spec = registry.get(name)
         assert spec.planned
         assert not spec.runnable
@@ -68,8 +68,8 @@ def test_planned_agents_are_listed_but_not_runnable():
 
 def test_creating_an_unavailable_agent_explains_why():
     with pytest.raises(registry.AgentUnavailable) as info:
-        registry.create("dot-seeker", seed=1)
-    assert "dot-seeker" in str(info.value)
+        registry.create("ghost-aware", seed=1)
+    assert "ghost-aware" in str(info.value)
 
 
 def test_tiers_increase_with_capability_requirements():

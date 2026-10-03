@@ -1,0 +1,93 @@
+"""Shortest paths through the maze. Pure logic, no emulator."""
+
+from __future__ import annotations
+
+from agentic_pac_man.game import maze, pathing
+
+OPEN = maze.all_open_tiles()
+A_DOT = sorted(maze.INITIAL_DOTS)[0]
+
+
+def test_distance_field_covers_the_whole_maze():
+    """294 tiles, fully connected, so every tile has a route to some dot."""
+    field = pathing.distance_field(maze.INITIAL_DOTS)
+    assert len(field) == len(OPEN)
+
+
+def test_a_target_tile_is_distance_zero():
+    field = pathing.distance_field(maze.INITIAL_DOTS)
+    assert field[A_DOT] == 0
+
+
+def test_distance_matches_the_actual_route_length():
+    """The field and the explicit path must agree, or one of them is wrong."""
+    target = {(1, 2)}
+    field = pathing.distance_field(target)
+    start = (26, 30)
+    route = pathing.path_to_nearest(start, target)
+    assert route[0] == start
+    assert route[-1] in target
+    assert field[start] == len(route) - 1
+
+
+def test_neighbours_differ_by_exactly_one_step():
+    field = pathing.distance_field(maze.INITIAL_DOTS)
+    for tile in OPEN:
+        for neighbour in maze.neighbours(tile):
+            assert abs(field[tile] - field[neighbour]) <= 1
+
+
+def test_no_targets_gives_an_empty_field():
+    assert pathing.distance_field([]) == {}
+
+
+def test_wall_targets_are_ignored():
+    wall = next((c, r) for r in range(maze.ROWS) for c in range(maze.COLS)
+                if not maze.is_open(c, r))
+    assert pathing.distance_field([wall]) == {}
+
+
+def test_distance_to_nearest_handles_absence():
+    field = pathing.distance_field({(1, 2)})
+    assert pathing.distance_to_nearest(field, None) == pathing.UNREACHABLE
+    wall = next((c, r) for r in range(maze.ROWS) for c in range(maze.COLS)
+                if not maze.is_open(c, r))
+    assert pathing.distance_to_nearest(field, wall) == pathing.UNREACHABLE
+
+
+def test_the_tunnel_is_used_when_it_is_shorter():
+    """A route across the wrap must be found, or the maze is a rectangle to BFS."""
+    left_mouth = (0, maze.TUNNEL_ROW)
+    right_mouth = (27, maze.TUNNEL_ROW)
+    field = pathing.distance_field({right_mouth})
+    # One step through the tunnel, versus the long way round the maze.
+    assert field[left_mouth] == 1
+
+
+def test_path_is_contiguous_and_walkable():
+    route = pathing.path_to_nearest((26, 30), {(1, 2)})
+    assert route
+    for tile in route:
+        assert maze.is_open(*tile)
+    for current, nxt in zip(route, route[1:]):
+        assert nxt in maze.neighbours(current)
+
+
+def test_path_from_a_target_is_just_that_tile():
+    assert pathing.path_to_nearest(A_DOT, maze.INITIAL_DOTS) == [A_DOT]
+
+
+def test_path_from_a_wall_is_empty():
+    wall = next((c, r) for r in range(maze.ROWS) for c in range(maze.COLS)
+                if not maze.is_open(c, r))
+    assert pathing.path_to_nearest(wall, maze.INITIAL_DOTS) == []
+
+
+def test_path_with_no_targets_is_empty():
+    assert pathing.path_to_nearest((14, 24), []) == []
+
+
+def test_a_single_dot_is_reachable_from_everywhere():
+    """Connectivity again, but through the pathing code rather than the grid."""
+    field = pathing.distance_field({A_DOT})
+    assert len(field) == len(OPEN)

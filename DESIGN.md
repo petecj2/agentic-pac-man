@@ -612,7 +612,13 @@ assumption.
    fact about these policies, not about the game. The watchdog therefore detects a
    game that has stopped *progressing* (no score, death, level change or movement
    for a minute) rather than one that is merely long.
-7. `summary.json` and a short look at the numbers.
+7. ~~`summary.json` and a short look at the numbers.~~ Done. Three policies play
+   complete games, measured over four seeds each: `random-walk` ~845,
+   `random-intersection` ~1,943, `dot-seeker` ~4,105. Each rung roughly doubles the
+   one below, and `dot-seeker` is the first to clear a level.
+
+   Phase 1 is complete. The remaining capability is `ghosts`, which both
+   `ghost-aware` and the Phase 2 `llm` policy need.
 
 Phase 2 begins only after step 7 produces clean records.
 

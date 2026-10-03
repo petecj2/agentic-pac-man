@@ -100,18 +100,21 @@ MAME's own log, decision records, findings — land in `runs/<timestamp>-<comman
 ### Watch it play
 
 ```bash
-uv run pacman-agent play --agent random-intersection --port 0 --max-frames 8000
+uv run pacman-agent play --agent dot-seeker --port 0
 ```
 
 ```
-game 1   agent=random-intersection seed=1337
-  frames     8000
-  decisions  188
-  score      1530
-  lives      3 -> 1
-  on field   5886/7021 frames (84%), 60 distinct decision tiles visited
-  directions UP=52  DOWN=34  LEFT=51  RIGHT=51
-  RAM moved  pac_x:2921, pac_y:1691, score0:159, score1:29, lives:18
+game 1   agent=dot-seeker seed=1337
+  outcome    over
+  score      5470
+  level      2
+  lives      started 3, 3 deaths
+  frames     6071 playing (run ended at 6234)
+  per life   L1:720pts/1001f  L2:3540pts/3560f  L3:1210pts/1552f
+  decisions  160, 100% of turns taken, 381 dots eaten
+  resolved   died:3, level_cleared:1, next_decision:156
+  on field   6071/6234 frames (97%), 58 distinct decision tiles
+  decide()   160 calls, p50 0.54ms, p95 1.07ms
 ```
 
 Flags: `--agent`, `--games N`, `--seed`, `--max-frames`, `--mechanism`, `--speed`,

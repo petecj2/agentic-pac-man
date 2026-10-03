@@ -125,7 +125,7 @@ happens in the two dead ends, where refusing it would wedge Pac-Man against a wa
 agent                status        asked           requires
 random-walk          ready         every_frame     nothing
 random-intersection  ready         decision_point  maze, position
-dot-seeker           unavailable   decision_point  dots, maze, position
+dot-seeker           ready         decision_point  dots, maze, position
 ghost-aware          unavailable   decision_point  dots, ghosts, maze, position
 llm                  unavailable   decision_point  dots, ghosts, maze, mode, position, score
 ```
@@ -136,20 +136,27 @@ design document — and each build step has a concrete definition of done.
 
 ### Results
 
-Four seeds, 8000 frames each, `--max-frames 8000`:
+Four seeds each, complete games, coin-up to game over:
 
-| | `random-walk` | `random-intersection` |
-|---|---|---|
-| Sees | nothing | the maze |
-| Decides | every 10 frames | on arrival at a junction/corner/dead end, and whenever its heading is blocked |
-| Decisions per run | ~720 | ~185 |
-| `decide()` calls | 7199 | **188** |
-| Moves into walls | 249 (35%) | 0 |
-| Scores | 570, 860, 710 | 1530, 2080, 1670, 2490 |
-| **Mean** | **~713** | **~1940** |
+| | `random-walk` | `random-intersection` | `dot-seeker` |
+|---|---|---|---|
+| Sees | nothing | the maze | the maze and the dots |
+| Chooses | uniformly at random | uniformly among legal moves | the move nearest a dot |
+| Scores | 620, 580, 1370, 810 | 1530, 2080, 1670, 2490 | 5470, 2680, 2800, 5470 |
+| **Mean** | **845** | **1,943** | **4,105** |
+| Best level | 1 | 1 | **2** |
+| Decisions per game | ~370 | ~105 | ~135 |
+| Moves into walls | ~45% | 0 | 0 |
+| `decide()` p50 | 0.00 ms | 0.01 ms | 0.42 ms |
 
-`random-intersection` makes a quarter as many decisions and scores 2.7× as much, which is the point:
-its decisions are choices between real options.
+Each rung roughly doubles the one below. The jumps are for different reasons, which
+is the point of keeping them separate: knowing the maze stops moves being wasted,
+and having a goal stops the walk being a walk.
+
+`dot-seeker` is also the first policy to **clear a level** - twice in four games.
+Note that two of those games scored exactly 5470: a greedy policy is close to
+deterministic, so its seed mostly breaks ties and the remaining variance comes from
+the ghosts rather than from the agent.
 
 ---
 
@@ -206,16 +213,44 @@ between decisions.
 
 ---
 
-## 6. Planned rungs
+## 6. `dot-seeker`
 
-### `dot-seeker`
+The first policy with an **objective** rather than a distribution. `random-walk`
+samples uniformly; `random-intersection` samples uniformly among legal moves; this
+one actually wants something.
 
-*Requires `dots`.* Greedy: at each decision point, head towards the nearest remaining
-dot by shortest path through the maze. Still ignores ghosts.
+### How it chooses
 
-The capability is already available — dots are read from the tilemap — so this is
-purely unwritten. It is the first rung where the policy has an objective rather than a
-distribution, and the first where the score should jump rather than drift.
+At each decision point it scores every legal move by how far the resulting tile is
+from the nearest remaining dot, and takes the smallest. The distances come from a
+single **multi-source breadth-first search** seeded with every dot at once
+(`game/pathing.py`), so a choice is four dictionary lookups rather than four
+searches. The field is rebuilt only when the dot set changes — and since dots only
+ever disappear, that is a few dozen rebuilds a game rather than one per decision.
+
+Scoring the *destination* tile rather than pathing from Pac-Man is what keeps the
+choice legal for free: reversal is already excluded from `legal_moves` unless it is
+the only way out, so whatever it picks is a move the maze permits. Ties break
+randomly from the seeded RNG, so the policy has no directional bias and runs stay
+reproducible.
+
+Energizers count as targets. They are edible and worth more than a dot, and without
+ghost awareness there is nothing else to say about them — deciding when an energizer
+is worth a detour requires knowing where the ghosts are.
+
+### What it still cannot do
+
+**Ghosts.** It will path straight through Blinky to reach a dot two tiles beyond him.
+That is deliberate: keeping "having a goal" and "avoiding danger" on separate rungs
+is what makes the contribution of each measurable.
+
+It also reports `blind_decisions` — choices made before the tilemap had been sampled,
+which fall back to a random legal move. A high count means the sampling cadence is
+too slow for the policy, not that the policy is bad.
+
+---
+
+## 7. Planned rungs
 
 ### `ghost-aware`
 
@@ -240,7 +275,7 @@ is a small tool surface over `GameView`: `get_game_state()`, `get_legal_moves()`
 
 ---
 
-## 7. Out-of-process agents
+## 8. Out-of-process agents
 
 **Agents are language-agnostic.** The protocol leaves the process: newline-delimited
 JSON over a TCP socket, mirroring the MAME bridge so the codebase has one pattern
@@ -317,7 +352,7 @@ so the view is still being **changed freely rather than migrated**.
 
 ---
 
-## 8. Adding an agent
+## 9. Adding an agent
 
 1. Write the policy. It needs a `name`, and `decide(view) -> Direction | None`.
 2. Register it in `agents/registry.py` with an `AgentSpec` and a **factory**, not an
@@ -365,7 +400,7 @@ blocking what.
 
 ---
 
-## 9. Game records
+## 10. Game records
 
 One JSON line per decision, in `runs/<id>/game_NNN.jsonl`:
 

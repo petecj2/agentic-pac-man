@@ -93,6 +93,7 @@ def _register_builtins() -> None:
     Imported lazily inside the function to keep the module import graph acyclic:
     the policies import from .base, and .base must not depend on the registry.
     """
+    from .dot_seeker import DotSeekerAgent
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
@@ -135,12 +136,14 @@ def _register_builtins() -> None:
             tier=2,
             summary=(
                 "Greedy: at each decision point, head towards the nearest remaining "
-                "dot by shortest path through the maze. Still ignores ghosts."
+                "dot by shortest path through the maze. The first policy with an "
+                "objective rather than a distribution. Still ignores ghosts."
             ),
             requires=frozenset({Capability.POSITION, Capability.MAZE, Capability.DOTS}),
             trigger=Trigger.DECISION_POINT,
-            planned=True,
-        )
+            strict_moves=True,
+        ),
+        lambda seed: DotSeekerAgent(seed=seed),
     )
     register(
         AgentSpec(
