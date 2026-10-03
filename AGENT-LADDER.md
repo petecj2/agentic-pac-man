@@ -387,20 +387,327 @@ is not worth points in this game.
 
 ---
 
-## 9. Planned rungs
+## 9. Planned: three LLM rungs
 
-### `llm`
+Three policies, built in order, each adding one thing to the one before. **Not yet
+implemented** — this section is the design, written down before any of it is built so
+the open questions are visible first.
 
-*Requires everything, including `mode`.* A LangChain agent over a local Ollama model,
-given a compact board view and the legal moves, asked for a direction.
+These rungs are an experiment as much as a ladder. The question is not only whether a
+model can play Pac-Man but **whether memory helps it, and up to what point** — see
+§9.4.1, which is the hypothesis the three rungs exist to test.
 
-The emulator work already makes this viable: because emulation is frozen while Python
-thinks, a multi-second inference costs wall-clock time but never game state. The
-`pause` mechanism exists specifically so the window keeps redrawing during those waits.
+| rung | adds | via |
+|---|---|---|
+| `llm-stateless` | a model in the loop | `init_chat_model`, no persistence |
+| `llm-st` | short-term memory — this game | `MongoDBSaver` checkpointer, thread per game |
+| `llm-st-lt` | long-term memory — earlier games | `MongoDBStore`, namespaced across threads |
 
-`qwen3-coder:30b` is the likely first model — small enough to answer quickly. The seam
-is a small tool surface over `GameView`: `get_game_state()`, `get_legal_moves()`,
-`move(direction)`.
+**These are LangGraph's own memory constructs, both MongoDB-backed, so the work is
+configuring them rather than building them** (§9.1).
+
+The expectation is that each rung plays better than the last. Worth saying plainly
+that this is a hypothesis, not a plan: `ghost-aware-frightened` was also expected to
+beat `ghost-aware` and does not (§8). The eval harness exists so the answer comes
+from 114+ games rather than from a hunch, and the result may well be that memory buys
+nothing.
+
+The registry currently holds a single `llm` placeholder at tier 5 (§3). These three
+rungs replace it, so `pacman-agent agents` will list three planned entries rather than
+one once the first is built.
+
+### 9.1 Everything here is configuration, not construction
+
+All three rungs are a LangGraph agent. The parts this project would otherwise have
+invented are already integration points:
+
+| what we need | what provides it | package |
+|---|---|---|
+| swap the model | `init_chat_model("ollama:qwen3-coder:30b")` | `langchain-ollama` |
+| short-term memory | `MongoDBSaver` checkpointer, thread-scoped | `langgraph-checkpoint-mongodb` |
+| long-term memory | `MongoDBStore`, namespaced across threads | `langgraph-store-mongodb` |
+| prune the thread *once it is shown to be needed* (§9.4.1) | `trim_messages` in a `pre_model_hook`, or a summarisation node | `langchain` |
+
+So the three rungs differ by **which of those two MongoDB components is wired in**:
+
+| rung | checkpointer | store |
+|---|---|---|
+| `llm-stateless` | none | none |
+| `llm-st` | `MongoDBSaver` | none |
+| `llm-st-lt` | `MongoDBSaver` | `MongoDBStore` |
+
+Switching the model is a flag: `--model qwen3-coder:30b` into `init_chat_model`.
+Available locally today: `qwen3-coder:30b`, `qwen3.6:35b`, `qwen3.6:35b-a3b`,
+`muse-glimmer:30b` and `gpt-oss:120b`. The first real experiment is a model sweep on
+the cheapest rung rather than a jump to the largest model — latency is the binding
+constraint (§9.5) and model size is the biggest lever on it.
+
+**What this project still owns** is the part LangChain has no opinion about: turning a
+`GameView` into a prompt, parsing a direction back out, and the `Agent` protocol seam
+(`decide(view) -> Instruction`) that lets a LangGraph agent sit in the ladder next to
+`ghost-aware` and be evaluated by the same harness. That is the adapter, and it is all
+three rungs share.
+
+### 9.2 `llm-stateless` — the model in the loop
+
+No checkpointer, so every decision starts from an empty thread. The system prompt
+carries four things:
+
+1. **The job.** It is playing Pac-Man, scoring by eating dots, and dying if a
+   non-blue ghost reaches it.
+2. **The rules that actually bite.** Movement is a *held direction* and the hardware
+   commits a turn only when geometry allows, so an impossible direction is ignored
+   rather than rejected. Reversing is usually not offered. Energizers make ghosts
+   edible for a few seconds; they flash white before that ends.
+3. **The input format**, which is the serialised `GameView` already built for
+   out-of-process agents (§10) — tile, heading, legal moves, score, lives, level,
+   fruit, dots remaining, ghost tiles, frightened flag.
+4. **The output format**, which is one of the six `Instruction` values. Worth using a
+   structured output schema rather than asking for a bare word, so the parse is the
+   framework's problem; the runner already records an unparseable answer as a
+   violation and applies the `OnFailure` policy, so a model that explains itself is
+   measurable rather than fatal.
+
+And one thing easy to overlook: **tell it how often it will be asked.** At the
+decision-point trigger that is two to three times per second of game time, on arrival
+at a junction — not every frame, and not on a clock. A model told nothing about
+cadence writes plans it will never be asked to continue.
+
+The prompt needs no instruction to hurry. Emulation is frozen while the model thinks,
+which is proven rather than assumed: an agent stalling 100 ms per decision produced a
+byte-identical game. Slowness costs wall clock, never score.
+
+### 9.3 `llm-st` — short-term memory: the checkpointer
+
+Add `MongoDBSaver` against a local instance and give each game its own thread:
+
+```python
+from langgraph.checkpoint.mongodb import MongoDBSaver
+
+with MongoDBSaver.from_conn_string("mongodb://localhost:27017", db_name="pacman") as cp:
+    agent = create_agent(model, tools=[], checkpointer=cp, prompt=SYSTEM)
+    # one thread per game, so "this game so far" is the thread
+    cfg = {"configurable": {"thread_id": f"{run_id}:{seed}"}}
+```
+
+**`thread_id` is the game.** That is the whole of short-term memory: LangGraph persists
+the message list per thread and replays it on the next call, so the model sees every
+decision it has already made this game without this project storing or retrieving
+anything. The checkpointer owns its collection layout — there is no schema here to
+design, which is what the earlier draft of this section got wrong.
+
+This runs on **plain MongoDB Community**: it is ordinary document persistence, no
+search or vector index involved. `mongod` and `mongosh` are already installed.
+
+The `game_NNN.jsonl` records (§12) stay as they are — the eval artefact of scores,
+deaths and retroactive outcomes, which serves a different purpose from the agent's own
+memory.
+
+### 9.4 `llm-st-lt` — long-term memory: the store
+
+Add `MongoDBStore`, which is cross-thread by design, so earlier games are reachable:
+
+```python
+from langgraph.store.mongodb import MongoDBStore
+
+with MongoDBStore.from_conn_string(
+    "mongodb://localhost:27017", db_name="pacman",
+    index_config={"embed": embeddings, "dims": 768},   # only if semantic recall
+) as store:
+    agent = create_agent(model, tools=[...], checkpointer=cp, store=store)
+```
+
+Namespaces are the design decision here — probably `(agent, model)` so a rung's memory
+is not polluted by a different model's, and keys that make a *situation* retrievable:
+tile, heading, and a bucketed ghost configuration. Writing is a tool call the model
+makes, or a node that writes after each life.
+
+**One deployment catch worth knowing before starting.** Semantic retrieval from the
+store needs a vector index, and `$vectorSearch` is not part of MongoDB Community's
+`mongod`. Two ways round it:
+
+- Run `mongodb/mongodb-atlas-local` in Docker instead — `mongod` plus `mongot` as a
+  single-node replica set, which is the supported local way to get Search and Vector
+  Search. Development only, not production, which is exactly our case.
+- Or skip embeddings: the store works without `index_config`, retrieving by namespace
+  and key rather than by similarity. Enough to answer "what happened last time at this
+  tile", which may be the whole of what we want.
+
+Starting without embeddings is the cheaper experiment and avoids an embedding call on
+top of an already slow decision. Switching the container later is a connection string.
+Settled when we get to this rung, not now.
+
+The §9.4.1 hypothesis applies here too, and harder: long-term memory is expected to
+help and then bloat, with the turn arriving sooner because the store accumulates across
+*every* game rather than resetting each one. So the same instrumentation applies, and
+how much the store is allowed to return per decision is the knob that moves the curve.
+
+### 9.4.1 The hypothesis: memory helps until it hinders
+
+**The thread growing without bound is the subject of the study, not a defect in it.**
+The expectation is an inverted U: the checkpointer helps, then the thread bloats, the
+model has more and more to weigh, responses slow, and somewhere past that the memory
+starts costing more than it gives. Long-term memory is expected to do the same thing
+later. The point of the exercise is to find where each curve turns — so `llm-st` runs
+with an **unbounded thread and no trimming**, and is allowed to degrade. Trimming it up
+front would delete the measurement.
+
+Nothing here is a custom memory system. The stock constructs are the apparatus.
+
+**What a decision costs the thread.** Measured by serialising a real `GameView`: 171
+tokens without the dot set, 715 with it (240-odd `[x, y]` pairs). The reply is ~10. So
+each decision adds **~180 tokens** and **2 messages** to the thread:
+
+| | median game (112 decisions) | long game (190) |
+|---|---|---|
+| messages in the thread at the end | ~225 | ~380 |
+| thread size at the end | ~20k tokens | ~34k tokens |
+
+Dots are the first thing that cannot go in: at 725 tokens per turn a median game's
+thread reaches ~81k. They have to become something compact — distance to the nearest
+dot, or a count per region — which is a prompt-design decision, not a memory one.
+
+#### Where the ceiling is, and why it has to be pinned
+
+The curve does not end in gentle degradation. It ends at the context window, and
+Ollama's is **VRAM-dependent by default**: `ollama serve --help` on 0.32.15 gives
+`OLLAMA_CONTEXT_LENGTH` as "default: 4k/32k/256k based on VRAM". The models themselves
+advertise far more — `qwen3-coder:30b` 262,144 and `gpt-oss:120b` 131,072 — so the
+runtime default, not the model, is what binds.
+
+At ~180 tokens per decision that default decides the whole experiment:
+
+| context window | thread fills after | relative to a game |
+|---|---|---|
+| 4k | ~22 decisions | a fifth of a median game |
+| 32k | ~180 decisions | most of a long game |
+| 256k | never | no ceiling reached in one game |
+
+Two things follow, and both are validity threats rather than tuning notes:
+
+- **Pin `num_ctx` explicitly and record it per run.** Left at the default, the same
+  agent could get 4k on one run and 32k on another depending on what else is loaded on
+  the GPU. "Where memory stops helping" is partly a function of the window, so an
+  unrecorded, machine-dependent window makes the curve meaningless.
+- **Overflow is silent.** The runtime drops the oldest tokens rather than failing, so
+  hitting the ceiling looks exactly like "memory stopped helping" when what actually
+  happened is that the agent silently became a trimmed agent. This project has been
+  bitten twice by predicates that were wrong rather than noisy (§5.4 in DESIGN.md, and
+  the Rack Test DIP), so the overflow point must be *observed*, not inferred.
+
+#### Instrumenting the turn
+
+A per-game mean score cannot show an inverted U — the curve lives *inside* a game, so
+the unit of analysis is the decision. Per decision, record alongside what §12 already
+captures:
+
+- `thread_messages` and `thread_tokens` before the call
+- `latency_s` — already recorded
+- `context_window` and `truncated` (thread tokens exceeded the window)
+- and the retroactive outcome §12 already attaches: dots eaten, score delta, whether
+  this decision led to a death
+
+Then the question "does memory help" becomes a plot rather than an argument: outcome
+quality and latency against thread size, pooled across games. If the theory holds there
+is a rise, a plateau and a fall, and the fall begins at a thread size we can name.
+
+A caveat on predicted latency: the thread is replayed every turn, but a stable prefix
+is largely a KV-cache hit, so per-call cost grows with context length rather than
+re-paying for the whole thread. Latency will grow; whether it grows gently or sharply
+is a measurement, and an earlier draft of this section overstated it as a flat
+multiple.
+
+#### What happens after the turn
+
+Pruning is the response to the finding, not a precaution taken before it — and it is
+still stock: `trim_messages` in a `pre_model_hook`, or a summarisation node folding
+completed lives into a precis. That makes a natural fourth rung, `llm-st-pruned`, whose
+only job is to test whether pruning restores the benefit the bloat took away. Worth
+building only once `llm-st` has actually been seen to turn, with the cap set from the
+measured turning point rather than guessed.
+
+### 9.5 Latency is the real constraint, and it constrains *evaluation*
+
+Counted from the records of 14 decision-point games: **69 to 189 calls per game,
+median ~112**. The spread is not noise — it tracks survival. The 189-decision game
+scored 5,470; the 69-decision game scored 2,370. **A better agent is a more expensive
+agent**, so these figures are a floor for a rung that works.
+
+At ~115 calls per game:
+
+| per-decision latency | thinking per game | wall clock per game | 114 games |
+|---|---|---|---|
+| 0.4 ms (`dot-seeker`) | 0.05 s | 4 s *(bridge-bound)* | 8 min |
+| 1 s | ~2 min | ~2 min | ~4 hours |
+| 3 s | ~6 min | ~6 min | ~11 hours |
+| 10 s | ~19 min | ~19 min | ~36 hours |
+
+The third column collapses into the second as soon as the model is slow: a
+hand-written game takes four seconds because of its ~5,000 frames of bridge round
+trips, not because of its thinking — and a model answering in seconds makes that a
+rounding error.
+
+Play is fine at any of these. **Measurement is not.** The hand-written ladder was
+measured in six minutes because 1,320 games ran unthrottled across twelve worker
+processes (§3.1). LLM games cannot parallelise that way: every worker queues behind
+one GPU, so twelve workers buy throughput only if the model is small enough that
+twelve copies fit.
+
+Levers, roughly in order of how much they buy:
+
+- **Model size.** The difference between a 30B and a 120B is the difference between
+  hours and days for one eval.
+- **Prompt length.** The memory rungs are structurally slower than the stateless one
+  and get slower as a game goes on, so a fair comparison has to report latency
+  alongside score — and per §9.4.1 that growth is the thing being measured, so it is
+  not a lever to pull on `llm-st` itself.
+- **Fewer decisions.** The trigger could be sparser still — only junctions with three
+  or more exits, or only when a ghost is within N tiles, falling back to `ghost-aware`
+  elsewhere. That makes the LLM a consultant on hard decisions rather than the driver,
+  which is a different experiment and possibly a better one.
+- **Caching.** Discretise the situation — tile, heading, legal moves, ghost distances
+  bucketed, frightened — and reuse the answer. There are only 66 decision tiles, so
+  the hit rate may be high. It also makes the policy more deterministic, which helps
+  the eval.
+- **A deadline with a fallback.** `--decide-timeout` plus `OnFailure.RANDOM_LEGAL`
+  already exist; a better fallback is `ghost-aware`'s choice, which turns a slow model
+  into a *degraded* agent rather than a stalled one.
+
+### 9.6 One finding that makes this easier than it looks
+
+`ghost-aware` scores **worse** when asked every frame than when asked at junctions —
++691 points for the sparse trigger (§7). Asked 60 times a second it dithers, changing
+its mind faster than Pac-Man can act.
+
+A local model physically cannot be asked 60 times a second. That constraint was
+looking like the main handicap of an LLM policy, and the measurement says the sparse
+cadence it forces is the *better* one. The LLM rungs start at the cadence the
+hand-written policies had to be corrected back to.
+
+### 9.7 What would make these rungs worth keeping
+
+Each should be judged against the rung below it and against `ghost-aware` at 4,316,
+over at least 114 games, reporting latency as well as score:
+
+- `llm-stateless` beating `dot-seeker` (3,401) would show a model can play at all
+  from a symbolic view.
+- `llm-stateless` beating `ghost-aware` (4,316) would be the real result.
+- `llm-st` beating `llm-stateless` would show memory helps within a game.
+- `llm-st-lt` beating `llm-st` would show cross-game memory helps.
+
+But a mean score is the wrong instrument for the memory rungs, because §9.4.1 predicts
+they are **not monotone**. A rung whose score is merely equal to the one below it may
+be rising and then falling, and the mean hides both halves. The result that matters for
+`llm-st` and `llm-st-lt` is therefore not a score but **a turning point**: the thread
+size, or store volume, past which more memory makes play worse. A clean inverted U is a
+finding whether or not the rung wins on average.
+
+Two possibilities worth writing down before measuring. **The stateless rung may win
+outright** — Pac-Man is close to fully observable, so the current frame may contain
+everything a good decision needs. And **the curve may never turn within a game**,
+because at 256k context a median game's 20k-token thread never gets near the ceiling;
+if so, the turn has to be provoked — a smaller `num_ctx`, or longer games from a better
+agent — and that provocation is part of the experiment rather than a workaround.
 
 ---
 
