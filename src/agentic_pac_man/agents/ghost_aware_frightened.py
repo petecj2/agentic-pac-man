@@ -10,6 +10,14 @@ flash begins about **294 frames in**, leaving roughly **3 seconds** of warning. 
 is a long time at Pac-Man's speed, which is what makes this a strategy rather than a
 reflex.
 
+**The window is level-dependent, so nothing here counts frames.** Pac-Man shortens
+it as levels progress - non-monotonically, lengthening again around levels 6, 10 and
+14 - until at high levels an energizer stops frightening the ghosts at all. This
+policy reads the live colour signal instead of timing from the energizer, which is
+what keeps it correct as the window shrinks: a one-second window is handled the same
+way as an eight-second one, and a zero-length window simply means ``view.frightened``
+never becomes true and the policy behaves exactly like `ghost-aware`.
+
 The whole change is two overridden judgements; all the plumbing - the distance
 fields, the danger gradient, the legality - is inherited:
 

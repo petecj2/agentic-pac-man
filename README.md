@@ -94,6 +94,7 @@ uv run pacman-agent doctor    # confirms MAME, the ROM and bridge.lua
 | `pacman-agent mock-handshake` | The same driver against a fake client — **no MAME needed.** |
 | `pacman-agent clean` | Prunes old run directories. Dry run unless `--yes`. |
 | `pacman-agent deaths` | Per-ghost death tally and a maze heatmap, across runs. |
+| `pacman-agent eval` | Compares policies over many games, with confidence intervals. |
 
 Pass `--port 0` to pick a free port and avoid colliding with another run. Artifacts —
 MAME's own log, decision records, findings — land in `runs/<timestamp>-<command>/`.
@@ -118,8 +119,8 @@ game 1   agent=dot-seeker seed=1337
   decide()   160 calls, p50 0.54ms, p95 1.07ms
 ```
 
-Flags: `--agent`, `--games N`, `--seed`, `--max-frames`, `--mechanism`, `--speed`,
-`--sound`, `--headless`.
+Flags: `--agent`, `--games N`, `--seed`, `--max-frames`, `--mechanism`, `--speed`
+(0 = unthrottled, ~3× faster), `--sound`, `--headless`.
 
 A game is **one full game**: coin up, play every life, stop at game over. There
 is no frame budget — a Pac-Man game lasts as long as the player keeps lives, and a
@@ -164,6 +165,40 @@ uv run pacman-agent handshake --port 0
 Coins up, holds one direction, and reports which RAM addresses moved. `--rom <set>`
 smoke-tests the transport against any romset you happen to have; game-level checks are
 reported but do not fail the run, since they are meaningless on other hardware.
+
+### Compare policies properly
+
+```bash
+uv run pacman-agent eval --games 220 --workers 12
+```
+
+Plays every runnable policy over the **same seed set** and reports means with
+bootstrap confidence intervals, every pairwise comparison, and the sample size the
+variance actually demands:
+
+```
+agent                       n    mean  median      sd            95% CI   best
+ghost-aware               220    4316    4010    1727         4093-4548  10860
+dot-seeker                220    3401    3080    1165         3248-3555   7140
+
+pairwise, later minus earlier (95% bootstrap interval):
+  ghost-aware vs dot-seeker: +916 [+645, +1187] distinguishable
+
+pooled sd 1151; resolving a 10% effect (432 points) needs about 114 games per agent
+```
+
+It earns its keep immediately: it overturned two conclusions this project had drawn
+from five-game samples, one of which had already been shipped as a configuration
+change. See [AGENT-LADDER.md §3](AGENT-LADDER.md).
+
+Three things make this possible. A policy and a seed produce the **same game every
+time**, so a sample is a seed and variance comes only from the seed. `--speed 0`
+runs MAME **unthrottled**, which takes a game from 13 s to 4 s, since a throttled
+game is mostly MAME asleep. And games are independent, so they run in **parallel
+processes**.
+
+Results append as they finish, so `--out <dir>` on an existing directory **resumes**
+rather than restarting — which matters when a proper sample is hundreds of games.
 
 ### Where Pac-Man dies
 

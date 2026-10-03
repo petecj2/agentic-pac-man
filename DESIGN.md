@@ -721,7 +721,7 @@ policy should be allowed to be lazy — but the *protocol* is the enum.
 | F | Factories take only a seed | A model-backed agent needs model name, temperature, timeout, prompt variant |
 | G | `decide()` is called every frame — 8000 times for ~185 real decisions | Free in-process. But an expensive agent would have to implement decision-point detection *itself* purely to avoid being asked |
 | H | Capability gating is only partly enforced | `dots` is genuinely gated by `requires`; `score`, `lives` and `position` are populated regardless, which makes the declaration a lie |
-| I | No eval harness | **Now the blocking gap.** The top two policies differ by one point over ten games each, with a pooled sd of ~1,476 — resolving a 10% effect needs ~220 games per agent. Comparing by eye cannot answer this, and no further rung will change that |
+| I | ~~No eval harness~~ | **Done.** `pacman-agent eval` plays every policy over the same seed set in parallel processes, unthrottled, and reports bootstrap intervals, pairwise comparisons and the sample size the variance demands. Built because the top two policies differed by one point over ten games each, which no amount of eyeballing could resolve |
 | J | Games are fake; outcomes unrecorded | §7's substrate. Without it there is nothing to measure against |
 
 ### 12.3 Order of work

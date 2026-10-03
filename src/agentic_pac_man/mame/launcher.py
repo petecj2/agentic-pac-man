@@ -72,10 +72,13 @@ def build_argv(cfg: BridgeConfig, run_dir: Path) -> list[str]:
         "-nvram_directory", str(run_dir / "nvram"),
         "-cfg_directory", str(run_dir / "cfg"),
         "-diff_directory", str(run_dir / "diff"),
-        "-speed", f"{cfg.speed:g}",
         # Skip the "type OK to continue" nag about imperfect emulation.
         "-skip_gameinfo",
     ]
+    # speed <= 0 means "as fast as the host can manage", for batch evaluation.
+    # Throttling to a multiple of realtime is what makes a game take ten seconds
+    # of wall clock; unthrottled it is bounded by the bridge round trip instead.
+    argv += ["-nothrottle"] if cfg.speed <= 0 else ["-speed", f"{cfg.speed:g}"]
     argv += ["-window", "-nomaximize"] if cfg.window else ["-video", "none"]
     if not cfg.sound:
         argv += ["-sound", "none"]

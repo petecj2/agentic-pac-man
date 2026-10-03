@@ -410,7 +410,11 @@ are decoupled**. A slow policy makes a run take longer; it never makes Pac-Man w
 into a ghost while the agent is deciding. That is the property Phase 2 depends on.
 
 `--speed` passes through to MAME for fast-forwarding batches; the lockstep is
-unaffected.
+unaffected. **`--speed 0` means unthrottled**, which is what batch evaluation wants:
+a throttled game spends almost all of its wall clock with MAME asleep, so dropping
+the throttle takes a game from 13 s to 4 s with an identical result. Scores are
+unchanged because the emulator is deterministic and the bridge is lockstep - speed
+changes only how fast wall-clock time passes.
 
 ---
 
@@ -559,6 +563,7 @@ src/agentic_pac_man/
   play.py                        the play loop
   recording.py                   decision records with retroactive outcomes
   deaths.py                      per-ghost death tally and maze heatmap
+  evaluate.py                    parallel multi-game comparison with intervals
   probe.py                       RAM address identification (step 4)
   runs.py                        run-directory naming, discovery and pruning
   mame/
@@ -583,7 +588,7 @@ src/agentic_pac_man/
     external.py                  adapter making a remote agent look like a policy
     ...                          see AGENT-LADDER.md
 examples/                        reference external agents (Python, Node)
-tests/                           375 tests, no emulator required
+tests/                           404 tests, no emulator required
 ```
 
 Nothing in `game/` or `agents/` imports from `mame/`. Those layers are testable

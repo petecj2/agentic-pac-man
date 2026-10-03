@@ -126,10 +126,14 @@ agent                   status       asked           requires
 random-walk             ready        every_frame     nothing
 random-intersection     ready        decision_point  maze, position
 dot-seeker              ready        decision_point  dots, maze, position
-ghost-aware             ready        every_frame     dots, ghosts, maze, position
-ghost-aware-frightened  ready        every_frame     dots, ghosts, maze, position
+ghost-aware             ready        decision_point  dots, ghosts, maze, position
+ghost-aware-dense       ready        every_frame     dots, ghosts, maze, position
+ghost-aware-frightened  ready        decision_point  dots, ghosts, maze, position
 llm                     unavailable  decision_point  dots, ghosts, maze, mode, position, score
 ```
+
+`ghost-aware-dense` is an **ablation**, not a rung: `ghost-aware` asked every frame
+instead of at junctions. It is kept because it documents a real finding — see §7.
 
 Planned policies are registered too, with `planned=True` and no factory, so the
 intended ladder is visible in `pacman-agent agents` rather than living only in a
@@ -137,30 +141,68 @@ design document — and each build step has a concrete definition of done.
 
 ### Results
 
-Four seeds each, complete games, coin-up to game over:
+**220 games per agent, one seed per game, the same seed set for every agent.** Means
+with 95% bootstrap intervals, from `pacman-agent eval`:
 
-| | `random-walk` | `random-intersection` | `dot-seeker` | `ghost-aware` | `+frightened` |
-|---|---|---|---|---|---|
-| Sees | nothing | the maze | + the dots | + the ghosts | + the flash |
-| Asked | every frame | at junctions | at junctions | every frame | every frame |
-| Mean score | 845 | 1,943 | 3,860 | **3,977** | **3,976** |
-| Games measured | 4 | 4 | 5 | 10 | 10 |
+| agent | mean | 95% CI | sd | best |
+|---|---|---|---|---|
+| `ghost-aware` | **4,316** | 4,093–4,548 | 1,727 | 10,860 |
+| `ghost-aware-frightened` | 4,019 | 3,808–4,232 | 1,599 | 10,210 |
+| `ghost-aware-dense` *(ablation)* | 3,752 | 3,555–3,964 | 1,519 | 12,980 |
+| `dot-seeker` | 3,401 | 3,248–3,555 | 1,165 | 7,140 |
+| `random-intersection` | 1,886 | 1,800–1,973 | 651 | 4,130 |
+| `random-walk` | 745 | 713–779 | 244 | 2,470 |
 
-The first three rungs each roughly double the one below. **The last two are
-indistinguishable** — 3,977 against 3,976 over ten games each, a one-point
-difference. See §8.
+Every step of the ladder proper is distinguishable:
 
-Knowing the maze stops moves being wasted; having a goal stops the walk being a
-walk; knowing the ghosts helps only once the policy is asked often enough to react.
-Beyond that, the measurement runs out before the ladder does.
+```
+random-walk  →  random-intersection   +1,142 [+1,050, +1,233]
+             →  dot-seeker            +1,514 [+1,340, +1,691]
+             →  ghost-aware             +916 [  +645, +1,187]
+```
 
-`dot-seeker` is the only policy to have cleared a level more than once, which is
-worth noting against its lower mean: it is bimodal, scoring either ~2,800 or ~5,470
-depending on whether it survives level 1. Two of its games scored identically,
-because a greedy policy is close to deterministic — its seed mostly breaks ties, and
-the remaining variance comes from the ghosts rather than the agent.
+Each rung earns its place for a different reason: knowing the maze stops moves being
+wasted, having a goal stops the walk being a walk, and knowing the ghosts lets the
+goal be pursued without walking into one.
 
----
+`ghost-aware-frightened` is **not** distinguishable from `ghost-aware` — +298 with
+an interval of [−8, +603] that only just includes zero. See §8.
+
+### Everything above was measured; the earlier numbers were not
+
+This table replaces figures quoted earlier in this project from four to ten games
+each. Those were all wrong, and wrong in ways that mattered:
+
+| claim | from | actual |
+|---|---|---|
+| `ghost-aware` 4,688 | 5 games | 4,316 |
+| `dot-seeker` 3,860 | 5 games | 3,401 |
+| "`every_frame` beats `decision_point` by 15%" | 5 games | **backwards**: sparse is +564 better |
+| "`ghost-aware` is no better than `dot-seeker`" | 10 games | **wrong**: +916, clearly better |
+
+Two were ordinary noise. Two were sign errors — conclusions pointing the wrong way —
+and one of them had been shipped as a configuration change. That is what motivated
+§3.1.
+
+### 3.1 Measuring properly
+
+```bash
+uv run pacman-agent eval --games 220 --workers 12
+```
+
+Three facts make this cheap enough to be routine:
+
+- **A policy and a seed give the same game every time.** MAME is deterministic and a
+  policy's only randomness is its seed, so a sample *is* a seed and re-running costs
+  nothing in validity.
+- **Unthrottled emulation.** A throttled game spends almost all of its 13 seconds
+  with MAME asleep; unthrottled it takes 4.
+- **Games are independent**, so they run in parallel processes — 1,320 games in about
+  six minutes on this machine.
+
+The report states the sample size the variance demands, which is how 220 was chosen:
+pooled sd ~1,151 means resolving a 10% effect takes ~114 games per agent. Anything
+less and the answer is noise, as the table above demonstrates.
 
 ## 4. `random-walk`
 
@@ -260,24 +302,29 @@ chases the nearest one instead of avoiding it, because a ghost is worth 200–16
 points against a dot's 10. Both are distance fields, so a decision stays a handful
 of lookups.
 
-### The trigger mattered more than the policy
+### The trigger mattered, in the opposite direction to what I first measured
 
-This is the first policy to declare `every_frame`, and that was measured rather than
-assumed:
+This policy originally shipped asking **every frame**, on the strength of five games
+that put it 15% ahead of the sparse trigger. At 220 games per arm the result reverses:
 
-| asked | mean over 5 games |
-|---|---|
-| at decision points | 4,058 — indistinguishable from `dot-seeker`'s 3,860 |
-| **every frame** | **4,688**, best 7,140 |
+| asked | mean | 95% CI |
+|---|---|---|
+| **at decision points** | **4,262** | 4,019–4,518 |
+| every frame | 3,571 | 3,390–3,756 |
 
-The principle generalises: **a goal barely moves, a threat moves every frame.** A dot
-stays where it is, so the sparse trigger costs `dot-seeker` nothing. Danger sampled
-two or three times a second is too coarse to act on. What a policy reasons about
-should determine how often it is asked.
+A gap of **+691 [+383, +998]** in favour of the *sparse* trigger. The configuration
+has been changed back, and the dense variant is kept as `ghost-aware-dense` so the
+finding stays visible rather than becoming folklore.
 
-The cost is visible in the records — re-deciding mid-corridor means about one request
-in ten is refused by the hardware, so `turn_accepted` falls from 100% to ~92%. That
-is the price of reacting, not a defect.
+The mechanism is dithering. Asked 60 times a second, the policy changes its mind
+faster than Pac-Man can act: a direction requested at one tile is superseded before
+the hardware commits the turn. The symptom was there in the records all along —
+`turn_accepted` falls from 100% to about 92% — and I read it as an acceptable cost of
+reacting rather than as evidence of thrash.
+
+The appealing generalisation I drew at the time — "a goal barely moves, a threat
+moves every frame, so a threat needs a dense trigger" — sounds right and is wrong
+here. What a reactive policy needs is not more frequent decisions but *stable* ones.
 
 ### What it still does not do
 
@@ -318,27 +365,25 @@ the policy flip between chasing and fleeing several times a second. Once a flash
 seen the agent stays disengaged until the window ends — which also handles the good
 case where Pac-Man eats all four and the window ends early without ever flashing.
 
-### It does not score better, and that is the finding
+### It still does not score better
 
-| | mean | median | sd | range |
-|---|---|---|---|---|
-| `ghost-aware` | 3,977 | 4,015 | 1,561 | 1,640–7,140 |
-| `ghost-aware-frightened` | 3,976 | 3,680 | 1,385 | 2,360–7,490 |
+| | mean | 95% CI | sd |
+|---|---|---|---|
+| `ghost-aware` | 4,316 | 4,093–4,548 | 1,727 |
+| `ghost-aware-frightened` | 4,019 | 3,808–4,232 | 1,599 |
 
-Ten games each. **A one-point difference.** The behaviour change is real — its own
-counters confirm it disengages, and the tests pin the latch — but the score effect
-is not detectable.
+220 games each. The difference is **+298 in favour of plain `ghost-aware`**, with an
+interval of [−8, +603] that only just includes zero — so if anything, disengaging
+during the flash costs a little rather than gaining.
 
-Three plausible reasons, none of them tested: being caught by an un-freezing ghost
-may simply be rare; disengaging forgoes ghost kills worth 200–1,600 each, offsetting
-any safety gained; and score variance is dominated by whether level 1 gets cleared,
-which swamps a tactical difference.
+That is now a measured result rather than the n=10 coin-flip it was before, and it
+is believable: disengaging forgoes ghost kills worth 200–1,600 each, while the death
+it avoids — being caught by a ghost that un-freezes — is evidently not a common way
+to die. The death records support that: the killers are spread across all four
+ghosts and the tiles cluster in ordinary corridors, not beside energizers.
 
-The useful conclusion is about method rather than policy. With a pooled sd of ~1,476,
-resolving even a 10% effect would take roughly **220 games per agent**. Comparing
-policies by eye at n=10 cannot answer this question, and no further rung will change
-that. What the project needs next is the eval harness in DESIGN §12.2 item I, not
-another agent.
+The behaviour change is real and the tests pin it. The hypothesis it embodies simply
+is not worth points in this game.
 
 ---
 

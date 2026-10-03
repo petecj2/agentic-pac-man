@@ -99,6 +99,9 @@ class BridgeConfig:
     rom_dir: Path = ROM_DIR
     window: bool = True
     sound: bool = False
+    #: Emulation speed as a multiple of realtime. **0 or less means unthrottled**,
+    #: which is what batch evaluation wants: a throttled game costs ten seconds of
+    #: wall clock almost all of which is MAME waiting.
     speed: float = 1.0
 
     def __post_init__(self) -> None:

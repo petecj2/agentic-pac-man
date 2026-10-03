@@ -12,6 +12,7 @@ failure is the bridge and not an install.
     pacman-agent agents           # the capability ladder: what can run, what cannot
     pacman-agent clean            # prune old run directories
     pacman-agent deaths           # where Pac-Man dies, and which ghost does it
+    pacman-agent eval             # compare policies over enough games to tell them apart
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from .agents.base import AVAILABLE, BLOCKED_BY, AgentSpec, Capability, OnFailure
 from .agents.external import ExternalAgentError, ExternalAgentHost
 from .mame.protocol import Direction
 from .play import PlayConfig, format_result, play_game
+from . import evaluate
 from .deaths import collect as collect_deaths
 from .deaths import format_report as format_deaths
 from .runs import (
@@ -500,6 +502,82 @@ def cmd_deaths(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    """Play every agent over the same seed set and compare them properly."""
+    import random as _random
+
+    names = [n.strip() for n in args.agents.split(",") if n.strip()] if args.agents \
+        else registry.runnable_names()
+    for name in names:
+        try:
+            spec = registry.get(name)
+        except registry.UnknownAgent as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 1
+        if not spec.runnable:
+            print(f"agent {name!r} cannot run: {spec.why_not()}", file=sys.stderr)
+            return 1
+
+    seeds = list(range(args.seed, args.seed + args.games))
+    run_dir = Path(args.out) if args.out else _run_dir("eval")
+    print(f"run dir      {run_dir}")
+    print(f"agents       {', '.join(names)}")
+    print(
+        f"games        {args.games} per agent, seeds {seeds[0]}-{seeds[-1]} "
+        f"(the same set for every agent)"
+    )
+    print(f"workers      {args.workers}, "
+          f"{'unthrottled' if args.speed <= 0 else f'speed {args.speed:g}'}\n")
+
+    done = len(evaluate.load(run_dir / "results.jsonl"))
+    total = len(names) * len(seeds)
+    if done:
+        print(f"resuming: {done} of {total} games already recorded\n")
+
+    state = {"finished": done}
+
+    def progress(record, _done, _left):
+        state["finished"] += 1
+        game = record.get("result") or {}
+        flag = "" if record.get("completed") else "  (did not finish)"
+        print(
+            f"  [{state['finished']}/{total}] {record['agent']} seed "
+            f"{record['seed']}: {game.get('score', 0)}{flag}"
+        )
+
+    records = evaluate.run(
+        names, seeds, run_dir,
+        workers=args.workers, speed=args.speed,
+        keep_records=args.records, on_result=progress,
+    )
+
+    rng = _random.Random(12345)   # fixed, so the same data gives the same intervals
+    by_agent = evaluate.tally(records)
+    print()
+    print(evaluate.format_report(by_agent, rng, effect=args.effect))
+
+    summary = run_dir / "report.json"
+    summary.write_text(json.dumps({
+        "agents": names,
+        "seeds": seeds,
+        "per_agent": {
+            name: {
+                "n": e.n, "mean": e.mean, "median": e.median, "sd": e.sd,
+                "ci": list(e.ci(rng)), "scores": e.scores,
+                "best": max(e.scores, default=0), "errors": e.errors,
+            }
+            for name, e in by_agent.items()
+        },
+        "comparisons": [
+            evaluate.compare(b, a, rng).to_json()
+            for i, a in enumerate(by_agent.values())
+            for b in list(by_agent.values())[i + 1:]
+        ],
+    }, indent=2))
+    print(f"\nreport       {summary}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pacman-agent", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -607,6 +685,36 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"run directories or summary.json files (default: all of {RUNS_DIR})",
     )
     deaths_p.set_defaults(func=cmd_deaths)
+
+    eval_p = sub.add_parser(
+        "eval", help="compare policies over many games with confidence intervals"
+    )
+    eval_p.add_argument(
+        "--agents", default=None,
+        help="comma-separated policy names (default: every runnable one)",
+    )
+    eval_p.add_argument("--games", type=int, default=20,
+                        help="games per agent (default 20)")
+    eval_p.add_argument("--seed", type=int, default=1000,
+                        help="first seed; every agent gets the same set")
+    eval_p.add_argument("--workers", type=int, default=4,
+                        help="games to run in parallel")
+    eval_p.add_argument(
+        "--speed", type=float, default=0.0,
+        help="emulation speed; 0 means unthrottled, which is ~3x faster",
+    )
+    eval_p.add_argument(
+        "--effect", type=float, default=0.10,
+        help="effect size to report a required sample size for (default 0.10)",
+    )
+    eval_p.add_argument(
+        "--records", action="store_true",
+        help="keep per-game decision records; an eval does not read them and "
+             "1100 games of them cost about 170 MB",
+    )
+    eval_p.add_argument("--out", default=None,
+                        help="reuse a run directory to resume an interrupted eval")
+    eval_p.set_defaults(func=cmd_eval)
 
     clean_p = sub.add_parser("clean", help="prune old run directories")
     clean_p.add_argument(

@@ -144,7 +144,51 @@ def test_every_choice_is_legal_across_the_maze():
 
 
 def test_the_measured_flash_timing_is_recorded():
-    """What makes this a strategy rather than a reflex: ~3 s of warning."""
-    assert ghosts.FLASH_BEGINS_AFTER_FRAMES < ghosts.FRIGHTENED_FRAMES_LEVEL_1
-    warning = ghosts.FRIGHTENED_FRAMES_LEVEL_1 - ghosts.FLASH_BEGINS_AFTER_FRAMES
+    """What makes this a strategy rather than a reflex: ~3 s of warning on level 1."""
+    assert ghosts.FLASH_BEGINS_AFTER_FRAMES_LEVEL_1 < ghosts.FRIGHTENED_FRAMES_LEVEL_1
+    warning = (
+        ghosts.FRIGHTENED_FRAMES_LEVEL_1 - ghosts.FLASH_BEGINS_AFTER_FRAMES_LEVEL_1
+    )
     assert warning / 60 > 2, "less than two seconds would not be actionable"
+
+
+def test_the_policy_does_not_depend_on_the_timing_constants():
+    """The frightened window shrinks with the level, non-monotonically, and
+    reaches zero at high levels. A policy that timed frames from an energizer
+    would be wrong everywhere past level 1; this one reads the live signal."""
+    import inspect
+
+    from agentic_pac_man.agents import ghost_aware_frightened as module
+
+    source = inspect.getsource(module.GhostAwareFrightenedAgent)
+    for constant in ("FRIGHTENED_FRAMES", "FLASH_BEGINS_AFTER"):
+        assert constant not in source, f"the policy must not time {constant}"
+
+
+def test_a_one_second_window_is_handled_like_an_eight_second_one():
+    """High levels shorten the window to about a second. Same behaviour."""
+    tile = maze.step(JUNCTION, maze.open_directions(JUNCTION)[0])
+    for window in (60, 470):            # ~1 s and ~7.9 s
+        agent = GhostAwareFrightenedAgent(seed=1)
+        flash_at = int(window * 0.6)
+        chased = disengaged = 0
+        for frame in range(window):
+            flashing = frame >= flash_at
+            agent.decide(_view(ghost_tiles=(tile,), frightened=True, flashing=flashing))
+            chased += agent._should_chase(
+                _view(ghost_tiles=(tile,), frightened=True, flashing=flashing)
+            )
+        assert chased == flash_at, window
+        assert agent.windows_flashed == 1
+
+
+def test_a_zero_length_window_degrades_to_ghost_aware():
+    """At high levels an energizer stops frightening the ghosts entirely."""
+    agent = GhostAwareFrightenedAgent(seed=1)
+    tile = maze.step(JUNCTION, maze.open_directions(JUNCTION)[0])
+    view = _view(dots=frozenset({tile}), ghost_tiles=(tile,), frightened=False)
+    chosen = agent.decide(view)
+    assert agent.chase_decisions == 0
+    assert agent.disengage_decisions == 0
+    # Same judgement the parent would make, because nothing is frightened.
+    assert chosen == GhostAwareAgent(seed=1).decide(view)

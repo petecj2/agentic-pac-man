@@ -164,12 +164,36 @@ def _register_builtins() -> None:
                     Capability.GHOSTS,
                 }
             ),
-            # Every frame, not at decision points - measured, not assumed. Asked
-            # only at junctions it scores no better than dot-seeker (4058 vs
-            # 3860, noise at n=5); asked every frame it averages 4688. Danger is
-            # a continuously moving quantity and junction cadence samples it too
-            # coarsely. Goals are different: dots barely move, so dot-seeker is
-            # perfectly served by the sparse trigger.
+            # At decision points, which is measured better and was not what this
+            # originally shipped as. Five games suggested every_frame was worth
+            # +15%; 220 games say the opposite - sparse 4262 against dense 3571,
+            # a gap of +691 [+383, +998]. Re-deciding every frame makes Pac-Man
+            # dither: he changes his mind faster than he can act on it, which
+            # shows up as turn_accepted falling from 100% to ~92%.
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=True,
+        ),
+        lambda seed: GhostAwareAgent(seed=seed),
+    )
+
+    register(
+        AgentSpec(
+            name="ghost-aware-dense",
+            tier=3,
+            summary=(
+                "An ablation, not a rung: ghost-aware asked every frame instead "
+                "of at decision points. Kept because it documents a real finding "
+                "- being asked more often makes it measurably worse, by 691 "
+                "points over 220 games, because it dithers."
+            ),
+            requires=frozenset(
+                {
+                    Capability.POSITION,
+                    Capability.MAZE,
+                    Capability.DOTS,
+                    Capability.GHOSTS,
+                }
+            ),
             trigger=Trigger.EVERY_FRAME,
             strict_moves=True,
         ),
@@ -193,9 +217,8 @@ def _register_builtins() -> None:
                     Capability.GHOSTS,
                 }
             ),
-            # Same reasoning as ghost-aware: danger moves every frame, and so does
-            # the decision about whether a blue ghost is still worth chasing.
-            trigger=Trigger.EVERY_FRAME,
+            # Same trigger as ghost-aware, for the same measured reason.
+            trigger=Trigger.DECISION_POINT,
             strict_moves=True,
         ),
         lambda seed: GhostAwareFrightenedAgent(seed=seed),

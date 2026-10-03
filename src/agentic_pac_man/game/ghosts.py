@@ -26,7 +26,9 @@ indicative. The sprite colour that would settle it is discussed below.
 Frightened mode
 ---------------
 Eating an energizer frightens **all** ghosts at once, so this is a single global
-flag rather than per-ghost state. It is read from the sprite colour bytes: four
+flag rather than per-ghost state. Its *duration* is level-dependent and shrinks to
+nothing at high levels, so it is read as a live signal rather than timed - see the
+note on the timing constants below. It is read from the sprite colour bytes: four
 slots move together to 0x11 (blue) and alternate with 0x12 (the white flash as the
 timer runs out).
 
@@ -74,12 +76,30 @@ FLASH_COLOUR = 0x12
 #: Either counts as edible-right-now.
 FRIGHTENED_COLOURS = frozenset({BLUE_COLOUR, FLASH_COLOUR})
 
-#: Measured on level 1: a frightened window runs about 470 frames (7.9 s) and the
-#: flash begins about 294 frames in, leaving roughly 3 s - 38% of the window - of
-#: warning. Recorded because it is what makes "chase while blue, retreat while
-#: flashing" a strategy with room to act rather than a reflex.
+#: Measured on **level 1 only**: a frightened window runs about 470 frames (7.9 s)
+#: and the flash begins about 294 frames in, leaving roughly 3 s - 38% of the
+#: window - of warning. Recorded because it is what makes "chase while blue,
+#: retreat while flashing" a strategy with room to act rather than a reflex.
+#:
+#: **These numbers do not generalise across levels, and nothing depends on them.**
+#: Pac-Man shortens the frightened window as levels progress, non-monotonically -
+#: it shrinks to about a second, lengthens again around levels 6, 10 and 14, and
+#: reaches zero at high levels where an energizer stops frightening the ghosts
+#: altogether. Only level 1 has been measured here, because no policy in this
+#: project has yet reached level 3; the shape of the rest is published behaviour,
+#: not something this project has verified.
+#:
+#: Policies must therefore read the live signal - :func:`read_frightened` and
+#: :func:`read_flashing` - rather than counting frames from an energizer. The one
+#: policy that cares, `ghost-aware-frightened`, does exactly that, which is why
+#: a shrinking window and even a zero-length one leave it correct. These constants
+#: exist to document the level-1 observation and are used only in a test.
+#:
+#: Verifying the rest is possible: the Rack Test input skips levels, so a probe
+#: could reach level N, eat an energizer and time the window. Worth doing when a
+#: policy can actually get there.
 FRIGHTENED_FRAMES_LEVEL_1 = 470
-FLASH_BEGINS_AFTER_FRAMES = 294
+FLASH_BEGINS_AFTER_FRAMES_LEVEL_1 = 294
 
 
 @dataclass(frozen=True, slots=True)
