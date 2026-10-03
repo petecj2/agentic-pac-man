@@ -57,8 +57,21 @@ FLIP_COLUMN = vram.FIELD_COLS - 1
 
 #: Default model. The only one installed locally with no thinking capability, and
 #: a mixture-of-experts with ~3B active parameters, which is why it answers in
-#: ~50 ms rather than ~12 s. See AGENT-LADDER.md section 9.2 for the comparison.
-DEFAULT_MODEL = "qwen3-coder:30b"
+#: ~130 ms rather than ~12 s. See AGENT-LADDER.md section 9.2 for the comparison.
+#:
+#: ``PACMAN_LLM_MODEL`` overrides it, which is how the ladder is swept across models
+#: without touching the policy. The point of a sweep is that the *representation*
+#: stays fixed - same board, same prompt, same payload - so a difference in play is
+#: a difference in the model and nothing else.
+_MODEL_ENV = "PACMAN_LLM_MODEL"
+FALLBACK_MODEL = "qwen3-coder:30b"
+
+
+def default_model() -> str:
+    return os.getenv(_MODEL_ENV) or FALLBACK_MODEL
+
+
+DEFAULT_MODEL = default_model()
 
 #: Pinned, never inherited. Unset, Ollama 0.32.15 picks 4k, 32k or 256k "based on
 #: VRAM", which on this machine means 262,144 and a 45 GB resident model instead of
@@ -72,9 +85,22 @@ DEFAULT_NUM_CTX = 8192
 #: policy beats a fixed one.
 DEFAULT_TEMPERATURE = 0.0
 
-#: Hard cap on the reply. One word is 2 tokens; this leaves room for a stray
-#: newline or quote and stops a runaway generation from costing real game time.
+#: Hard cap on the reply, for a model that answers directly. One word is 2 tokens;
+#: this leaves room for a stray newline or quote and stops a runaway generation
+#: from costing real game time.
+#:
+#: **It is only safe for a model with no thinking mode**, which is why
+#: :data:`FALLBACK_MODEL` is one. A reasoning model spends the budget on hidden
+#: thinking and returns *empty* visible content, which the parser then records as an
+#: unparseable reply - so a cap of 8 does not make a reasoning model fast, it makes
+#: it silently fail every decision. Measured: `gpt-oss:120b` at 8 tokens returns ""
+#: with its reasoning truncated mid-sentence, and answers normally at 120.
 MAX_REPLY_TOKENS = 8
+
+#: Enough room for a reasoning model to finish thinking and still emit an answer.
+#: A ceiling, not a target - a direct model stops at EOS after one word and pays
+#: nothing for the headroom. Applied automatically when the model reasons.
+REASONING_REPLY_TOKENS = 400
 
 #: Passed to ChatOllama for every model, including ones that cannot reason. Models
 #: with a thinking mode cost 180x to 1500x more for an identical answer, and under
@@ -296,7 +322,7 @@ class LlmStatelessAgent:
     def __init__(
         self,
         seed: int = 1337,
-        model: str = DEFAULT_MODEL,
+        model: str | None = None,
         num_ctx: int = DEFAULT_NUM_CTX,
         temperature: float = DEFAULT_TEMPERATURE,
         base_url: str | None = None,
@@ -307,6 +333,7 @@ class LlmStatelessAgent:
         send_board: bool = False,
     ) -> None:
         self.name = name
+        model = model or default_model()
         #: Whether to append :func:`board_render`. Off for the rungs whose prompts
         #: do not document it - an undocumented board is measurably worse than none,
         #: because the model reads it and cannot interpret it.
@@ -324,6 +351,8 @@ class LlmStatelessAgent:
         self.untidy_replies = 0
         #: Replies with no instruction word in them at all.
         self.unparseable = 0
+        #: Replies with no visible content whatsoever - the reasoning-budget trap.
+        self.empty_replies = 0
         #: Replies naming a direction that is not in ``legal_moves``. Counted, not
         #: refused: holding into a wall is how pre-turning works, so the spec does
         #: not set ``strict_moves``. The rate is a quality signal.
@@ -335,6 +364,15 @@ class LlmStatelessAgent:
         self._chat = chat if chat is not None else self._build_chat(
             model, num_ctx, temperature, base_url
         )
+
+    @staticmethod
+    def _reply_budget(reasoning) -> int:
+        """Tokens to allow for one reply.
+
+        A reasoning model needs room for thinking it does not show; starve it and
+        the visible answer never arrives. See :data:`MAX_REPLY_TOKENS`.
+        """
+        return MAX_REPLY_TOKENS if reasoning is False else REASONING_REPLY_TOKENS
 
     @staticmethod
     def _build_chat(model: str, num_ctx: int, temperature: float, base_url):
@@ -351,7 +389,7 @@ class LlmStatelessAgent:
             model=model,
             temperature=temperature,
             num_ctx=num_ctx,
-            num_predict=MAX_REPLY_TOKENS,
+            num_predict=LlmStatelessAgent._reply_budget(REASONING),
             reasoning=REASONING,
         )
         if base_url:
@@ -392,6 +430,16 @@ class LlmStatelessAgent:
         text = getattr(reply, "content", reply)
         if not isinstance(text, str):
             text = str(text)
+        if not text.strip():
+            # A reasoning model that ran out of budget mid-thought sends empty
+            # content. Say so, rather than reporting "unparseable reply ''" and
+            # leaving the real cause - a token cap - to be guessed at.
+            self.empty_replies += 1
+            budget = LlmStatelessAgent._reply_budget(REASONING)
+            return (
+                f"empty reply from {self.model} (num_predict={budget}); a reasoning "
+                f"model needs more room than a direct one"
+            )
 
         instruction = parse_reply(text)
         if instruction is None:

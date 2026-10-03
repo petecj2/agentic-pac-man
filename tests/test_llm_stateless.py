@@ -27,6 +27,7 @@ from agentic_pac_man.agents.llm_stateless import (
     WALL,
     board_render,
     MAX_REPLY_TOKENS,
+    REASONING_REPLY_TOKENS,
     MECHANICS_PROMPT,
     MODEL_FIELDS,
     STRATEGY_PROMPT,
@@ -686,3 +687,48 @@ def test_board_prompt_keeps_the_strategy_section():
 
 def test_board_prompt_no_longer_claims_nothing_else_is_sent():
     assert "Nothing else is sent" not in BOARD_PROMPT.read_text(encoding="utf-8")
+
+
+# -- the reasoning-budget trap -----------------------------------------------
+
+
+def test_direct_models_get_the_tight_budget():
+    assert LlmStatelessAgent._reply_budget(False) == MAX_REPLY_TOKENS
+
+
+@pytest.mark.parametrize("reasoning", [True, "low", "high", None])
+def test_reasoning_models_get_room_to_finish_thinking(reasoning):
+    """A reasoning model starved of tokens returns EMPTY visible content, which
+    would otherwise be recorded as an unparseable reply - blaming the model for a
+    token cap. Measured: gpt-oss:120b returns "" at 8 tokens, answers at 120."""
+    assert LlmStatelessAgent._reply_budget(reasoning) == REASONING_REPLY_TOKENS
+    assert REASONING_REPLY_TOKENS > MAX_REPLY_TOKENS
+
+
+def test_empty_reply_is_reported_as_a_budget_problem():
+    a, _ = agent([""])
+    out = a.decide(make_view())
+    assert a.empty_replies == 1
+    assert "empty reply" in out and "num_predict" in out
+
+
+def test_whitespace_only_reply_counts_as_empty():
+    a, _ = agent(["  \n "])
+    a.decide(make_view())
+    assert a.empty_replies == 1
+    assert a.unparseable == 0, "an empty reply is a distinct failure, not unparseable"
+
+
+def test_model_is_selectable_by_env(monkeypatch):
+    """The sweep varies the model while holding the representation fixed."""
+    from agentic_pac_man.agents.llm_stateless import default_model
+    monkeypatch.setenv("PACMAN_LLM_MODEL", "some-other-model")
+    assert default_model() == "some-other-model"
+    a = LlmStatelessAgent(chat=StubChat(["DOWN"]), system_prompt=PROMPT)
+    assert a.model == "some-other-model"
+
+
+def test_model_falls_back_when_env_is_unset(monkeypatch):
+    from agentic_pac_man.agents.llm_stateless import default_model, FALLBACK_MODEL
+    monkeypatch.delenv("PACMAN_LLM_MODEL", raising=False)
+    assert default_model() == FALLBACK_MODEL
