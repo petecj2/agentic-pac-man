@@ -96,6 +96,7 @@ def _register_builtins() -> None:
     from .dot_seeker import DotSeekerAgent
     from .ghost_aware import GhostAwareAgent
     from .ghost_aware_frightened import GhostAwareFrightenedAgent
+    from .jev import JevAgent
     from .llm_stateless import BOARD_PROMPT, STRATEGY_PROMPT, LlmStatelessAgent
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
@@ -294,6 +295,22 @@ def _register_builtins() -> None:
             name="llm-stateless-board",
             send_board=True,
         ),
+    )
+    register(
+        AgentSpec(
+            name="jev-board",
+            tier=5,
+            summary=(
+                "A decision model rather than a language model: Jev takes the board "
+                "as state and returns a typed choice with probabilities and a "
+                "confidence, so there is no prose to parse and no token cap to get "
+                "wrong. Measured at 179 ms a decision."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevAgent(seed=seed),
     )
     register(
         AgentSpec(
