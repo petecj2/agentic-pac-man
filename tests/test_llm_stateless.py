@@ -419,8 +419,9 @@ def test_registered_and_runnable():
 def test_registry_creates_one_without_touching_ollama(monkeypatch):
     built = {}
 
-    def fake_build(model, num_ctx, temperature, base_url):
-        built.update(model=model, num_ctx=num_ctx, temperature=temperature)
+    def fake_build(model, num_ctx, temperature, base_url, reasoning=None):
+        built.update(model=model, num_ctx=num_ctx, temperature=temperature,
+                     reasoning=reasoning)
         return StubChat(["DOWN"])
 
     monkeypatch.setattr(LlmStatelessAgent, "_build_chat", staticmethod(fake_build))
@@ -429,6 +430,7 @@ def test_registry_creates_one_without_touching_ollama(monkeypatch):
     assert made.seed == 7
     assert built["temperature"] == 0.0
     assert built["model"] == "qwen3-coder:30b"
+    assert built["reasoning"] is False, "reasoning stays off unless asked for"
 
 
 def test_planned_memory_rungs_are_visible_but_not_runnable():
@@ -732,3 +734,73 @@ def test_model_falls_back_when_env_is_unset(monkeypatch):
     from agentic_pac_man.agents.llm_stateless import default_model, FALLBACK_MODEL
     monkeypatch.delenv("PACMAN_LLM_MODEL", raising=False)
     assert default_model() == FALLBACK_MODEL
+
+
+# -- reasoning as a parameter -------------------------------------------------
+
+
+def test_reasoning_is_off_by_default(monkeypatch):
+    """Under realtime, reasoning is unplayability rather than slowness."""
+    from agentic_pac_man.agents.llm_stateless import default_reasoning
+    monkeypatch.delenv("PACMAN_LLM_REASONING", raising=False)
+    assert default_reasoning() is False
+
+
+@pytest.mark.parametrize("raw,expected",
+    [("1", True), ("true", True), ("on", True), ("yes", True),
+     ("0", False), ("false", False), ("", False),
+     ("low", "low"), ("medium", "medium"), ("high", "high")])
+def test_reasoning_env_parsing(monkeypatch, raw, expected):
+    from agentic_pac_man.agents.llm_stateless import default_reasoning
+    monkeypatch.setenv("PACMAN_LLM_REASONING", raw)
+    assert default_reasoning() == expected
+
+
+def test_reply_budget_tracks_the_configured_size(monkeypatch):
+    monkeypatch.setenv("PACMAN_LLM_REPLY_TOKENS", "1234")
+    assert LlmStatelessAgent._reply_budget(True) == 1234
+    assert LlmStatelessAgent._reply_budget(False) == MAX_REPLY_TOKENS
+
+
+def test_default_reasoning_budget_covers_what_models_actually_use():
+    """qwen3.6:35b-a3b used a median of 716 thinking tokens and failed at a cap of
+    400 (18 of 20 empty); gpt-oss:120b used 505. The default must clear both."""
+    assert REASONING_REPLY_TOKENS >= 1000
+
+
+def test_agent_records_which_configuration_it_ran(monkeypatch):
+    monkeypatch.setenv("PACMAN_LLM_REASONING", "true")
+    a = LlmStatelessAgent(chat=StubChat(["DOWN"]), system_prompt=PROMPT)
+    assert a.reasoning is True
+    assert a.reply_tokens == REASONING_REPLY_TOKENS
+
+
+def test_explicit_reasoning_beats_the_env(monkeypatch):
+    monkeypatch.setenv("PACMAN_LLM_REASONING", "true")
+    a = LlmStatelessAgent(chat=StubChat(["DOWN"]), system_prompt=PROMPT,
+                          reasoning=False)
+    assert a.reasoning is False
+    assert a.reply_tokens == MAX_REPLY_TOKENS
+
+
+def test_num_ctx_is_configurable(monkeypatch):
+    """It bounds prompt AND generation together, so a reasoning model on the board
+    prompt can be starved by the window even with a generous reply cap."""
+    from agentic_pac_man.agents.llm_stateless import default_num_ctx, DEFAULT_NUM_CTX
+    monkeypatch.delenv("PACMAN_LLM_NUM_CTX", raising=False)
+    assert default_num_ctx() == DEFAULT_NUM_CTX
+    monkeypatch.setenv("PACMAN_LLM_NUM_CTX", "16384")
+    assert default_num_ctx() == 16384
+    a = LlmStatelessAgent(chat=StubChat(["DOWN"]), system_prompt=PROMPT)
+    assert a.num_ctx == 16384
+
+
+def test_window_must_hold_prompt_and_reasoning_together(monkeypatch):
+    """Guards the arithmetic that caught me: board prompt ~3,100 tokens plus payload
+    ~310 plus ~2,000 of thinking does not fit in 8,192 with room to answer."""
+    from agentic_pac_man.agents.llm_stateless import (
+        load_prompt, BOARD_PROMPT, REASONING_REPLY_TOKENS)
+    prompt_tokens = len(load_prompt(BOARD_PROMPT)) / 3.5
+    assert prompt_tokens + REASONING_REPLY_TOKENS > 4000, (
+        "if this ever fits comfortably in 8192, revisit default_num_ctx"
+    )

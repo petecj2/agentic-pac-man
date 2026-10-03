@@ -78,6 +78,21 @@ DEFAULT_MODEL = default_model()
 #: 19 GB. For a stateless rung the prompt is ~1.3k tokens and nothing needs more;
 #: the window only becomes an experimental variable with `llm-st` (section 9.4.1).
 DEFAULT_NUM_CTX = 8192
+_NUM_CTX_ENV = "PACMAN_LLM_NUM_CTX"
+
+
+def default_num_ctx() -> int:
+    """Context window, pinned rather than inherited.
+
+    **It bounds prompt plus generation together**, which is the trap: with the
+    board prompt at ~3,100 tokens and the payload at ~310, a window of 8,192 leaves
+    under 4,800 for thinking. `qwen3.6:35b-a3b` wants ~2,000 on a real board and
+    came back *empty* at 8,192/2,000 - its reasoning cut off at 1,330 tokens - then
+    answered correctly at 16,384/6,000. Raising the reply cap alone does not help if
+    the window cannot hold the result.
+    """
+    raw = os.getenv(_NUM_CTX_ENV)
+    return int(raw) if raw and raw.isdigit() else DEFAULT_NUM_CTX
 
 #: Zero, so the same state gives the same answer. The eval's "a seed is a sample"
 #: property is already weakened by realtime emulation; sampling on top of that
@@ -100,12 +115,48 @@ MAX_REPLY_TOKENS = 8
 #: Enough room for a reasoning model to finish thinking and still emit an answer.
 #: A ceiling, not a target - a direct model stops at EOS after one word and pays
 #: nothing for the headroom. Applied automatically when the model reasons.
-REASONING_REPLY_TOKENS = 400
+#:
+#: **How much room is a property of the model, not a constant.** 400 was not enough
+#: for `qwen3.6:35b-a3b`, which returned 18 of 20 replies *empty* at that cap and
+#: all 20 correctly at 2,000; its median was 716 tokens of thinking, and
+#: `gpt-oss:120b` used 505. 2,000 leaves headroom above both. Too small does not
+#: make a reasoning model fast - it makes it fail silently, because the budget goes
+#: on hidden thinking and the visible answer never arrives.
+#:
+#: ``PACMAN_LLM_REPLY_TOKENS`` overrides it.
+REASONING_REPLY_TOKENS = 2000
+_TOKENS_ENV = "PACMAN_LLM_REPLY_TOKENS"
 
-#: Passed to ChatOllama for every model, including ones that cannot reason. Models
-#: with a thinking mode cost 180x to 1500x more for an identical answer, and under
-#: realtime that is not slowness but unplayability.
+
+def default_reply_tokens() -> int:
+    raw = os.getenv(_TOKENS_ENV)
+    return int(raw) if raw and raw.isdigit() else REASONING_REPLY_TOKENS
+
+#: Default for whether the model may think before answering. False because under
+#: ``mechanism=realtime`` reasoning is not slowness but unplayability: a model that
+#: deliberates takes 11-26 s a decision, which is 67-157 tiles of travel with no
+#: input applied.
+#:
+#: **But it is what makes the board legible for some models.** `qwen3.6:35b-a3b`
+#: scores 65% on the board probe with reasoning off and 100% with it on - same
+#: weights, same board (AGENT-LADDER.md section 9.2). So this is a parameter, not a
+#: constant: under a lockstep mechanism, where emulated time does not pass while the
+#: model thinks, reasoning costs wall clock and nothing else.
+#:
+#: ``PACMAN_LLM_REASONING`` overrides it - "1"/"true"/"on" to enable, or a provider
+#: value like "low"/"medium"/"high" for a model that grades its effort.
 REASONING = False
+_REASONING_ENV = "PACMAN_LLM_REASONING"
+_GRADED = ("low", "medium", "high")
+
+
+def default_reasoning() -> bool | str:
+    raw = (os.getenv(_REASONING_ENV) or "").strip().lower()
+    if not raw:
+        return REASONING
+    if raw in _GRADED:
+        return raw
+    return raw in ("1", "true", "yes", "on")
 
 #: What the model is shown, decision-relevant fields first. Measured at ~45 tokens
 #: against ~152 for the fuller view this replaced, which cut the per-decision
@@ -323,7 +374,7 @@ class LlmStatelessAgent:
         self,
         seed: int = 1337,
         model: str | None = None,
-        num_ctx: int = DEFAULT_NUM_CTX,
+        num_ctx: int | None = None,
         temperature: float = DEFAULT_TEMPERATURE,
         base_url: str | None = None,
         chat=None,
@@ -331,9 +382,11 @@ class LlmStatelessAgent:
         prompt_file: Path = MECHANICS_PROMPT,
         name: str = "llm-stateless",
         send_board: bool = False,
+        reasoning: bool | str | None = None,
     ) -> None:
         self.name = name
         model = model or default_model()
+        num_ctx = default_num_ctx() if num_ctx is None else num_ctx
         #: Whether to append :func:`board_render`. Off for the rungs whose prompts
         #: do not document it - an undocumented board is measurably worse than none,
         #: because the model reads it and cannot interpret it.
@@ -361,8 +414,14 @@ class LlmStatelessAgent:
         #: that is not pulled. Surfaced to the runner, counted here.
         self.errors = 0
 
+        #: Whether this agent lets the model think. Recorded so a game summary says
+        #: which configuration produced it - the same model scores 65% or 100% on
+        #: the board depending only on this.
+        self.reasoning = default_reasoning() if reasoning is None else reasoning
+        self.reply_tokens = self._reply_budget(self.reasoning)
+        self.num_ctx = num_ctx
         self._chat = chat if chat is not None else self._build_chat(
-            model, num_ctx, temperature, base_url
+            model, num_ctx, temperature, base_url, self.reasoning
         )
 
     @staticmethod
@@ -372,10 +431,11 @@ class LlmStatelessAgent:
         A reasoning model needs room for thinking it does not show; starve it and
         the visible answer never arrives. See :data:`MAX_REPLY_TOKENS`.
         """
-        return MAX_REPLY_TOKENS if reasoning is False else REASONING_REPLY_TOKENS
+        return MAX_REPLY_TOKENS if reasoning is False else default_reply_tokens()
 
     @staticmethod
-    def _build_chat(model: str, num_ctx: int, temperature: float, base_url):
+    def _build_chat(model: str, num_ctx: int, temperature: float, base_url,
+                    reasoning=None):
         """Imported lazily so the rest of the ladder needs no LangChain installed.
 
         ``ChatOllama`` is what ``init_chat_model("ollama:...")`` resolves to; it is
@@ -385,12 +445,14 @@ class LlmStatelessAgent:
         """
         from langchain_ollama import ChatOllama
 
+        if reasoning is None:
+            reasoning = default_reasoning()
         kwargs = dict(
             model=model,
             temperature=temperature,
             num_ctx=num_ctx,
-            num_predict=LlmStatelessAgent._reply_budget(REASONING),
-            reasoning=REASONING,
+            num_predict=LlmStatelessAgent._reply_budget(reasoning),
+            reasoning=reasoning,
         )
         if base_url:
             kwargs["base_url"] = base_url
@@ -435,7 +497,7 @@ class LlmStatelessAgent:
             # content. Say so, rather than reporting "unparseable reply ''" and
             # leaving the real cause - a token cap - to be guessed at.
             self.empty_replies += 1
-            budget = LlmStatelessAgent._reply_budget(REASONING)
+            budget = self.reply_tokens
             return (
                 f"empty reply from {self.model} (num_predict={budget}); a reasoning "
                 f"model needs more room than a direct one"
