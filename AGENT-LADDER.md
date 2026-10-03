@@ -658,18 +658,80 @@ scalar, and no spatial dot information whatever (§9.2, `MODEL_FIELDS` — the d
 costs ~715 tokens, more than everything else combined). So on every decision where no
 ghost is near, the model is choosing blind and falls back to its prior.
 
-This is the reason the strategy prompt's dot advice changes nothing: "head where the
-dots are" is unactionable when the model is never told where they are. And it bounds
-what prompt work can achieve — `dot-seeker` scores 3,401 (lockstep) entirely on
-breadth-first search to the nearest dot, and **that strategy cannot be written into a
-prompt, because it is a property of data the prompt has no access to.** Prompting can
-convey judgement; it cannot convey the board.
+This is the reason the strategy prompt's dot advice changed nothing *at the time*:
+"head where the dots are" is unactionable when the model is never told where they are.
+
+> [!WARNING]
+> **The conclusion originally drawn here was wrong, and the overreach is instructive.**
+> This section went on to claim that dot-seeking "cannot be written into a prompt,
+> because it is a property of data the prompt has no access to — prompting can convey
+> judgement; it cannot convey the board."
+>
+> Both halves are false. The board *can* be conveyed: the whole 28x32 grid renders as
+> ASCII in ~265 tokens, which is **cheaper** than the 573 tokens the same dots cost as
+> JSON coordinate pairs — the encoding I had priced and then treated as the only one.
+> And a model *can* act on it: `qwen3.6:35b-a3b` with reasoning enabled chose the
+> dot-rich direction on **20 of 20** paired trials (§9.2 below).
+>
+> The error was generalising from one model. `qwen3-coder:30b` has no thinking mode at
+> all, so "the model cannot use a board" was only ever tested on a model that cannot
+> deliberate — and then restated as a limit on prompting itself.
 
 The next lever is therefore the payload again, not the prompt: a compact per-direction
 summary — the distance to the nearest uneaten dot for each legal move, four small
 numbers — would be the first information the model could actually act on away from the
 ghosts. That does cross the "nothing derived" line §9.2 set, but that line existed to
 keep this A/B clean, and the A/B has now been run.
+
+#### The model sweep: board comprehension and real-time latency are mutually exclusive
+
+Five configurations across four local models, with the **representation held fixed** -
+same board, same prompt, same payload - so a difference is a difference in the model.
+Paired probe: every position asked twice, dots left then dots right, so a model that
+ignores the board and answers constantly scores exactly 50% by construction.
+
+| config | reads the board | p50 | frames lost | tiles of slip |
+|---|---|---|---|---|
+| `qwen3-coder:30b` direct | 55% | 191 ms | 11 | 1 |
+| `qwen3.6:35b-a3b` direct | 65% | 511 ms | 31 | 3 |
+| `qwen3.6:35b-a3b` **reasoning** | **100%** | 11,119 ms | 667 | **67** |
+| `gpt-oss:120b` **reasoning low** | **100%** | 11,180 ms | 671 | **68** |
+| `muse-glimmer:30b` direct | **100%** *(17/17 answered, 3 empty)* | 25,842 ms | 1,551 | **157** |
+
+**The board is readable.** Three of five configurations chose the dot-rich direction
+*perfectly* - `LRLRLRLRLRLRLRLRLRLR`, matching the alternation at every position. The
+ASCII render is a working representation and the earlier conclusion that it was not was
+drawn from a single model that cannot deliberate at all.
+
+**And the separation is total.** Every configuration that reads the board takes **over
+11 seconds**; both that fail answer in **under a second**. There is no overlap. The
+maze is 28 tiles wide, so 67 tiles of slip is Pac-Man crossing it twice over before his
+instruction lands, and 157 tiles is most of a life. None of the three competent
+configurations can play at human speed; the two that can play cannot see.
+
+Two sub-results worth separating, because each kills an explanation of mine:
+
+- **Reasoning flips it within one model.** `qwen3.6:35b-a3b` scores 65% with reasoning
+  off and 100% with it on - same weights, same board. So for that model deliberation is
+  what makes the grid legible.
+- **But deliberation is not required.** `muse-glimmer:30b` reads it perfectly with
+  reasoning *off* and a median of **one** output token - no visible working at all. So
+  "the board needs step-by-step counting" was also wrong. Board comprehension is a
+  capability some models simply have; `qwen3-coder:30b` does not have it, and no budget
+  conjures it.
+
+What the probe does **not** establish: it is synthetic (dots entirely on one side of a
+corridor, a starker contrast than any real junction), n=20, and it tests one competence
+- choosing the dot-rich direction - not play. A model could read the board and still
+play badly, and the three competent configurations are too slow to find out under
+`realtime`.
+
+So for `llm-stateless` as specified - full board, real time, human speed - the answer
+on these four models is **no**, and the reason is latency rather than comprehension.
+That is the data point, not a problem to engineer around: making the task easier by
+pre-digesting the board into derived features would answer a different question and
+would have hidden this result entirely, since the fast model that fails the probe would
+have started succeeding for reasons that have nothing to do with reading a board.
 
 #### Inspecting what the model actually receives
 
