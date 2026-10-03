@@ -96,7 +96,7 @@ def _register_builtins() -> None:
     from .dot_seeker import DotSeekerAgent
     from .ghost_aware import GhostAwareAgent
     from .ghost_aware_frightened import GhostAwareFrightenedAgent
-    from .llm_stateless import LlmStatelessAgent
+    from .llm_stateless import STRATEGY_PROMPT, LlmStatelessAgent
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
@@ -254,6 +254,26 @@ def _register_builtins() -> None:
             strict_moves=False,
         ),
         lambda seed: LlmStatelessAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="llm-stateless-strategy",
+            tier=5,
+            summary=(
+                "llm-stateless with Pac-Man strategy appended to the prompt - "
+                "ghost avoidance, hunting while blue, disengaging on the flash. "
+                "The A/B against llm-stateless asks whether a model derives "
+                "strategy from the rules or has to be told."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: LlmStatelessAgent(
+            seed=seed,
+            prompt_file=STRATEGY_PROMPT,
+            name="llm-stateless-strategy",
+        ),
     )
     register(
         AgentSpec(

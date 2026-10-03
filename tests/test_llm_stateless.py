@@ -17,7 +17,9 @@ from agentic_pac_man.agents.base import Instruction, Trigger
 from agentic_pac_man.agents.llm_stateless import (
     FLIP_COLUMN,
     MAX_REPLY_TOKENS,
+    MECHANICS_PROMPT,
     MODEL_FIELDS,
+    STRATEGY_PROMPT,
     LlmStatelessAgent,
     flip_tile,
     load_prompt,
@@ -150,7 +152,7 @@ def test_a_ghost_at_a_larger_shown_column_is_really_to_the_right():
     view = make_view(tile=pac, ghosts=(("blinky", right_of_pac, True),))
 
     shown = model_view(view)
-    assert shown["ghosts"][0]["tile"][0] > shown["tile"][0]
+    assert shown["ghosts"][0][0] > shown["tile"][0]
 
 
 # -- the payload --------------------------------------------------------------
@@ -163,26 +165,56 @@ def test_model_view_omits_the_dot_set_but_keeps_the_count():
     assert shown["dots_left"] == 200
 
 
-def test_model_view_omits_pixel():
-    assert "pixel" not in model_view(make_view())
+@pytest.mark.parametrize(
+    "field",
+    # Constant at every call site, or unactionable. See MODEL_FIELDS for why each
+    # one went; the point of the test is that none of them creep back in, because
+    # every token in this payload costs game time.
+    ["pixel", "frame", "in_play", "at_decision_point", "mode",
+     "open_directions", "score", "fruit", "legal_moves"],
+)
+def test_model_view_omits_what_was_deliberately_cut(field):
+    assert field not in model_view(make_view())
 
 
-def test_model_view_fields_are_a_subset_of_the_declared_order():
-    shown = model_view(make_view())
-    assert list(shown) == [f for f in MODEL_FIELDS if f in shown]
+def test_model_view_is_exactly_the_declared_fields_in_order():
+    assert list(model_view(make_view())) == list(MODEL_FIELDS)
+
+
+def test_the_payload_stays_small():
+    """~43 tokens. Latency is missed turns, so this is a play-quality budget.
+
+    Generous bound: the measured payload is ~150 chars and the fuller view it
+    replaced was ~531, which cost 37 ms more per decision.
+    """
+    payload = json.dumps(model_view(make_view()), separators=(",", ":"))
+    assert len(payload) < 300, payload
 
 
 def test_model_view_flips_pacman_and_every_ghost():
     view = make_view(tile=(9, 24), ghosts=(("blinky", (14, 12), True),))
     shown = model_view(view)
     assert shown["tile"] == [27 - 9, 24]
-    assert shown["ghosts"][0]["tile"] == [27 - 14, 12]
+    assert shown["ghosts"] == [[27 - 14, 12]]
 
 
-def test_model_view_handles_a_ghost_with_no_tile():
+def test_ghosts_are_bare_tiles_with_no_names_or_flags():
+    shown = model_view(make_view(ghosts=(("blinky", (14, 12), True),)))
+    assert shown["ghosts"] == [[13, 12]]
+
+
+def test_housed_ghosts_are_omitted_rather_than_flagged():
+    """A ghost in the house cannot reach Pac-Man, so it is not a coordinate the
+    model should have to learn to ignore."""
+    house = (14, 15)
+    assert not maze.is_open(*house), "the house should read as wall"
+    view = make_view(ghosts=(("blinky", (14, 12), True), ("pinky", house, False)))
+    assert model_view(view)["ghosts"] == [[27 - 14, 12]]
+
+
+def test_model_view_drops_a_ghost_with_no_tile():
     view = make_view(ghosts=(("blinky", None, False),))
-    shown = model_view(view)
-    assert shown["ghosts"][0]["tile"] is None
+    assert model_view(view)["ghosts"] == []
 
 
 def test_payload_sent_is_compact_json_of_the_model_view():
@@ -331,6 +363,28 @@ def test_the_shipped_prompt_declares_the_screen_aligned_frame():
     assert "top left" in text
 
 
+def test_the_shipped_prompt_example_matches_the_payload_exactly():
+    """The prompt documents the schema; `model_view` produces it.
+
+    They are two halves of one contract and nothing fails if they drift - the
+    model is simply handed keys it was never told about, and quietly decides
+    worse. So the example in the prompt is parsed and compared field for field.
+    """
+    import re
+
+    match = re.search(r"```json\n(.*?)\n```", load_prompt(), re.S)
+    assert match, "the prompt should carry a JSON example of the state"
+    assert list(json.loads(match.group(1))) == list(MODEL_FIELDS)
+
+
+def test_the_shipped_prompt_does_not_mention_cut_fields():
+    """A leftover mention would describe a field the model never receives."""
+    text = load_prompt()
+    for stale in ("legal_moves", "open_directions", "frightened_flashing",
+                  "at_decision_point", "in_play"):
+        assert stale not in text, f"prompt still documents {stale}"
+
+
 def test_the_shipped_prompt_names_every_instruction():
     text = load_prompt()
     for instruction in Instruction:
@@ -373,3 +427,97 @@ def test_planned_memory_rungs_are_visible_but_not_runnable():
 
 def test_reply_token_cap_leaves_room_for_one_word():
     assert MAX_REPLY_TOKENS >= 2
+
+
+# -- the strategy variant -----------------------------------------------------
+
+
+def test_strategy_prompt_starts_with_the_mechanics_prompt_verbatim():
+    """"Same content, plus strategy" is the contract, so it is asserted.
+
+    If the mechanics prompt is edited and this fails, the fix is to propagate the
+    edit - not to relax the test. The two prompts are only a clean A/B while
+    everything except the strategy section is identical; any other difference makes
+    the comparison measure two things at once.
+    """
+    base = MECHANICS_PROMPT.read_text(encoding="utf-8").rstrip("\n")
+    assert STRATEGY_PROMPT.read_text(encoding="utf-8").startswith(base)
+
+
+def test_strategy_prompt_actually_adds_strategy():
+    extra = STRATEGY_PROMPT.read_text(encoding="utf-8")[
+        len(MECHANICS_PROMPT.read_text(encoding="utf-8").rstrip("\n")):
+    ]
+    assert len(extra) > 1500, "the appended section looks truncated"
+    lowered = extra.lower()
+    for topic in ("ghost", "energizer", "flashing", "tunnel", "dots_left"):
+        assert topic in lowered, f"strategy says nothing about {topic}"
+
+
+def test_mechanics_prompt_stays_free_of_strategy():
+    """The baseline has to remain mechanics-only or the A/B collapses."""
+    text = MECHANICS_PROMPT.read_text(encoding="utf-8").lower()
+    for leaked in ("how to play well", "prefer the direction", "escape route"):
+        assert leaked not in text, f"strategy leaked into the baseline: {leaked!r}"
+
+
+def test_energizer_coordinates_in_the_strategy_prompt_are_in_the_shown_frame():
+    """The prompt names energizer tiles, and the model sees flipped columns.
+
+    These happen to be symmetric about the column axis, so the raw set and the
+    flipped set are identical and the prompt is right in either frame. That is a
+    coincidence of this maze, not a guarantee - so if the tiles ever change, this
+    fails rather than the prompt quietly lying to the model about where they are.
+    """
+    raw = set(maze.ENERGIZER_TILES)
+    flipped = {tuple(flip_tile(t)) for t in raw}
+    assert raw == flipped
+
+    text = STRATEGY_PROMPT.read_text(encoding="utf-8")
+    for col, row in sorted(flipped):
+        assert f"[{col}, {row}]" in text, f"energizer [{col}, {row}] not named"
+
+
+def test_strategy_prompt_names_the_real_tunnel_row():
+    assert f"row {maze.TUNNEL_ROW}" in STRATEGY_PROMPT.read_text(encoding="utf-8")
+
+
+def test_strategy_variant_is_registered_and_runnable():
+    spec = registry.get("llm-stateless-strategy")
+    assert spec.runnable
+    assert spec.trigger is Trigger.DECISION_POINT
+    assert spec.requires == registry.get("llm-stateless").requires
+
+
+def test_strategy_variant_loads_the_longer_prompt(monkeypatch):
+    monkeypatch.setattr(
+        LlmStatelessAgent, "_build_chat",
+        staticmethod(lambda *a, **k: StubChat(["DOWN"])),
+    )
+    plain = registry.create("llm-stateless", seed=1)
+    fancy = registry.create("llm-stateless-strategy", seed=1)
+    assert fancy.name == "llm-stateless-strategy"
+    assert len(fancy.system_prompt) > len(plain.system_prompt)
+    assert fancy.system_prompt.startswith(plain.system_prompt.rstrip("\n"))
+
+
+def test_the_two_variants_differ_only_in_the_prompt(monkeypatch):
+    """Same payload, same model, same options - one variable."""
+    monkeypatch.setattr(
+        LlmStatelessAgent, "_build_chat",
+        staticmethod(lambda *a, **k: StubChat(["DOWN"])),
+    )
+    plain = registry.create("llm-stateless", seed=1)
+    fancy = registry.create("llm-stateless-strategy", seed=1)
+    view = make_view()
+    plain.decide(view)
+    fancy.decide(view)
+    assert plain._chat.calls[0][1] == fancy._chat.calls[0][1]
+
+
+def test_prompt_path_env_override_wins(monkeypatch, tmp_path):
+    custom = tmp_path / "other.md"
+    custom.write_text("x" * 50, encoding="utf-8")
+    monkeypatch.setenv("PACMAN_LLM_PROMPT", str(custom))
+    assert prompt_path() == custom
+    assert prompt_path(STRATEGY_PROMPT) == custom

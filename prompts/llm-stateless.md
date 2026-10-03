@@ -11,7 +11,7 @@ no quotes, no reasoning.
 - `HOLD` — keep holding whatever direction is already held
 - `RELEASE` — let go of all directions (Pac-Man coasts to a stop at the next wall)
 
-Prefer a direction listed in `legal_moves`. Any other answer is recorded as a mistake.
+Choose a direction listed in `legal`. Any other answer is recorded as a mistake.
 
 # How the game works
 
@@ -26,14 +26,14 @@ positions.
 ghost edible for a few seconds. Two flags tell you exactly which of three situations
 you are in, and they mean opposite things:
 
-| `frightened` | `frightened_flashing` | what the ghosts are | what that means for you |
+| `frightened` | `flashing` | what the ghosts are | what that means for you |
 |---|---|---|---|
 | `false` | `false` | **lethal** | touching one costs a life — stay away |
 | `true` | `false` | **edible**, solidly blue | touching one scores 200–1600 — worth going after |
 | `true` | `true` | **edible but about to stop being** | the white flash is your warning — break off and get clear |
 
 So `frightened: true` reverses the usual rule: a ghost stops being a danger and becomes
-the most valuable thing on the board. But the moment `frightened_flashing` turns true
+the most valuable thing on the board. But the moment `flashing` turns true
 the window is nearly over, and a ghost you are still chasing when it ends will kill you.
 Treat flashing ghosts as lethal again.
 
@@ -69,25 +69,29 @@ slow good one, every time.
 JSON, like this:
 
 ```json
-{"frame":1114,"heading":"RIGHT","in_play":true,"at_decision_point":true,
- "legal_moves":["DOWN","RIGHT"],"open_directions":["DOWN","LEFT","RIGHT"],
- "tile":[18,24],"score":50,"lives":3,"level":1,"mode":"playing",
- "fruit":{"name":"cherry","points":100},
- "frightened":false,"frightened_flashing":false,
- "ghosts":[{"name":"blinky","tile":[13,12],"on_playfield":true},
-           {"name":"pinky","tile":[13,15],"on_playfield":false}]}
+{"tile":[18,24],"heading":"RIGHT","legal":["DOWN","RIGHT"],
+ "ghosts":[[13,12],[11,18]],"frightened":false,"flashing":false,
+ "dots_left":198,"level":1,"lives":3}
 ```
 
 - `tile` — Pac-Man's position as `[column, row]`
 - `heading` — the direction currently held, or `NONE`
-- `legal_moves` — directions you should choose from here. Reversing the way you came is
-  left out unless it is the only way out, so this is usually shorter than
-  `open_directions`
-- `open_directions` — every direction that is not a wall, reversals included
-- `ghosts` — each ghost's `[column, row]`. `on_playfield` is false while a ghost is
-  inside its house in the middle and cannot reach you yet
-- `dots_left` — dots remaining on the level, when provided
-- `level` — 1 is the first level. Ghosts get faster as this rises
+- `legal` — the directions to choose from here. **Choose one of these.** Reversing the
+  way you came is left out unless it is the only way out, so this list is often shorter
+  than the number of openings you can see
+- `ghosts` — the positions of the ghosts that can reach you, as `[column, row]` pairs
+  and nothing else. **Ghosts shut in the house in the middle are not listed at all**, so
+  everything in this list is live: a threat normally, food while `frightened` is true.
+  An empty list means nothing can reach you right now
+- `frightened` / `flashing` — the two flags from the table above
+- `dots_left` — dots remaining on this level
+- `level` — 1 is the first level. Ghosts get faster as this rises, and the frightened
+  window gets shorter
+- `lives` — lives left, this one included
+
+Nothing else is sent. There is no score, no frame counter, no ghost names, and no
+sub-tile position: none of it changes which way you should go, and leaving it out is
+what keeps the answer quick.
 
 # The grid
 

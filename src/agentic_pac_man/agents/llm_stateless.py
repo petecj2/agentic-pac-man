@@ -81,15 +81,38 @@ MAX_REPLY_TOKENS = 8
 #: realtime that is not slowness but unplayability.
 REASONING = False
 
-#: Fields the model is shown, in the order the prompt documents them. The dot
-#: *set* is deliberately absent: 240 coordinate pairs cost ~715 tokens against the
-#: ~171 of everything else put together, and ``dots_left`` carries what a decision
-#: needs. ``pixel`` is absent because sub-tile position is noise at this cadence.
+#: What the model is shown, decision-relevant fields first. Measured at ~45 tokens
+#: against ~152 for the fuller view this replaced, which cut the per-decision
+#: latency from 121 ms to 84 ms - and latency is missed turns, so the payload is a
+#: play-quality knob and not merely a cost one.
+#:
+#: The marginal cost is ~0.33 ms per token above a ~49 ms floor of request overhead
+#: and generation, so trimming further could win at most ~15 ms. This is close to
+#: the useful limit.
+#:
+#: **Only two kinds of field were removed: ones constant at every call site, and
+#: ones the model cannot act on.** Nothing derived was added. Keeping that line
+#: matters, because adding hints - distances, danger scores - would improve play for
+#: a different reason and confound "faster" with "better informed", which is a
+#: separate experiment.
+#:
+#: Removed as constant here: ``in_play`` and ``mode`` (the guard in
+#: :meth:`LlmStatelessAgent.decide` means play is always in progress),
+#: ``at_decision_point`` (the DECISION_POINT trigger means it is always true) and
+#: ``frame`` (a counter means nothing to an agent with no memory).
+#:
+#: Removed as unactionable: ``score`` and ``pixel``; ``open_directions``, which adds
+#: only "you could reverse" over ``legal`` and the prompt already explains why
+#: reversal is withheld; ghost ``name``, since the model is told nothing about
+#: per-ghost behaviour it could use; and the ``fruit`` object, which is derived
+#: purely from ``level`` - ``GameView.fruit`` notes Pac-Man keeps no current-fruit
+#: byte - so ``level`` carries it losslessly and more cheaply.
+#:
+#: The dot *set* was never included: 240 coordinate pairs cost ~715 tokens, more
+#: than everything else combined, and ``dots_left`` carries what a decision needs.
 MODEL_FIELDS = (
-    "frame", "heading", "in_play", "at_decision_point",
-    "legal_moves", "open_directions", "tile",
-    "score", "lives", "level", "mode", "fruit",
-    "frightened", "frightened_flashing", "ghosts", "dots_left",
+    "tile", "heading", "legal", "ghosts",
+    "frightened", "flashing", "dots_left", "level", "lives",
 )
 
 #: Matches the first instruction word anywhere in a reply, so "DOWN." and
@@ -102,21 +125,36 @@ _WORD = re.compile(
 
 #: Overridable so an installed copy, or a test, can point elsewhere.
 _PROMPT_ENV = "PACMAN_LLM_PROMPT"
-_PROMPT_DEFAULT = Path(__file__).resolve().parents[3] / "prompts" / "llm-stateless.md"
+_PROMPTS = Path(__file__).resolve().parents[3] / "prompts"
+
+#: Mechanics only - what the game is and how it responds, then it stops.
+MECHANICS_PROMPT = _PROMPTS / "llm-stateless.md"
+
+#: The same file with strategy appended: ghost avoidance, hunting while blue,
+#: disengaging on the flash, heading where the dots are. Deliberately a *second*
+#: prompt rather than an edit to the first, so the pair is an A/B: does a model
+#: derive Pac-Man strategy from the rules, or does it have to be told?
+#:
+#: Nearly free, which is what makes the experiment cheap. The system prompt is
+#: identical on every call and so is a prefix-cache hit - measured at ~8 ms against
+#: the ~109 ms a decision costs - so tripling its length barely touches latency.
+#: Only the state payload is re-evaluated each time (see :data:`MODEL_FIELDS`).
+STRATEGY_PROMPT = _PROMPTS / "llm-stateless-strategy.md"
 
 
-def prompt_path() -> Path:
+def prompt_path(default: Path = MECHANICS_PROMPT) -> Path:
+    """``default``, unless ``PACMAN_LLM_PROMPT`` overrides it."""
     override = os.getenv(_PROMPT_ENV)
-    return Path(override) if override else _PROMPT_DEFAULT
+    return Path(override) if override else default
 
 
-def load_prompt() -> str:
+def load_prompt(default: Path = MECHANICS_PROMPT) -> str:
     """The whole file, verbatim.
 
     Loud on failure on purpose: a missing prompt silently replaced by a default
     would be a policy change nobody could see in a diff.
     """
-    path = prompt_path()
+    path = prompt_path(default)
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -138,30 +176,29 @@ def flip_tile(tile: tuple[int, int] | None) -> list[int] | None:
 
 
 def model_view(view: GameView) -> dict:
-    """The JSON the model is shown: trimmed, flipped, and ordered like the prompt.
+    """The JSON the model is shown: flipped, lean, and ordered like the prompt.
 
-    Built from :meth:`GameView.to_dict` rather than from the dataclass so there is
-    one serialisation to keep correct, shared with out-of-process agents.
+    Read from the view directly rather than through :meth:`GameView.to_dict`, which
+    would serialise the 240-tile dot set on every decision only for this to discard
+    it. The keys here are the prompt's schema, so the two must change together -
+    :mod:`tests.test_llm_stateless` asserts the pairing.
+
+    Ghosts are **filtered to the playfield** rather than flagged. A ghost inside the
+    house cannot reach Pac-Man, so an ``on_playfield: false`` entry is a coordinate
+    the model must learn to ignore; omitting it is both cheaper and harder to
+    misread. The count of ghosts is not information a direction choice needs.
     """
-    full = view.to_dict()
-    out: dict = {}
-    for key in MODEL_FIELDS:
-        if key not in full:
-            continue
-        value = full[key]
-        if key == "tile":
-            value = flip_tile(view.tile)
-        elif key == "ghosts":
-            value = [
-                {
-                    "name": ghost["name"],
-                    "tile": flip_tile(tuple(ghost["tile"]) if ghost["tile"] else None),
-                    "on_playfield": ghost["on_playfield"],
-                }
-                for ghost in value
-            ]
-        out[key] = value
-    return out
+    return {
+        "tile": flip_tile(view.tile),
+        "heading": view.heading.value,
+        "legal": [d.value for d in view.legal_moves],
+        "ghosts": [flip_tile(g.tile) for g in view.ghosts if g.on_playfield],
+        "frightened": view.frightened,
+        "flashing": view.frightened_flashing,
+        "dots_left": view.dots_left,
+        "level": view.level,
+        "lives": view.lives,
+    }
 
 
 def parse_reply(text: str) -> Instruction | None:
@@ -189,12 +226,15 @@ class LlmStatelessAgent:
         base_url: str | None = None,
         chat=None,
         system_prompt: str | None = None,
+        prompt_file: Path = MECHANICS_PROMPT,
+        name: str = "llm-stateless",
     ) -> None:
-        self.name = "llm-stateless"
+        self.name = name
         self.seed = seed
         self.model = model
+        self.prompt_file = prompt_file
         self.system_prompt = (
-            system_prompt if system_prompt is not None else load_prompt()
+            system_prompt if system_prompt is not None else load_prompt(prompt_file)
         )
 
         #: Decisions the model was actually asked for.

@@ -603,13 +603,82 @@ frame where `LEFT` decreases the column, which is what the prompt declares. This
 first real consequence of the inversion outside `maze.py` and worth stating loudly,
 since nothing fails loudly if it is forgotten — play just gets quietly worse.
 
-#### The prompt states mechanics, not strategy
+#### Two prompts: mechanics, and mechanics plus strategy
 
-Deliberately. The prompt explains scoring, dying, the frightened states, the tunnel, the
-held-direction model and the cadence, and then stops. It does not say to seek dots, keep
-distance, or chase ghosts. If it did, `llm-stateless` would measure how well
-`ghost-aware` was transcribed into English rather than whether a model can play from a
-symbolic view, and beating `ghost-aware` (§9.7) would mean nothing.
+`prompts/llm-stateless.md` states the rules and stops — no "seek dots", no "keep your
+distance". `prompts/llm-stateless-strategy.md` is **the same file with a strategy
+section appended**, registered as `llm-stateless-strategy`: ghost avoidance by
+Manhattan distance, the tunnel as an escape route, energizers as a weapon rather than a
+snack, hunting while blue, disengaging on the flash, and not dithering. A test asserts
+the second file starts with the first verbatim, so the pair stays a clean A/B rather
+than drifting into two unrelated prompts.
+
+Keeping the mechanics-only version as the baseline is what makes the comparison worth
+anything: it asks **whether a model derives Pac-Man strategy from the rules, or has to
+be told**. Had strategy been in the prompt from the start, beating `ghost-aware` would
+only have shown that `ghost-aware` can be transcribed into English.
+
+The experiment is nearly free. The system prompt is identical on every call, so it is a
+prefix-cache hit: tripling it from ~1,450 to ~2,540 tokens cost **+7 ms** against a
+~109 ms decision. Only the state payload is re-evaluated per call.
+
+**On isolated probes, strategy clearly helps.** Forty two-way choices with one ghost on
+one side, where fleeing correctly is a 50% coin flip:
+
+| prompt | fled the ghost |
+|---|---|
+| mechanics | 62% |
+| strategy | **75%** |
+
+**In live play, it did not.** Three games each, against the four mechanics runs:
+
+| | mechanics | strategy |
+|---|---|---|
+| mean score | **752** | 667 |
+| scores | 920, 620, 790, 680 | 640, 700, 660 |
+| p50 latency | 109 ms | 117 ms |
+
+Both sit inside the noise — the same seed on the same code produced 920 and 620 — so
+the honest statement is that strategy did not measurably help, not that it hurt.
+
+#### Why strategy cannot close the gap: the payload has no dots in it
+
+Chasing the discrepancy turned up something more useful than the A/B. On neutral states
+with no ghosts at all, the model answers **`RIGHT` about 90% of the time**, and it is
+not list position — reordering `legal` does not move it:
+
+| `legal` order | answers | picked first |
+|---|---|---|
+| `["LEFT","RIGHT"]` | RIGHT 25/30 | 17% |
+| `["RIGHT","LEFT"]` | RIGHT 30/30 | 100% |
+
+That is an intrinsic preference for the token, and it only surfaces because **there is
+nothing in the state to break the tie with.** The payload carries `dots_left`, a single
+scalar, and no spatial dot information whatever (§9.2, `MODEL_FIELDS` — the dot set
+costs ~715 tokens, more than everything else combined). So on every decision where no
+ghost is near, the model is choosing blind and falls back to its prior.
+
+This is the reason the strategy prompt's dot advice changes nothing: "head where the
+dots are" is unactionable when the model is never told where they are. And it bounds
+what prompt work can achieve — `dot-seeker` scores 3,401 (lockstep) entirely on
+breadth-first search to the nearest dot, and **that strategy cannot be written into a
+prompt, because it is a property of data the prompt has no access to.** Prompting can
+convey judgement; it cannot convey the board.
+
+The next lever is therefore the payload again, not the prompt: a compact per-direction
+summary — the distance to the nearest uneaten dot for each legal move, four small
+numbers — would be the first information the model could actually act on away from the
+ghosts. That does cross the "nothing derived" line §9.2 set, but that line existed to
+keep this A/B clean, and the A/B has now been run.
+
+#### A dots data bug worth knowing about
+
+One segment in nine runs reported `dots_eaten = -176` with no score change and no death.
+Dots are never restored mid-level, so it is a misread, and it landed on **decision #0 of
+a new life** — the tilemap sampled while the playfield was being redrawn at the life
+start. Rare, but `dots_left` is a field the model is shown, so for that one decision it
+is told the level is far fuller than it is. The strategy prompt leans on `dots_left`,
+which makes it worth fixing before that advice is trusted.
 
 #### What a smoke test showed
 
