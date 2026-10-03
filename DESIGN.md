@@ -26,7 +26,7 @@ score.
   — never from pixels.
 - A random-at-intersections policy that plays complete games.
 - Every decision recorded with its outcome and the running score.
-- Unattended runs: N episodes, then a summary.
+- Unattended runs: N games, then a summary.
 
 ### Phase 2
 
@@ -35,7 +35,7 @@ the emulator bridge, the environment, or the recorder.
 
 ### Phase 3
 
-Use the recorded episodes as an eval set and as prompt/few-shot material.
+Use the recorded games as an eval set and as prompt/few-shot material.
 Compare policies on the same seeds.
 
 ### Explicit non-goals
@@ -53,7 +53,7 @@ Compare policies on the same seeds.
 | MAME control | Lua autoboot script ↔ Python over TCP | Only option that is frame-exact, reads RAM, injects input, *and* can stall emulation while a slow model thinks |
 | Game state source | Emulated RAM | Exact and cheap; pixels are lossy and slow |
 | Maze geometry | Hardcoded static grid | Pac-Man's maze is identical on every level; decoding video RAM buys nothing and costs real complexity |
-| Episode boundary | One full game: coin → game over, all 3 lives | Matches how the game is actually scored; death is a within-episode event |
+| Game boundary | One full game: coin → game over, all 3 lives | Matches how the game is actually scored; death is a within-game event |
 | Window | Always visible, normal speed | Watchability is worth more than throughput at this stage |
 | LangChain in Phase 1 | No | A uniform random choice wrapped in an agent framework is ceremony; the seam is designed in, the dependency is not |
 
@@ -125,7 +125,7 @@ agentic-pac-man/
 │   │   ├── random_agent.py     # Phase 1
 │   │   └── llm_agent.py        # Phase 2 stub
 │   ├── recording/
-│   │   ├── schema.py           # Decision, Outcome, LifeSummary, EpisodeRecord
+│   │   ├── schema.py           # Decision, Outcome, LifeSummary, GameRecord
 │   │   └── recorder.py         # JSONL writer + run summary
 │   └── cli.py
 ├── tools/
@@ -161,7 +161,7 @@ mame pacman \
 The window is always shown and the emulator runs at normal speed, per decision.
 `--speed` on the CLI passes through to MAME's `-speed` for the rare case you
 want to fast-forward a batch; sound is off by default because ten consecutive
-episodes of the Pac-Man siren is a lot. `-nvram_directory` and `-cfg_directory`
+games of the Pac-Man siren is a lot. `-nvram_directory` and `-cfg_directory`
 are redirected per run so high-score NVRAM and control remapping can't leak
 state between runs.
 
@@ -468,14 +468,14 @@ class RandomAgent:
 ```
 
 Uniform over legal moves, from a seeded `random.Random` so a run is exactly
-reproducible. The seed is recorded in the episode header.
+reproducible. The seed is recorded in the game header.
 
 No ghost awareness, no pellet seeking, no lookahead. The point is a correct,
 honest baseline and a working data pipeline — not a good score.
 
-### 6.1 Episode state machine
+### 6.1 Game state machine
 
-An episode is one full game, all three lives.
+A game is one full game, all three lives.
 
 ```
 attract ──coin──► ready ──► playing ──┬── dots_left == 0 ──► level_clear ──► ready
@@ -487,9 +487,9 @@ attract ──coin──► ready ──► playing ──┬── dots_left ==
 ```
 
 The environment drives the transitions by watching `mode` and `lives`. Death is
-a within-episode event: it closes the open decision record with
+a within-game event: it closes the open decision record with
 `end_reason: "died"`, closes the current life, and the game continues on the
-next life. Only `game_over` ends the episode.
+next life. Only `game_over` ends the game.
 
 Level clears are handled too. The random policy is very unlikely to clear
 level 1, but the path exists so a lucky run doesn't crash the harness.
@@ -505,13 +505,13 @@ not knowable at the moment the decision is made. The recorder therefore writes
 in two stages: **open** a decision record when the agent chooses, **close** it
 at the next terminating event (next decision point, death, level clear, or game
 over), then flush. At most one record is ever open; the writer flushes on close,
-so a crash loses one decision, not an episode.
+so a crash loses one decision, not a game.
 
 ### 7.2 Decision record
 
 ```json
 {
-  "episode": 3,
+  "game": 3,
   "life": 2,
   "decision": 47,
   "frame_start": 1423,
@@ -543,7 +543,7 @@ so a crash loses one decision, not an episode.
 the agent asked for something the geometry refused. That is a real signal and
 worth keeping rather than silently dropping.
 
-`stuck` covers a watchdog: if no decision resolves within N frames, the episode
+`stuck` covers a watchdog: if no decision resolves within N frames, the game
 is aborted and marked. It catches both bridge desyncs and genuine policy
 deadlock.
 
@@ -552,14 +552,14 @@ deadlock.
 ```
 runs/2026-10-02T14-52-11/
 ├── config.json           # resolved config, MAME version, ROM hash, seed
-├── episode_001.jsonl     # one decision per line, header line first
-├── episode_002.jsonl
+├── game_001.jsonl     # one decision per line, header line first
+├── game_002.jsonl
 └── summary.json
 ```
 
-`summary.json` carries, per episode and aggregated: final score, score per life,
+`summary.json` carries, per game and aggregated: final score, score per life,
 lives lost, levels reached, total decisions, frames survived, dots eaten,
-`turn_accepted` rate, and score distribution across episodes. That is the
+`turn_accepted` rate, and score distribution across games. That is the
 Phase 3 eval baseline, so it is written even if a run aborts partway.
 
 ---
@@ -590,18 +590,18 @@ assumption.
    the video-RAM tilemap rather than a work-RAM counter.
 5. ~~`maze.py` + tests.~~ Done; see §5.2. The grid is generated from video RAM
    rather than hand-written, and checked against the live game at runtime. The
-   tier-1 `random-intersection` policy — the one this document specifies — landed
+   `random-intersection` policy — the one this document specifies — landed
    with it and averages ~1940 points against the blind walk's ~713 over four
    seeds.
-6. ~~`Recorder` and the real episode state machine.~~ Done. Game mode is `0x4E00`
+6. ~~`Recorder` and the real game state machine.~~ Done. Game mode is `0x4E00`
    (1 attract / 2 credit / 3 playing) and the real lives counter is `0x4E14` - see
-   §5.4. Episodes now run coin-up to game over, death is a within-episode event,
+   §5.4. Games now run coin-up to game over, death is a within-game event,
    and every decision carries the outcome of its movement.
 
    **This fixed the measurements, not just the features.** The policies written so
    far finish in three to five thousand frames and the old budget was 8000, so every
-   previous episode spent its second half recording decisions against the
-   attract-mode demo. For tier 1 at seed 1337 that was 118 of 188 "decisions" - 63%
+   previous run spent its second half recording decisions against the
+   attract-mode demo. For `random-intersection` at seed 1337 that was 118 of 188 "decisions" - 63%
    - made against a demo no agent controls. Final scores were always right; the
    decision data was mostly fiction.
 
@@ -661,7 +661,7 @@ never correctness.
 ```
 pacman-agent doctor                 # prerequisites
 pacman-agent agents                 # the capability ladder
-pacman-agent play --agent random-intersection --episodes 3 --seed 1337
+pacman-agent play --agent random-intersection --games 3 --seed 1337
 pacman-agent probe --repeats 3      # identify RAM addresses by behaviour
 pacman-agent handshake              # bridge smoke test
 pacman-agent mock-handshake         # the same, with no emulator
@@ -703,14 +703,14 @@ policy should be allowed to be lazy — but the *protocol* is the enum.
 |---|---|---|
 | A | Six instructions live in two type channels | A plugin contract should not encode meaning in "returned `None`" |
 | B | No validation of agent output | Hand-written policies read `legal_moves` and are safe. A model will return a wall direction, or `"NORTH"`. Illegal-move *rate* is also a real quality metric |
-| C | No error isolation — `decide()` is unguarded | A model-backed agent raises routinely: timeouts, resets, parse failures. One exception currently kills the episode |
+| C | No error isolation — `decide()` is unguarded | A model-backed agent raises routinely: timeouts, resets, parse failures. One exception currently kills the game |
 | D | No timing | Latency is the number that decides whether a model is usable at all |
 | E | State is not serialisable (`frozenset`, no `to_dict`) | Any out-of-process agent needs a wire format; any model needs a text rendering |
 | F | Factories take only a seed | A model-backed agent needs model name, temperature, timeout, prompt variant |
 | G | `decide()` is called every frame — 8000 times for ~185 real decisions | Free in-process. But an expensive agent would have to implement decision-point detection *itself* purely to avoid being asked |
 | H | Capability gating is only partly enforced | `dots` is genuinely gated by `requires`; `score`, `lives` and `position` are populated regardless, which makes the declaration a lie |
 | I | No eval harness | Pluggable agents are only useful if you can tell which is better. Comparisons have so far been done by eye |
-| J | Episodes are fake; outcomes unrecorded | §7's substrate. Without it there is nothing to measure against |
+| J | Games are fake; outcomes unrecorded | §7's substrate. Without it there is nothing to measure against |
 
 ### 12.3 Order of work
 
@@ -721,7 +721,7 @@ seam. An `AgentRunner` sits between the loop and the policy and owns:
 - **coercion and validation** — `None`/`Direction`/`Instruction` all accepted; an
   illegal or unparseable reply is recorded as a violation rather than sent
 - **a failure policy** — `hold`, `random-legal`, or `abort`, with a consecutive
-  failure limit so a permanently broken agent ends the episode instead of
+  failure limit so a permanently broken agent ends the game instead of
   producing thousands of junk frames
 - **timing** — per-decision latency, with percentiles in the summary
 - **invocation triggers** — `every_frame` or `decision_point`
@@ -740,7 +740,7 @@ wrong, and the way it was wrong is worth keeping: holding a direction into a wal
 legitimate play, because Pac-Man buffers the desired heading and commits the turn the
 instant geometry allows. Pre-turning *is* holding into a wall.
 
-Refusing it silently removed the technique from the tier-0 baseline and improved its
+Refusing it silently removed the technique from the `random-walk` baseline and improved its
 score from 570 to 1120 — a control that got better because the harness started
 playing for it. Wall moves are now **counted but passed through**, and only refused
 when a spec sets `strict_moves`, which a policy that claims to read the maze opts

@@ -86,12 +86,12 @@ is how a corner gets taken cleanly. The runner therefore counts wall moves but p
 them through.
 
 Refusing them by default was a mistake worth recording: it silently removed
-pre-turning from the tier-0 baseline and *improved* its score from 570 to 1120, which
+pre-turning from the `random-walk` baseline and *improved* its score from 570 to 1120, which
 is the opposite of what a control should do.
 
 A policy that claims to read the maze can set `strict_moves=True` and have the runner
 correct it instead — for such an agent, choosing a wall at a junction is a genuine
-misread. Tier 1 opts in; tier 0 does not, and its wall-move rate (249 of 719 moves,
+misread. `random-intersection` opts in; `random-walk` does not, and its wall-move rate (249 of 719 moves,
 35%) is a useful measure of exactly how blind it is.
 
 ### What a policy is given
@@ -122,12 +122,12 @@ happens in the two dead ends, where refusing it would wedge Pac-Man against a wa
 ## 3. The ladder
 
 ```
-agent                tier  status        asked           requires
-random-walk           0    ready         every_frame     nothing
-random-intersection   1    ready         decision_point  maze, position
-dot-seeker            2    unavailable   decision_point  dots, maze, position
-ghost-aware           3    unavailable   decision_point  dots, ghosts, maze, position
-llm                   4    unavailable   decision_point  dots, ghosts, maze, mode, position, score
+agent                status        asked           requires
+random-walk          ready         every_frame     nothing
+random-intersection  ready         decision_point  maze, position
+dot-seeker           unavailable   decision_point  dots, maze, position
+ghost-aware          unavailable   decision_point  dots, ghosts, maze, position
+llm                  unavailable   decision_point  dots, ghosts, maze, mode, position, score
 ```
 
 Planned policies are registered too, with `planned=True` and no factory, so the
@@ -138,7 +138,7 @@ design document — and each build step has a concrete definition of done.
 
 Four seeds, 8000 frames each, `--max-frames 8000`:
 
-| | tier 0 `random-walk` | tier 1 `random-intersection` |
+| | `random-walk` | `random-intersection` |
 |---|---|---|
 | Sees | nothing | the maze |
 | Decides | every 10 frames | on arrival at a junction/corner/dead end, and whenever its heading is blocked |
@@ -148,12 +148,12 @@ Four seeds, 8000 frames each, `--max-frames 8000`:
 | Scores | 570, 860, 710 | 1530, 2080, 1670, 2490 |
 | **Mean** | **~713** | **~1940** |
 
-Tier 1 makes a quarter as many decisions and scores 2.7× as much, which is the point:
+`random-intersection` makes a quarter as many decisions and scores 2.7× as much, which is the point:
 its decisions are choices between real options.
 
 ---
 
-## 4. Tier 0 — `random-walk`
+## 4. `random-walk`
 
 Uniform random direction, re-rolled every 10 frames, avoiding immediate reversals.
 **Sees nothing at all** — no walls, dots or ghosts.
@@ -167,7 +167,7 @@ until a ghost arrives.
 reversing immediately undoes the previous decision, so a pure uniform walk spends most
 of its time oscillating in place rather than covering the maze.
 
-**Why it exists.** It is the control. Tier 1's ~1940 only means something against a
+**Why it exists.** It is the control. `random-intersection`'s score only means something against a
 baseline, and this is the cheapest honest one. It also shook out the decision-record
 format and proved end-to-end control before the maze existed.
 
@@ -175,7 +175,7 @@ Its records are not useful as training data — a blind re-roll is not a decisio
 
 ---
 
-## 5. Tier 1 — `random-intersection`
+## 5. `random-intersection`
 
 The policy [DESIGN.md](DESIGN.md) specifies: at genuine decision points, choose
 uniformly among legal moves. The first rung that knows the maze exists. Still blind to
@@ -208,7 +208,7 @@ between decisions.
 
 ## 6. Planned rungs
 
-### Tier 2 — `dot-seeker`
+### `dot-seeker`
 
 *Requires `dots`.* Greedy: at each decision point, head towards the nearest remaining
 dot by shortest path through the maze. Still ignores ghosts.
@@ -217,7 +217,7 @@ The capability is already available — dots are read from the tilemap — so th
 purely unwritten. It is the first rung where the policy has an objective rather than a
 distribution, and the first where the score should jump rather than drift.
 
-### Tier 3 — `ghost-aware`
+### `ghost-aware`
 
 *Requires `ghosts` (Phase 2).* Dot-seeking with a danger penalty: avoid moves that
 close distance on a chasing ghost, chase frightened ones after an energizer.
@@ -225,7 +225,7 @@ close distance on a chasing ghost, chase frightened ones after an energizer.
 Blocked on probing ghost positions and mode encoding, which is the same empirical
 exercise as step 4 applied to four more actors.
 
-### Tier 4 — `llm`
+### `llm`
 
 *Requires everything, including `mode`.* A LangChain agent over a local Ollama model,
 given a compact board view and the legal moves, asked for a direction.
@@ -255,7 +255,7 @@ uv run pacman-agent play --agent-cmd "node examples/random_agent.js"
 uv run pacman-agent play --agent-addr 127.0.0.1:8901
 ```
 
-Both examples in `examples/` are the tier-1 policy reimplemented externally. The
+Both examples in `examples/` are the `random-intersection` policy reimplemented externally. The
 Python one, given the same seed, produces **byte-identical results to the built-in**
 — 188 decisions, 1530 points — which is how the wire path was verified. The Node one
 scores differently only because `Math.random` is unseeded.
@@ -272,13 +272,13 @@ host  → agent  {"type":"state","view":{...}}
 agent → host   {"type":"instruction","value":"LEFT"}
    ... repeated ...
 
-host  → agent  {"type":"bye","reason":"episode complete"}
+host  → agent  {"type":"bye","reason":"game complete"}
 ```
 
 An agent may send `{"type":"log","level":"info","msg":"..."}` at any time; those are
-surfaced in the episode report. Sending diagnostics **in band** rather than on stdout
+surfaced in the game report. Sending diagnostics **in band** rather than on stdout
 is deliberate — an agent's own logging must not collide with the protocol, and its
-stdout is redirected to `runs/<id>/episode_NNN/agent.log` for exactly that reason.
+stdout is redirected to `runs/<id>/game_NNN/agent.log` for exactly that reason.
 
 ### The handshake is the gate
 
@@ -301,7 +301,7 @@ failures map onto what the runner already understands:
 |---|---|
 | unknown instruction name, or garbage | a recorded violation |
 | hangs | `--decide-timeout` (default 30s) → exception → failure policy |
-| dies mid-episode | exception, not a crash |
+| dies mid-game | exception, not a crash |
 
 The timeout is the one genuinely new risk: an in-process policy cannot hang
 indefinitely, and because **emulation is frozen while we wait**, a hang would stall
@@ -327,7 +327,7 @@ so the view is still being **changed freely rather than migrated**.
 register(
     AgentSpec(
         name="my-policy",
-        tier=2,
+        tier=2,   # ordering only; never displayed
         summary="What it sees and how it chooses.",
         requires=frozenset({Capability.POSITION, Capability.MAZE, Capability.DOTS}),
         trigger=Trigger.DECISION_POINT,   # expensive? declare this
@@ -339,8 +339,8 @@ register(
 
 3. `uv run pacman-agent play --agent my-policy`
 
-The factory matters: each episode gets a fresh agent with its own seed. A policy
-carrying state between episodes would quietly correlate runs that are supposed to be
+The factory matters: each game gets a fresh agent with its own seed. A policy
+carrying state between games would quietly correlate runs that are supposed to be
 independent.
 
 Declare `requires` honestly. It is what stops the policy running before the data it
@@ -350,7 +350,7 @@ blocking what.
 ### Conventions worth keeping
 
 - **Seeded RNG, stored on the agent.** Runs have to be replayable; the seed goes into
-  every episode record.
+  every game record.
 - **Return `Instruction.HOLD` liberally.** Better still, declare
   `Trigger.DECISION_POINT` and stop being asked at all.
 - **Do not validate your own output.** The runner records and, under
@@ -365,9 +365,9 @@ blocking what.
 
 ---
 
-## 9. Episode records
+## 9. Game records
 
-One JSON line per decision, in `runs/<id>/episode_NNN.jsonl`:
+One JSON line per decision, in `runs/<id>/game_NNN.jsonl`:
 
 ```json
 {"record": "decision", "decision": 3, "frame": 1114, "tile": [9, 24],
@@ -381,7 +381,7 @@ One JSON line per decision, in `runs/<id>/episode_NNN.jsonl`:
 re-roll. `latency_s`, `violation` and `substituted` come from the runner and are what
 will make a model-backed agent diagnosable.
 
-`summary.json` carries the aggregate per episode:
+`summary.json` carries the aggregate per game:
 
 ```json
 "runner": {"invocations": 188, "instructions": {"UP": 52, "DOWN": 34, ...},
@@ -394,5 +394,5 @@ will make a model-backed agent diagnosable.
 **Not yet recorded: the outcome of each movement.** DESIGN §7 specifies a two-stage
 record — open a decision, close it at the next terminating event with what happened
 (tiles travelled, dots eaten, score delta, died). That needs game-state decoding to
-know when a life ended, so it arrives with step 6, along with real episode boundaries:
-three lives, death as a within-episode event, score per life.
+know when a life ended, so it arrives with step 6, along with real game boundaries:
+three lives, death as a within-game event, score per life.

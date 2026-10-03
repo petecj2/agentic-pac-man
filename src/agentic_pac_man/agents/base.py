@@ -154,9 +154,10 @@ class Agent(Protocol):
 class AgentSpec:
     """Registry metadata for one policy.
 
-    ``tier`` is a rough ordering of sophistication, used only for display - it
-    makes the ladder from "sees nothing" to "reasons about the board" legible when
-    listing agents. ``requires`` is the part with teeth.
+    ``tier`` orders the listing from "sees nothing" to "reasons about the board".
+    It is never displayed - agents are identified by name, which is what anyone
+    actually types - but it keeps the ladder in a sensible order. ``requires`` is
+    the part with teeth.
     """
 
     name: str

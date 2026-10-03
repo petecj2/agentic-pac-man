@@ -5,7 +5,7 @@ An agent that plays Pac-Man on a local MAME install, driven by a local LLM.
 **Status:** build steps 1–5 done. The bridge drives real Pac-Man, the RAM map and
 maze are verified empirically, and two policies play — a blind random walk (~713
 points) and the maze-aware `random-intersection` policy (~1940). Next is step 6:
-the recorder and real episode boundaries, which needs game state decoded.
+the recorder and real game boundaries, which needs game state decoded.
 
 | Document | |
 |---|---|
@@ -104,7 +104,7 @@ uv run pacman-agent play --agent random-intersection --port 0 --max-frames 8000
 ```
 
 ```
-episode 1   agent=random-intersection seed=1337
+game 1   agent=random-intersection seed=1337
   frames     8000
   decisions  188
   score      1530
@@ -114,20 +114,20 @@ episode 1   agent=random-intersection seed=1337
   RAM moved  pac_x:2921, pac_y:1691, score0:159, score1:29, lives:18
 ```
 
-Flags: `--agent`, `--episodes N`, `--seed`, `--max-frames`, `--mechanism`, `--speed`,
+Flags: `--agent`, `--games N`, `--seed`, `--max-frames`, `--mechanism`, `--speed`,
 `--sound`, `--headless`.
 
-An episode is **one full game**: coin up, play every life, stop at game over. There
+A game is **one full game**: coin up, play every life, stop at game over. There
 is no frame budget — a Pac-Man game lasts as long as the player keeps lives, and a
 competent one runs to the level-256 kill screen. What is watched for instead is a
 game that has stopped *progressing* (no score, death, level change or movement for a
-minute). Each episode launches its own MAME so it starts from a clean machine.
+minute). Each game launches its own MAME so it starts from a clean machine.
 
 ### Choose an agent
 
 ```bash
 uv run pacman-agent agents
-uv run pacman-agent play --agent random-walk --episodes 3 --headless --speed 5
+uv run pacman-agent play --agent random-walk --games 3 --headless --speed 5
 ```
 
 Agents can also be **written in any language** and run out of process, speaking

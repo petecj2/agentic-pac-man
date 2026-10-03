@@ -1,10 +1,10 @@
-"""The episode state machine: one episode is one full game, all three lives.
+"""The game state machine: one game, from coin-up to game over.
 
 Build step 6. Everything here is driven by bytes verified in steps 4 and 6 -
 `mode`, `lives` and `level` - rather than by frame counts. That is the whole point:
 the previous version coined up at frame 700 and stopped at a frame budget of 8000,
 and because the policies written so far finish in three to five thousand frames,
-**every "episode" was partly attract-mode demo after the game had already ended.**
+**every run was partly attract-mode demo after the game had already ended.**
 Decisions were being recorded against Pac-Man's demo, which no agent controls.
 
 The asymmetry is the lesson. A weak agent ends early and the surplus budget becomes
@@ -22,11 +22,11 @@ The machine::
                                                                │ ▲
                                                         death  │ │ respawn
                                                                ▼ │
-                                                            (same episode)
+                                                            (same game)   
 
-Death is a *within-episode* event, as DESIGN section 6.1 specifies: it closes the
+Death is a *within-game* event, as DESIGN section 6.1 specifies: it closes the
 current life and the game continues on the next one. Only the mode leaving
-`playing` ends the episode.
+`playing` ends the game.
 
 **Lives are not monotone and do not always start at 3.** The starting count is the
 `Lives` DIP and Pac-Man awards a bonus life at the `Bonus Life` score threshold, so
@@ -35,10 +35,10 @@ than inferred from the value, the starting count is recorded rather than assumed
 and an increase is reported as :attr:`Signal.EXTRA_LIFE` instead of being treated
 as an anomaly.
 
-An episode is **not** bounded by a frame budget. A Pac-Man game lasts as long as
+A game is **not** bounded by a frame budget. A Pac-Man game lasts as long as
 the player keeps lives, and a competent one runs to the level-256 kill screen -
 hours of play. The watchdog therefore detects a game that has stopped *progressing*,
-not one that is merely long. The tier-0 and tier-1 policies here happen to finish in
+not one that is merely long. The policies written so far happen to finish in
 three to five thousand frames because they are bad at Pac-Man; that is a fact about
 them, not about the game.
 
@@ -59,7 +59,7 @@ from .state import GameView
 
 
 class Phase(StrEnum):
-    """Where the episode is. Distinct from :class:`GameMode`, which is the byte."""
+    """Where the game is. Distinct from :class:`GameMode`, which is the raw byte."""
 
     #: Power-on self-test; the mode byte is still junk.
     BOOT = "boot"
@@ -67,9 +67,9 @@ class Phase(StrEnum):
     #: A coin is in; waiting for start to take.
     CREDIT = "credit"
     PLAYING = "playing"
-    #: The game ended. The episode is complete.
+    #: The game ended.
     OVER = "over"
-    #: Something went wrong and the episode was abandoned.
+    #: Something went wrong and the game was abandoned.
     ABORTED = "aborted"
 
 
@@ -78,7 +78,7 @@ class Signal(StrEnum):
 
     INSERT_COIN = "insert_coin"
     PRESS_START = "press_start"
-    #: The first frame of play in this episode.
+    #: The first frame of play.
     PLAY_BEGAN = "play_began"
     #: Pac-Man lost a life. Carries the new life index.
     DIED = "died"
@@ -93,7 +93,7 @@ class Signal(StrEnum):
 
 @dataclass(slots=True)
 class LifeRecord:
-    """One life within an episode."""
+    """One life within a game."""
 
     index: int
     start_frame: int
@@ -117,7 +117,7 @@ class LifeRecord:
 
 
 @dataclass(slots=True)
-class EpisodeConfig:
+class GameConfig:
     #: Frames to wait before retrying a coin or start that did not take.
     retry_after: int = 180
     #: Give up coining or starting after this many attempts.
@@ -140,10 +140,10 @@ class EpisodeConfig:
 
 
 @dataclass(slots=True)
-class Episode:
+class Game:
     """Tracks one game, advanced once per frame with :meth:`observe`."""
 
-    config: EpisodeConfig = field(default_factory=EpisodeConfig)
+    config: GameConfig = field(default_factory=GameConfig)
     phase: Phase = Phase.BOOT
     lives: list[LifeRecord] = field(default_factory=list)
 

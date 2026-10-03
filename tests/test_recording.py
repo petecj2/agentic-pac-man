@@ -58,7 +58,7 @@ def test_nothing_is_written_for_a_decision_until_it_resolves(tmp_path):
 
 
 def test_each_record_is_flushed_on_close(tmp_path):
-    """A crash should cost one decision, not an episode."""
+    """A crash should cost one decision, not a whole game."""
     path = tmp_path / "e.jsonl"
     rec = Recorder(path)
     for i in range(3):

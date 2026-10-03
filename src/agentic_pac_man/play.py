@@ -1,4 +1,4 @@
-"""Play one episode: one full game, from coin-up to game over, recorded.
+"""Play one game, from coin-up to game over, recorded.
 
 Build step 6. The loop is now driven by the game's own state rather than by frame
 numbers:
@@ -6,16 +6,16 @@ numbers:
 * **Coin and start** are issued when the mode byte says the machine is ready, and
   retried if they do not take. The old fixed schedule (coin at frame 700) worked by
   luck - a coin inserted during the power-on self-test is silently ignored.
-* **The episode ends at game over**, not at a frame budget. That matters more than
+* **The run ends at game over**, not at a frame budget. That matters more than
   it sounds: the policies here finish in three to five thousand frames and the old
-  budget was 8000, so **every previous episode spent its second half recording
+  budget was 8000, so **every previous run spent its second half recording
   decisions against the attract-mode demo** - which no agent controls. Earlier
   decision counts and on-field percentages were partly measuring the demo.
 
   Note the asymmetry: a *bad* agent ends early and the surplus became demo frames.
   A good one would have been cut off mid-game. A length cap is wrong in both
   directions, which is why the watchdog now detects a stalled game instead.
-* **Death is a within-episode event.** It closes a life and the game continues.
+* **Death is a within-game event.** It closes a life and the game continues.
 
 Each decision is recorded with the outcome of the movement it caused, attached
 retroactively; see :mod:`agentic_pac_man.recording`.
@@ -29,7 +29,7 @@ from pathlib import Path
 from .agents.base import Agent, AgentSpec, OnFailure
 from .agents.runner import AgentRunner
 from .game import maze, vram
-from .game.episode import Episode, EpisodeConfig, Phase, Signal
+from .game.machine import Game, GameConfig, Phase, Signal
 from .game.state import GameView, view_of
 from .mame import protocol
 from .mame.bridge import BridgeServer
@@ -41,7 +41,7 @@ from .recording import EndReason, Recorder
 class PlayConfig:
     #: Sample the video-RAM tilemap every N frames, for policies needing dots.
     dots_every: int = 30
-    #: Absolute backstop. **Not an episode length** - a Pac-Man game lasts as long
+    #: Absolute backstop. **Not a game length** - a Pac-Man game lasts as long
     #: as the player keeps lives, so the real watchdog is the episode's stall
     #: detector (see :class:`EpisodeConfig`). This only stops a runaway loop.
     max_frames: int = 1_000_000
@@ -51,16 +51,16 @@ class PlayConfig:
     #: fixed number of frames, for the same reason coin-up retries.
     verify_within: int = 900
     step_timeout: float = 30.0
-    episode: EpisodeConfig = field(default_factory=EpisodeConfig)
+    machine: GameConfig = field(default_factory=GameConfig)
 
 
 @dataclass(slots=True)
-class EpisodeResult:
-    episode: int
+class GameResult:
+    game: int
     agent: str
     seed: int
     frames: int = 0
-    episode_stats: dict = field(default_factory=dict)
+    game_stats: dict = field(default_factory=dict)
     runner_stats: dict = field(default_factory=dict)
     recorder_stats: dict = field(default_factory=dict)
     #: Frames where the decoded tile was a real playfield tile, and where it was
@@ -73,20 +73,20 @@ class EpisodeResult:
 
     @property
     def score(self) -> int:
-        return int(self.episode_stats.get("score", 0))
+        return int(self.game_stats.get("score", 0))
 
     @property
     def completed(self) -> bool:
-        return self.episode_stats.get("phase") == Phase.OVER.value
+        return self.game_stats.get("phase") == Phase.OVER.value
 
     def to_json(self) -> dict:
         return {
-            "episode": self.episode,
+            "game": self.game,
             "agent": self.agent,
             "seed": self.seed,
             "frames": self.frames,
             "completed": self.completed,
-            "game": self.episode_stats,
+            "result": self.game_stats,
             "runner": self.runner_stats,
             "recording": self.recorder_stats,
             "frames_in_play": self.frames_in_play,
@@ -97,20 +97,20 @@ class EpisodeResult:
         }
 
 
-def play_episode(
+def play_game(
     server: BridgeServer,
     agent: Agent,
     cfg: PlayConfig,
-    episode_index: int,
+    game_index: int,
     jsonl_path: Path,
     spec: AgentSpec,
     wants_dots: bool = False,
     verify_maze: bool = False,
     on_failure: OnFailure = OnFailure.HOLD,
-) -> EpisodeResult:
+) -> GameResult:
     """Drive one complete game and record it."""
     seed = getattr(agent, "seed", -1)
-    result = EpisodeResult(episode=episode_index, agent=agent.name, seed=seed)
+    result = GameResult(game=game_index, agent=agent.name, seed=seed)
 
     try:
         hello = server.wait_for_hello(timeout=cfg.step_timeout)
@@ -122,18 +122,18 @@ def play_episode(
         return result
 
     runner = AgentRunner(agent, spec, on_failure=on_failure, seed=seed)
-    game = Episode(config=cfg.episode)
+    game = Game(config=cfg.machine)
     recorder = Recorder(
         jsonl_path,
         header={
-            "episode": episode_index,
+            "game": game_index,
             "agent": agent.name,
             "seed": seed,
             "tier": spec.tier,
             "trigger": spec.trigger.value,
             "requires": sorted(c.value for c in spec.requires),
             "mame_version": hello.mame_version,
-            "game": hello.game,
+            "rom": hello.game,
             "mechanism": hello.mechanism,
         },
     )
@@ -144,7 +144,7 @@ def play_episode(
     verified = False
     verify_failures = 0
     seen_decision_tiles: set[tuple[int, int]] = set()
-    end_reason = EndReason.EPISODE_ABORTED
+    end_reason = EndReason.GAME_ABORTED
     last_frame = 0
 
     try:
@@ -229,7 +229,7 @@ def play_episode(
 
                     if step.abort:
                         result.error = f"agent aborted: {step.violation}"
-                        end_reason = EndReason.EPISODE_ABORTED
+                        end_reason = EndReason.GAME_ABORTED
                         stop = True
 
                 if not recorder.observe(view):
@@ -246,7 +246,7 @@ def play_episode(
     finally:
         result.frames = last_frame
         result.decision_tiles_seen = len(seen_decision_tiles)
-        result.episode_stats = game.to_json()
+        result.game_stats = game.to_json()
         result.runner_stats = runner.stats.to_json()
         recorder.finish(end_reason, last_frame, summary=game.to_json())
         result.recorder_stats = recorder.stats.to_json()
@@ -254,7 +254,7 @@ def play_episode(
         try:
             server.send(protocol.quit_())
         except Exception:
-            pass  # MAME may already be gone; not an episode failure
+            pass  # MAME may already be gone; not a game failure
 
     return result
 
@@ -281,18 +281,18 @@ def _handle_signals(
             end_reason = EndReason.GAME_OVER
             stop = True
         elif signal is Signal.ABORTED:
-            end_reason = EndReason.EPISODE_ABORTED
+            end_reason = EndReason.GAME_ABORTED
             stop = True
     return packet, stop, end_reason
 
 
-def format_result(result: EpisodeResult) -> str:
-    game = result.episode_stats
+def format_result(result: GameResult) -> str:
+    game = result.game_stats
     rec = result.recorder_stats
     run = result.runner_stats
 
     lines = [
-        f"episode {result.episode}   agent={result.agent} seed={result.seed}",
+        f"game {result.game}   agent={result.agent} seed={result.seed}",
         f"  outcome    {game.get('phase', '?')}"
         + (f" ({game.get('abort_reason')})" if game.get("abort_reason") else ""),
         f"  score      {game.get('score', 0)}",
@@ -300,7 +300,7 @@ def format_result(result: EpisodeResult) -> str:
         f"  lives      started {game.get('lives_at_start')}, "
         f"{game.get('deaths', 0)} deaths"
         + (f", {game.get('extra_lives')} bonus" if game.get("extra_lives") else ""),
-        f"  frames     {game.get('frames')} playing (episode ended at {result.frames})",
+        f"  frames     {game.get('frames')} playing (run ended at {result.frames})",
     ]
 
     per_life = game.get("per_life") or []

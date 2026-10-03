@@ -45,7 +45,7 @@ from .agents import registry
 from .agents.base import AVAILABLE, BLOCKED_BY, AgentSpec, Capability, OnFailure
 from .agents.external import ExternalAgentError, ExternalAgentHost
 from .mame.protocol import Direction
-from .play import PlayConfig, format_result, play_episode
+from .play import PlayConfig, format_result, play_game
 from .runs import (
     KEEP_MARKER,
     delete,
@@ -203,10 +203,9 @@ def cmd_handshake(args: argparse.Namespace) -> int:
 
 
 def cmd_play(args: argparse.Namespace) -> int:
-    """Coin up, press start, and let a policy play.
+    """Coin up, press start, and let a policy play complete games.
 
-    One MAME process per episode. That is deliberate while there is no game-over
-    detection: relaunching is the only way to guarantee a clean starting state.
+    One MAME process per game, so each starts from a clean machine.
     """
     cfg = BridgeConfig(
         port=args.port,
@@ -243,15 +242,15 @@ def cmd_play(args: argparse.Namespace) -> int:
         where = args.agent_cmd or f"connect {args.agent_addr}"
         print(f"agent        external: {where}")
     else:
-        print(f"agent        {spec.name} (tier {spec.tier}, seed {args.seed})")
+        print(f"agent        {spec.name} (seed {args.seed})")
     print(
-        f"episode      one full game: coin up, play all lives, stop at game over\n"
-        f"watchdog     abort after {play_cfg.episode.stall_frames} frames with no "
+        f"each game    coin up, play every life, stop at game over\n"
+        f"watchdog     abort after {play_cfg.machine.stall_frames} frames with no "
         f"progress (backstop {play_cfg.max_frames})\n"
     )
 
     results = []
-    for episode in range(1, args.episodes + 1):
+    for game_no in range(1, args.games + 1):
         agent_host: ExternalAgentHost | None = None
         if external:
             agent_host = ExternalAgentHost(decide_timeout=args.decide_timeout)
@@ -259,7 +258,7 @@ def cmd_play(args: argparse.Namespace) -> int:
             if args.agent_addr:
                 print(f"             waiting for an agent on {cfg.host}:{port}")
             else:
-                agent_host.spawn(args.agent_cmd, run_dir / f"episode_{episode:03d}")
+                agent_host.spawn(args.agent_cmd, run_dir / f"game_{game_no:03d}")
             try:
                 agent = agent_host.accept(game=cfg.rom)
             except ExternalAgentError as exc:
@@ -294,11 +293,11 @@ def cmd_play(args: argparse.Namespace) -> int:
                 f"requires={sorted(c.value for c in agent.requires) or ['nothing']}"
             )
         else:
-            agent = registry.create(spec.name, seed=args.seed + episode - 1)
+            agent = registry.create(spec.name, seed=args.seed + game_no - 1)
 
         with BridgeServer(cfg.host, cfg.port) as server:
             cfg.port = server.port
-            mame = MameProcess(cfg, run_dir / f"episode_{episode:03d}")
+            mame = MameProcess(cfg, run_dir / f"game_{game_no:03d}")
             with mame:
                 try:
                     server.accept(timeout=cfg.connect_timeout)
@@ -306,12 +305,12 @@ def cmd_play(args: argparse.Namespace) -> int:
                     print(f"bridge never connected: {exc}", file=sys.stderr)
                     print(f"MAME log tail:\n{mame.tail_log()}", file=sys.stderr)
                     return 1
-                result = play_episode(
+                result = play_game(
                     server,
                     agent,
                     play_cfg,
-                    episode,
-                    run_dir / f"episode_{episode:03d}.jsonl",
+                    game_no,
+                    run_dir / f"game_{game_no:03d}.jsonl",
                     spec=spec,
                     wants_dots=Capability.DOTS in spec.requires,
                     verify_maze=Capability.MAZE in spec.requires,
@@ -332,12 +331,12 @@ def cmd_play(args: argparse.Namespace) -> int:
                 "agent": spec.name,
                 "tier": spec.tier,
                 "external": external,
-                "episodes": [r.to_json() for r in results],
+                "games": [r.to_json() for r in results],
             },
             indent=2,
         )
     )
-    print(f"\nrecords      {run_dir}/episode_*.jsonl")
+    print(f"\nrecords      {run_dir}/game_*.jsonl")
     print(f"summary      {summary}")
     return 0 if all(r.error is None for r in results) else 1
 
@@ -544,7 +543,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--decide-timeout", type=float, default=30.0,
         help="seconds to wait for an external agent's instruction (default 30)",
     )
-    play_p.add_argument("--episodes", type=int, default=1)
+    play_p.add_argument("--games", type=int, default=1,
+                        help="number of complete games to play")
     play_p.add_argument("--seed", type=int, default=1337)
     play_p.add_argument(
         "--max-frames", type=int, default=1_000_000,

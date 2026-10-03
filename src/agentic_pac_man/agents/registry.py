@@ -70,15 +70,14 @@ def format_table() -> str:
     rows = specs()
     width = max((len(s.name) for s in rows), default=4)
     lines = [
-        f"{'agent'.ljust(width)}  tier  {'status':<13} {'asked':<15} requires",
-        f"{'-' * width}  ----  {'-' * 13} {'-' * 15} {'-' * 32}",
+        f"{'agent'.ljust(width)}  {'status':<13} {'asked':<15} requires",
+        f"{'-' * width}  {'-' * 13} {'-' * 15} {'-' * 32}",
     ]
     for spec in rows:
         requires = ", ".join(sorted(c.value for c in spec.requires)) or "nothing"
         status = "ready" if spec.runnable else "unavailable"
-        asked = spec.trigger.value
         lines.append(
-            f"{spec.name.ljust(width)}  {spec.tier:^4}  {status:<13} {asked:<15} {requires}"
+            f"{spec.name.ljust(width)}  {status:<13} {spec.trigger.value:<15} {requires}"
         )
     lines.append("")
     for spec in rows:

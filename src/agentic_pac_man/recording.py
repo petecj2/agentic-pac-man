@@ -9,11 +9,11 @@ knowable when the decision is made, so records are written in two stages:
 3. **close** it at the next terminating event, and flush.
 
 At most one record is open at a time, and the file is flushed on close, so a crash
-loses one decision rather than an episode.
+loses one decision rather than a whole game.
 
 Why not simply log every frame
 ------------------------------
-8000 lines an episode of smoothly interpolating position is mostly redundant, and
+8000 lines a game of smoothly interpolating position is mostly redundant, and
 the quantity of interest is the *delta across a segment* - which still has to be
 computed. Per-frame tracing stays available behind a flag for diagnosing the kind
 of problem that needed it before (an inverted axis, a frozen emulator), rather
@@ -47,7 +47,7 @@ class EndReason(StrEnum):
     DIED = "died"
     LEVEL_CLEARED = "level_cleared"
     GAME_OVER = "game_over"
-    EPISODE_ABORTED = "episode_aborted"
+    GAME_ABORTED = "game_aborted"
     #: Nothing resolved it for an implausibly long time.
     STUCK = "stuck"
 
@@ -157,7 +157,7 @@ class RecorderStats:
 
 
 class Recorder:
-    """Writes one JSONL file per episode, one line per resolved decision."""
+    """Writes one JSONL file per game, one line per resolved decision."""
 
     #: A segment that never resolves is a stuck Pac-Man or a desynced bridge.
     STUCK_AFTER_FRAMES = 1200

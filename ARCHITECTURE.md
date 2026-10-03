@@ -72,7 +72,7 @@ mame puckman
   -autoboot_script mame/bridge.lua
   -autoboot_delay 1
   -window -nomaximize            # or -video none with --headless
-  -sound none                    # ten episodes of the siren is a lot
+  -sound none                    # ten games of the siren is a lot
   -speed 1.0                     # --speed to fast-forward a batch
   -nvram_directory <run>/nvram   # redirected per run so high scores
   -cfg_directory   <run>/cfg     # and control remapping cannot leak
@@ -395,7 +395,7 @@ turn when tile geometry allows**. Two consequences:
 - Holding a direction into a wall is harmless, and is in fact how pre-turning works.
   A policy can choose a direction slightly early and the hardware applies it at the
   right moment — nothing needs to be frame-perfect.
-- An impossible direction is simply ignored. That is why the tier-0 blind walk
+- An impossible direction is simply ignored. That is why `random-walk`
   produces real movement despite knowing nothing about walls.
 
 ### 6.3 The inverted horizontal axis
@@ -427,13 +427,13 @@ they choose among legal moves.
 ### 6.4 Tiles, pixels and speed
 
 A tile is 8 px. Pac-Man covers roughly 0.8 px per frame, so **~10 frames per tile**
-— which is why the tier-0 walk re-rolls every 10 frames, approximating one decision
+— which is why `random-walk` re-rolls every 10 frames, approximating one decision
 per tile.
 
 `tile_of_pixel` returns `None` rather than a clamped guess when the position is off
 the playfield. Position reads 0 during the boot self-test, death and level
 transitions, and a policy acting on tile `(-2, 0)` would be acting on noise. The
-`on field` line in every episode report exists to make this visible: a low
+`on field` line in every game report exists to make this visible: a low
 percentage after play starts means the position decode is wrong, which would
 otherwise look like a policy that rarely decides.
 
@@ -472,7 +472,7 @@ no policy special-cases it.
                                                 coerce, validate, time, handle failure
                                                 → one of six Instructions
  9. Py    send {"type":"action","dir":"UP"}     or a noop for HOLD
-10. Py    append a decision record to episode_NNN.jsonl   (if a direction was chosen)
+10. Py    append a decision record to game_NNN.jsonl   (if a direction was chosen)
 11. Lua   parse, set held_dir, unblock
 12. Lua   apply_inputs()                        in place for the next frame
 ```
@@ -515,7 +515,7 @@ src/agentic_pac_man/
     mock.py                      fake bridge.lua, for testing without MAME
   game/
     memory_map.py                verified RAM addresses + decoders
-    episode.py                   the episode state machine (coin -> game over)
+    game.py                   the game state machine (coin -> game over)
     vram.py                      video RAM layout, tile codes, dot reading
     maze.py                      frozen maze grid + geometry
     state.py                     GameView: the decoded view policies see
