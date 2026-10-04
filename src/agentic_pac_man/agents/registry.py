@@ -307,8 +307,9 @@ def _register_builtins() -> None:
             name="llm-stateless-examples",
             tier=5,
             summary=(
-                "The board prompt plus four worked one-word examples. Haiku's best "
-                "measured game: 2,000 at 558 ms with 4 output tokens."
+                "The board prompt plus four worked one-word examples. On Haiku it "
+                "answers in 4 output tokens at ~580 ms and has scored 1,060 and "
+                "2,000 on one seed - the spread is why neither number is a result."
             ),
             requires=llm_requires,
             trigger=Trigger.DECISION_POINT,

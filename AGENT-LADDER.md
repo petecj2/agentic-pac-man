@@ -1024,21 +1024,49 @@ the full game - 74 decisions at ~$0.000065 each. Jev is ~30x cheaper than Haiku 
 ~1/40th of a cent per decision, which means cost has stopped being a consideration for
 this rung entirely.
 
-##### What the prompt does to Haiku, at matched latency
+##### What the prompt does to Haiku: scores say nothing, latency says plenty
 
-Three prompts, same model, same seed, real time. The first two land within 20 ms of
-each other, which makes them the cleanest comparison in this document - same speed,
-different information:
+Four prompts on Haiku, same seed, real time, one game each:
 
-| prompt | score | decisions | p50 | slip | output tok | wall moves |
+| prompt | score | decisions | p50 | p95 | narrated | frames |
 |---|---|---|---|---|---|---|
-| **board + examples** | **2,000** | 66 | 558 ms | 3.4 t | 4 | 0 |
-| strategy, **no board** | 870 | 43 | 538 ms | 3.3 t | — | 1 |
-| board + **procedure** | 290 | 11 | 4,547 ms | 27.6 t | **417** | 7 |
+| board + examples, run 1 | 2,000 | 66 | 558 ms | 742 ms | 2/66 | 992 |
+| board + examples, **run 2** | **1,060** | 54 | 586 ms | 715 ms | 0/54 | 981 |
+| strategy, no board | 870 | 43 | 538 ms | 734 ms | 2/43 | 861 |
+| board + procedure (terse) | 770 | 25 | 588 ms | **4,434 ms** | 6/25 | 451 |
+| board + procedure (archived) | 290 | 11 | 4,547 ms | 6,467 ms | — | 221 |
 
-**Haiku needs the board: 2,000 with it against 870 without, at equal speed.** That
-question had been open because every Haiku measurement until now used a board. The
-28x32 ASCII maze is worth roughly 1,100 points.
+> [!WARNING]
+> **An earlier version of this section claimed "Haiku needs the board: 2,000 with it
+> against 870 without — the maze is worth roughly 1,100 points." That is withdrawn.**
+>
+> Run 2 is the *same prompt, same model, same seed* as run 1 and scored 1,060. The
+> board-examples spread alone (1,060–2,000) swallows both the no-board 870 and the
+> procedure 770. **None of these prompts is distinguishable from any other on this
+> evidence.**
+>
+> The error was one game against one game presented as a result — exactly what §3.1
+> exists to prevent, and exactly the mistake that produced two backwards conclusions
+> earlier in this project. This seed has now returned 290, 470, 770, 870, 1,060, 1,420
+> and 2,000 across configurations; a 1,100-point "effect" is inside that.
+
+**What does survive is the latency behaviour**, because it is measured per decision
+rather than per game:
+
+- `board-examples` narrates on **0–3%** of decisions. p95 stays near the median.
+- `board-terse` narrates on **24%**, at 2.7–4.8 s each, consuming **66% of all
+  thinking time in the game**. The median looks healthy at 588 ms and the tail eats
+  the game: one 4.4 s decision is 27 tiles of slip.
+- `board-procedure` narrates on essentially all of them — 417 output tokens, 4,547 ms.
+
+That gradient tracks how much arithmetic the prompt invites, and it is repeatable in a
+way the scores are not. Writing an algorithm into a prompt buys a licence to perform it
+out loud, and partially closing that licence only moves the problem into the tail.
+
+**Separating these prompts on play quality needs the sample size the variance demands**
+- ~114 games each, about $25 per prompt on Haiku - or lockstep, which restores
+determinism so that a seed is a sample again. Until one of those happens, the right
+statement is that four prompts exist and their relative merit is unmeasured.
 
 **And writing out an algorithm backfires, for a reason worth keeping.** Spelling out
 `ghost-aware`'s procedure made Haiku *narrate* it - 417 output tokens against 4 - so it

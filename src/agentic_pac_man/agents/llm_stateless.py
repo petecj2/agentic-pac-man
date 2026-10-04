@@ -312,9 +312,13 @@ STRATEGY_PROMPT = _PROMPTS / "llm-stateless-strategy.md"
 #: 6,211 tokens by the API counter, so cacheable with room to spare.
 TERSE_PROMPT = _PROMPTS / "llm-stateless-board-terse.md"
 
-#: The four worked examples added to the board prompt. Haiku's best measured game
-#: (2,000) used this, and it is registered so the ladder contains it rather than it
-#: being reachable only through an env override.
+#: The four worked examples added to the board prompt. Registered so the ladder
+#: contains it rather than it being reachable only through an env override.
+#:
+#: On Haiku it answers in 4 output tokens at ~580 ms, consistently. Its *scores* are
+#: 1,060 and 2,000 on the same seed, which is the clearest single demonstration in
+#: this project of why a one-game number is not a result: the spread of one
+#: configuration covers every other prompt that has been tried.
 EXAMPLES_PROMPT = _PROMPTS / "llm-stateless-board-examples.md"
 
 #: Strategy, plus a documented legend for the full-board render. Pairs with

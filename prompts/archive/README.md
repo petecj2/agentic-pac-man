@@ -13,7 +13,9 @@ which supplies the board the procedure needs.
 ## `llm-stateless-board-procedure.md`
 
 The same procedure paired with the board, which made it actionable — and it scored
-**290** on Haiku against `board-examples`' 2,000.
+**290** on Haiku, where `board-examples` has returned 1,060 and 2,000 on the same
+seed. One game each, so the gap is suggestive rather than measured; what is solid is
+the mechanism below, which is counted per decision.
 
 The cause is the finding worth keeping: written-out arithmetic made the model
 *narrate* the arithmetic, **417 output tokens against 4**, so every decision took
