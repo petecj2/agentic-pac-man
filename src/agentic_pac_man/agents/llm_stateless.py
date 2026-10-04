@@ -308,6 +308,22 @@ STRATEGY_PROMPT = _PROMPTS / "llm-stateless-strategy.md"
 #: measurements the model cannot take.
 STRATEGY2_PROMPT = _PROMPTS / "llm-stateless-strategy2.md"
 
+#: The runnable combination: mechanics, strategy, the board legend, and
+#: `ghost-aware`'s procedure written out with two worked examples - one invented,
+#: one computed from a real frame where the danger penalty flips the choice.
+#:
+#: This exists because `STRATEGY2_PROMPT` describes measurements it does not supply.
+#: Every step of the procedure is phrased in steps-away through the maze, and the
+#: JSON payload carries only `dots_left`, a scalar - so the procedure is only
+#: actionable paired with a documented board.
+#:
+#: **Verified at 4,249 tokens by the API's own counter**, which clears Anthropic's
+#: 4,096 minimum by 153. That margin is thin and the estimate used elsewhere in this
+#: file (chars/3.5) reads 183 tokens *high* on prose, so shortening this prompt can
+#: silently drop it below the threshold and cost the 5.6x caching speedup. Measure,
+#: do not estimate.
+PROCEDURE_PROMPT = _PROMPTS / "llm-stateless-board-procedure.md"
+
 #: Strategy, plus a documented legend for the full-board render. Pairs with
 #: ``send_board=True``; the two must travel together, since a board the prompt does
 #: not explain is worse than no board at all (see :data:`FLOOR`).

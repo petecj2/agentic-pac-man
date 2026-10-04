@@ -31,6 +31,7 @@ from agentic_pac_man.agents.llm_stateless import (
     REASONING_REPLY_TOKENS,
     MECHANICS_PROMPT,
     MODEL_FIELDS,
+    PROCEDURE_PROMPT,
     STRATEGY2_PROMPT,
     STRATEGY_PROMPT,
     LlmStatelessAgent,
@@ -985,3 +986,54 @@ def test_strategy2_is_not_yet_long_enough_to_cache_on_anthropic():
     pays full input price on every call and loses the 5.6x latency win."""
     tokens = len(STRATEGY2_PROMPT.read_text(encoding="utf-8")) / 3.5
     assert tokens < LlmStatelessAgent.ANTHROPIC_CACHE_MINIMUM_TOKENS
+
+
+# -- the runnable combination -------------------------------------------------
+
+
+def test_procedure_prompt_starts_with_the_board_prompt_verbatim():
+    base = BOARD_PROMPT.read_text(encoding="utf-8").rstrip("\n")
+    assert PROCEDURE_PROMPT.read_text(encoding="utf-8").startswith(base)
+
+
+def test_procedure_prompt_documents_the_board_and_the_procedure():
+    """The whole reason this file exists: strategy2's steps-away instructions are
+    unactionable without a documented board."""
+    text = PROCEDURE_PROMPT.read_text(encoding="utf-8")
+    assert "# The map" in text, "board legend missing"
+    assert "floor you have already cleared" in text
+    assert "steps-away" in text, "procedure missing"
+
+
+def test_procedure_prompt_carries_the_real_worked_example():
+    """Computed from an actual frame where the danger penalty flips the choice -
+    food 0 steps away but a ghost 3 steps away, so the greedy move is the worst."""
+    text = PROCEDURE_PROMPT.read_text(encoding="utf-8")
+    assert "from a real board" in text
+    assert "12 x (4 - 3)" in text
+
+
+def test_procedure_prompt_stays_long_enough_to_cache():
+    """Guards a thin margin. The API counter puts this at 4,249 tokens against a
+    4,096 minimum - 153 to spare - and the chars/3.5 estimate used elsewhere reads
+    183 *high* on prose, so it cannot be trusted to protect the threshold. This
+    watermark is the character count at the verified measurement; dropping below it
+    risks silently losing caching, which is worth 5.6x on latency.
+    """
+    chars = len(PROCEDURE_PROMPT.read_text(encoding="utf-8"))
+    assert chars >= 14_400, (
+        f"{chars} chars; verified cacheable at 14,471. Re-measure with "
+        f"anthropic count_tokens before shortening."
+    )
+
+
+def test_procedure_agent_is_registered_and_sends_the_board(monkeypatch):
+    monkeypatch.setattr(
+        LlmStatelessAgent, "_build_chat",
+        staticmethod(lambda *a, **k: StubChat(["DOWN"])),
+    )
+    spec = registry.get("llm-stateless-procedure")
+    assert spec.runnable and not spec.strict_moves
+    made = registry.create("llm-stateless-procedure", seed=1)
+    assert made.send_board is True
+    assert "steps-away" in made.system_prompt

@@ -97,7 +97,12 @@ def _register_builtins() -> None:
     from .ghost_aware import GhostAwareAgent
     from .ghost_aware_frightened import GhostAwareFrightenedAgent
     from .jev import JevAgent
-    from .llm_stateless import BOARD_PROMPT, STRATEGY_PROMPT, LlmStatelessAgent
+    from .llm_stateless import (
+        BOARD_PROMPT,
+        PROCEDURE_PROMPT,
+        STRATEGY_PROMPT,
+        LlmStatelessAgent,
+    )
     from .random_intersection import RandomIntersectionAgent
     from .random_walk import RandomWalkAgent
 
@@ -293,6 +298,27 @@ def _register_builtins() -> None:
             seed=seed,
             prompt_file=BOARD_PROMPT,
             name="llm-stateless-board",
+            send_board=True,
+        ),
+    )
+    register(
+        AgentSpec(
+            name="llm-stateless-procedure",
+            tier=5,
+            summary=(
+                "llm-stateless-board plus ghost-aware's decision procedure written "
+                "out as an algorithm. Deliberate distillation: it asks whether a "
+                "model can execute a described strategy, not whether it can devise "
+                "one."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: LlmStatelessAgent(
+            seed=seed,
+            prompt_file=PROCEDURE_PROMPT,
+            name="llm-stateless-procedure",
             send_board=True,
         ),
     )
