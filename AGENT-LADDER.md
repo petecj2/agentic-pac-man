@@ -1118,6 +1118,56 @@ signals do not say it will play better. Both Jev rungs are registered so the que
 can be settled rather than argued - and at roughly a cent a game, this is the one
 place in the project where ~114 games is affordable twice over.
 
+##### `jev-offense`: the half of the game the questions had left out
+
+`jev-composite` could only flee or graze, and the reason was in its question set
+rather than its weights. It folded the `O` energizer and edible `B` ghosts into the
+single `food` dimension, so **a 1,600-point ghost competed with a 10-point dot on one
+0-4 scale**, and nothing anywhere asked whether taking an energizer was worth it.
+
+Four dimensions per legal direction now, and `prey` and `energizer` are their own:
+
+| dimension | what it scores |
+|---|---|
+| `danger` | lethal threats - `G`, and `W` because its window is ending. A `B` is explicitly not one |
+| `food` | uneaten `.` only; `O` and `B` are scored separately, so dots stop being conflated with weapons and prey |
+| `prey` | how catchable an edible `B` is that way - the dimension that lets it hunt |
+| `energizer` | how close an uneaten `O` is that way |
+
+**The mode comes from RAM, not from the model.** `frightened` and
+`frightened_flashing` are read from verified addresses, so they are exact; asking a
+model to infer a readable fact only adds a chance to be wrong. The weights switch on
+them: *hunting* puts `prey` at 6.0 against food's 0.5, because the scoreboard says 200
+to 1,600 points against 10; *disengaging* drops `prey` to zero and raises `danger` to
+4.0; *normal* ignores prey and weights `energizer` at 2.0.
+
+**The energizer term is multiplied by how much danger is about**, so an energizer is a
+weapon when ghosts are closing and a wasted 50 points when they are not. That is the
+judgement `ghost-aware` explicitly declines to make - its docstring files energizer
+timing under "deliberately left out", treating them as dots worth more - so it is the
+one dimension here not imported from a hand-written policy.
+
+Live, the switch does what it should. On one board, asked in all three modes:
+
+| mode | chose | prey of winner | danger of winner | utility |
+|---|---|---|---|---|
+| normal | `DOWN` | 0.06 *(ignored)* | 0.48 | −0.88 |
+| hunting | `RIGHT` | **0.41** | 0.26 | **+2.22** |
+| disengaging | `RIGHT` | 0.38 *(ignored)* | 0.36 | −1.36 |
+
+Jev's own perception adapts too: it scored danger at 0.26-0.27 while hunting against
+0.48-0.54 in normal mode on the identical board, so it understands that an edible
+ghost is not a threat.
+
+Sixteen questions measured 211 ms against eight at 174 ms - about $0.026 a game.
+
+**The doubts from `jev-composite` are not resolved.** Confidence is 0.15-0.34, still
+under the 0.6 floor on every decision, and the scores remain narrow: prey spans
+0.28-0.41 even in hunting mode, where a clearly catchable ghost ought to stand out.
+Narrow bands with low confidence are what made the composite version dither - 101
+decisions over 19 distinct tiles, 5.3 revisits each - so the mechanism being correct
+does not mean the play will be.
+
 ##### What the prompt does to Haiku: scores say nothing, latency says plenty
 
 Four prompts on Haiku, same seed, real time, one game each:

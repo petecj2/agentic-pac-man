@@ -98,6 +98,7 @@ def _register_builtins() -> None:
     from .ghost_aware_frightened import GhostAwareFrightenedAgent
     from .jev import JevAgent
     from .jev_composite import JevCompositeAgent
+    from .jev_offense import JevOffenseAgent
     from .llm_stateless import (
         BOARD_PROMPT,
         EXAMPLES_PROMPT,
@@ -372,6 +373,22 @@ def _register_builtins() -> None:
             strict_moves=False,
         ),
         lambda seed: JevCompositeAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="jev-offense",
+            tier=5,
+            summary=(
+                "jev-composite plus the offensive half of the game: prey and "
+                "energizer as their own scored dimensions, and weights that switch "
+                "by mode. The earlier question set folded a 1,600-point ghost and a "
+                "10-point dot into one scale, so it could only flee or graze."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevOffenseAgent(seed=seed),
     )
     register(
         AgentSpec(
