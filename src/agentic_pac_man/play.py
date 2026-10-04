@@ -190,7 +190,10 @@ def play_game(
                                 )
                                 break
                             verify_failures += 1
-                    if wants_dots:
+                    if wants_dots and not vram.playfield_is_blank(blob):
+                        # A blank dump is the screen being wiped between lives, not
+                        # an empty maze. Keeping the previous baseline is strictly
+                        # better than believing it: see vram.playfield_is_blank.
                         dots = frozenset(vram.dots_remaining(blob))
                         energizers = frozenset(vram.energizers_remaining(blob))
                 except Exception as exc:

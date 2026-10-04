@@ -99,6 +99,28 @@ def parse_field(blob: bytes) -> dict[tuple[int, int], int]:
     }
 
 
+def playfield_is_blank(blob: bytes) -> bool:
+    """Whether this dump shows a *cleared screen* rather than a maze state.
+
+    The playfield is wiped during the death-and-respawn sequence, and a dump taken
+    mid-wipe reports every walkable tile blank: measured at 300 blank tiles with
+    **zero** dots and zero energizers, between one sample reading 240 dots and the
+    next reading 212.
+
+    Taken at face value that says "the level is clear", which is both wrong and
+    actively harmful - it corrupted ``dots_eaten`` into large negatives, and it told
+    an LLM agent that no dots remained at the exact moment the prompt tells it to
+    head for the corners because the level is nearly done.
+
+    Zero dots *and* zero energizers is the signature. Energizers are only four and
+    vanish only when eaten, so losing all of them at the same instant as every dot
+    does not happen while a level is being played. A genuine last-dot moment reads
+    zero dots too, but the level clears immediately after and the caller discards
+    the baseline anyway, so distrusting one sample there costs nothing.
+    """
+    return not dots_remaining(blob) and not energizers_remaining(blob)
+
+
 def dots_remaining(blob: bytes) -> set[tuple[int, int]]:
     """Tiles that still hold a plain dot."""
     return {

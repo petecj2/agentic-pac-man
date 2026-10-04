@@ -309,3 +309,53 @@ def test_render_with_everything_eaten_has_no_dots():
     out = maze.render(dots=[], energizers=[])
     assert "." not in out
     assert "O" not in out
+
+
+# -- the blanked-playfield guard ---------------------------------------------
+#
+# During death-and-respawn the playfield is wiped, and a dump taken mid-wipe
+# reports every walkable tile blank: measured at 300 blank tiles with zero dots
+# and zero energizers, between one sample reading 240 dots and the next 212.
+# Believed at face value it says "the level is clear", which corrupted dots_eaten
+# into large negatives and told an LLM agent no dots remained at the moment the
+# prompt tells it the level is nearly done.
+
+_WALL_CODE = 0x00  # any code outside WALKABLE_CODES
+
+
+def _field(codes: dict[tuple[int, int], int]) -> bytes:
+    """A field dump with ``codes`` placed and everything else wall."""
+    buf = bytearray([_WALL_CODE] * (vram.FIELD_COLS * vram.FIELD_ROWS))
+    for (col, row), code in codes.items():
+        buf[col * vram.FIELD_ROWS + row] = code
+    return bytes(buf)
+
+
+def test_wall_code_used_here_really_is_non_walkable():
+    assert _WALL_CODE not in vram.WALKABLE_CODES
+
+
+def test_a_wiped_screen_is_recognised_as_blank():
+    blob = _field({t: vram.TILE_BLANK for t in maze.all_open_tiles()})
+    assert vram.dots_remaining(blob) == set()
+    assert vram.energizers_remaining(blob) == set()
+    assert vram.playfield_is_blank(blob) is True
+
+
+def test_a_full_maze_is_not_blank():
+    blob = _field({t: vram.TILE_DOT for t in maze.all_open_tiles()})
+    assert vram.playfield_is_blank(blob) is False
+
+
+def test_energizers_alone_are_not_blank():
+    """Late in a level every dot can legitimately be gone while energizers remain.
+    That is a real state and must not be discarded as a wipe."""
+    blob = _field({t: vram.TILE_ENERGIZER for t in maze.ENERGIZER_TILES})
+    assert vram.dots_remaining(blob) == set()
+    assert len(vram.energizers_remaining(blob)) == 4
+    assert vram.playfield_is_blank(blob) is False
+
+
+def test_one_remaining_dot_is_not_blank():
+    blob = _field({(1, 4): vram.TILE_DOT})
+    assert vram.playfield_is_blank(blob) is False
