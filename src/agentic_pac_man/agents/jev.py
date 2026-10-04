@@ -67,39 +67,49 @@ TIMEOUT_S = 20.0
 #: so a 1-in-200 blip is otherwise a game-ending exception.
 RETRIES = 3
 
-#: Every option is offered on every call, including ones that are not currently
-#: legal. Jev *could* be given only the legal moves, which would make an illegal
-#: answer structurally impossible - but that would quietly change the action space
-#: and stop this rung being comparable with the text models, which are free to
-#: answer anything and have their off-menu rate counted. The structural win here is
-#: the typed answer, not a narrowed menu.
-CRITERIA: dict[str, str] = {
-    "UP": "hold UP - towards a lower row number",
-    "DOWN": "hold DOWN - towards a higher row number",
-    "LEFT": "hold LEFT - towards a lower column number",
-    "RIGHT": "hold RIGHT - towards a higher column number",
-    "HOLD": "keep holding whatever direction is already held",
-    "RELEASE": "let go of all directions",
-}
-
-_PROMPT_DEFAULT = (
-    Path(__file__).resolve().parents[3] / "prompts" / "jev-instructions.md"
-)
+#: The whole question as JSON, in the API's own shape, so there is no translation
+#: layer to get wrong and a change to the policy is a readable diff.
+#:
+#: Its `criteria` offer **every** option on every call, including ones not currently
+#: legal. Jev could be given only the legal moves, which would make an illegal answer
+#: structurally impossible - but that would quietly narrow the action space and stop
+#: this rung being comparable with the text models, which may answer anything and have
+#: their off-menu rate counted. The structural win here is the typed answer, not a
+#: narrowed menu.
+QUESTION_FILE = Path(__file__).resolve().parents[3] / "prompts" / "jev-question.json"
 
 
-def load_instructions(path: Path = _PROMPT_DEFAULT) -> str:
-    """The question's instructions, from a file for the same reason the prompts are.
+def load_question(path: Path = QUESTION_FILE) -> dict:
+    """The Choice question: typed `instructions` and per-option `criteria`.
 
-    Loud on failure: a missing file silently replaced by a default would be a policy
-    change invisible in a diff.
+    Both fields are structured rather than flat prose, which the API supports and
+    TypeSafe recommends: an object for `instructions` "when a description needs
+    several kinds of guidance", and per-option `criteria` objects whose field names
+    the model also sees. Measured against the flat version on 80 paired scenarios -
+    flee, chase, disengage, dots - accuracy is a tie at the ceiling (79/80 against
+    78/80) but **confidence rises on every family**: flee 0.40 to 0.55, chase 0.64 to
+    0.71, disengage 0.37 to 0.53, dots 0.51 to 0.57.
+
+    One caution learned the hard way. The first structured version scored *worse* -
+    12/20 on disengage against the flat version's 19/20 - because its `when` and
+    `not_for` fields named "a lethal G", and a flashing ghost renders as `W`. Adding
+    structure added a false specific, and the vaguer version it replaced had deferred
+    to the instructions' flag table, which covered all three ghost states. Criteria
+    must name every glyph they mean.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        question = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
-        raise FileNotFoundError(f"jev-board needs its instructions at {path} ({exc})")
-    if not text.strip():
-        raise ValueError(f"instructions at {path} are empty")
-    return text
+        raise FileNotFoundError(f"jev-board needs its question at {path} ({exc})")
+    if question.get("type") != "choice":
+        raise ValueError(f"{path} must be a choice question, got {question.get('type')!r}")
+    for field in ("instructions", "criteria"):
+        if not question.get(field):
+            raise ValueError(f"{path} is missing {field}")
+    missing = {i.value for i in Instruction} - set(question["criteria"])
+    if missing:
+        raise ValueError(f"{path} has no criteria for {sorted(missing)}")
+    return question
 
 
 def jev_state(view: GameView) -> dict:
@@ -145,18 +155,12 @@ class JevClient:
                 f"export it; an OpenRouter account with credit is all Jev needs."
             )
 
-    def decide(self, state: dict, instructions: str, criteria: dict[str, str]) -> dict:
+    def decide(self, state: dict, question: dict) -> dict:
         """One Choice question. Returns the raw `answers["move"]` record."""
         body = json.dumps({
             "model": self.model,
             "state": state,
-            "questions": {
-                "move": {
-                    "type": "choice",
-                    "instructions": instructions,
-                    "criteria": criteria,
-                }
-            },
+            "questions": {"move": question},
         }).encode()
 
         last: Exception | None = None
@@ -201,14 +205,12 @@ class JevAgent:
         self,
         seed: int = 1337,
         client: JevClient | None = None,
-        instructions: str | None = None,
+        question: dict | None = None,
         name: str = "jev-board",
     ) -> None:
         self.name = name
         self.seed = seed
-        self.instructions = (
-            instructions if instructions is not None else load_instructions()
-        )
+        self.question = question if question is not None else load_question()
         self.client = client if client is not None else JevClient()
         self.model = self.client.model
 
@@ -237,7 +239,7 @@ class JevAgent:
 
         self.calls += 1
         try:
-            answer = self.client.decide(jev_state(view), self.instructions, CRITERIA)
+            answer = self.client.decide(jev_state(view), self.question)
         except Exception:
             self.errors += 1
             raise

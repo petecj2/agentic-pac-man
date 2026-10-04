@@ -1,0 +1,75 @@
+{
+  "type": "choice",
+  "instructions": {
+    "task": "You are choosing Pac-Man's next held direction in the arcade game.",
+    "objective": "Stay alive first, then eat dots. A life lost costs more than any dots.",
+    "hard_rule": "Pick a direction listed in state.legal. Anything else is wasted.",
+    "how_to_read_the_board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices are the same numbers as state.tile, so tile [18,24] puts P at row 24, column 18. '#'=wall, '.'=an uneaten dot worth 10, '-'=floor already cleared and worth nothing, 'O'=energizer worth 50 that makes ghosts edible, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible now and worth 200+, 'W'=an edible ghost about to turn lethal. '.' is food and '-' is empty - do not swap them.",
+    "measuring_distance": "Count steps along the open path, going around walls. Do not subtract coordinates: two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away, because walls stood between him and the nearer-looking one.",
+    "frightened_flags": "state.frightened false means ghosts are lethal. frightened true with flashing false means they are edible and worth chasing. flashing true means the window is ending and they are about to be lethal again - break off.",
+    "priority_order": [
+      "1. If a lethal ghost is within about 5 steps, take the legal direction that increases that distance.",
+      "2. Else if frightened is true and flashing is false, take the direction that closes on the nearest B.",
+      "3. Else take the direction with more uneaten dots along it. The way you came is the emptiest."
+    ],
+    "tunnel": "Row 15 wraps left to right, and ghosts move slowly in it, so it breaks a chase.",
+    "movement_model": "A direction is held, not stepped. Pac-Man keeps going that way until a wall stops him or you choose again. Pressing into a wall does nothing.",
+    "treat_flashing_as_lethal": "A 'W' is edible for another moment and then kills you. Treat 'W' exactly as you treat 'G': move away from it. Only 'B' is safe to approach."
+  },
+  "criteria": {
+    "UP": {
+      "what": "Hold UP, moving towards a lower row number on the board.",
+      "when": "No a ghost that can kill you (a 'G', or a 'W' which is about to be one) is close above, and either uneaten '.' characters lie above along an open path, or such a ghost is below so moving above opens distance from it.",
+      "not_for": "A '#' immediately above of P, or a ghost that can kill you (a 'G', or a 'W' which is about to be one) close above, or a stretch of '-' above meaning that ground is already cleared.",
+      "examples": [
+        "dots above and no threatening ghost above",
+        "a 'G' below, so moving above escapes it",
+        "a 'W' above - do NOT move above; flashing means it is about to kill you",
+        "frightened true, flashing false, and the nearest 'B' is above"
+      ]
+    },
+    "DOWN": {
+      "what": "Hold DOWN, moving towards a higher row number on the board.",
+      "when": "No a ghost that can kill you (a 'G', or a 'W' which is about to be one) is close below, and either uneaten '.' characters lie below along an open path, or such a ghost is above so moving below opens distance from it.",
+      "not_for": "A '#' immediately below of P, or a ghost that can kill you (a 'G', or a 'W' which is about to be one) close below, or a stretch of '-' below meaning that ground is already cleared.",
+      "examples": [
+        "dots below and no threatening ghost below",
+        "a 'G' above, so moving below escapes it",
+        "a 'W' below - do NOT move below; flashing means it is about to kill you",
+        "frightened true, flashing false, and the nearest 'B' is below"
+      ]
+    },
+    "LEFT": {
+      "what": "Hold LEFT, moving towards a lower column number on the board.",
+      "when": "No a ghost that can kill you (a 'G', or a 'W' which is about to be one) is close to the left, and either uneaten '.' characters lie to the left along an open path, or such a ghost is to the right so moving to the left opens distance from it.",
+      "not_for": "A '#' immediately to the left of P, or a ghost that can kill you (a 'G', or a 'W' which is about to be one) close to the left, or a stretch of '-' to the left meaning that ground is already cleared.",
+      "examples": [
+        "dots to the left and no threatening ghost to the left",
+        "a 'G' to the right, so moving to the left escapes it",
+        "a 'W' to the left - do NOT move to the left; flashing means it is about to kill you",
+        "frightened true, flashing false, and the nearest 'B' is to the left"
+      ]
+    },
+    "RIGHT": {
+      "what": "Hold RIGHT, moving towards a higher column number on the board.",
+      "when": "No a ghost that can kill you (a 'G', or a 'W' which is about to be one) is close to the right, and either uneaten '.' characters lie to the right along an open path, or such a ghost is to the left so moving to the right opens distance from it.",
+      "not_for": "A '#' immediately to the right of P, or a ghost that can kill you (a 'G', or a 'W' which is about to be one) close to the right, or a stretch of '-' to the right meaning that ground is already cleared.",
+      "examples": [
+        "dots to the right and no threatening ghost to the right",
+        "a 'G' to the left, so moving to the right escapes it",
+        "a 'W' to the right - do NOT move to the right; flashing means it is about to kill you",
+        "frightened true, flashing false, and the nearest 'B' is to the right"
+      ]
+    },
+    "HOLD": {
+      "what": "Keep holding whatever direction state.heading already says.",
+      "when": "The current heading is still the best of the legal options.",
+      "not_for": "When heading is NONE, or when it runs into a wall or a lethal ghost."
+    },
+    "RELEASE": {
+      "what": "Let go of all directions; Pac-Man coasts to the next wall and stops.",
+      "when": "Essentially never. Standing still in Pac-Man is losing.",
+      "not_for": "Any situation where a legal direction exists."
+    }
+  }
+}

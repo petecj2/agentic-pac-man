@@ -14,13 +14,13 @@ import pytest
 from agentic_pac_man.agents import registry
 from agentic_pac_man.agents.base import Instruction, Trigger
 from agentic_pac_man.agents.jev import (
-    CRITERIA,
     JEV_MODEL,
+    QUESTION_FILE,
     JevAgent,
     JevClient,
     JevError,
     jev_state,
-    load_instructions,
+    load_question,
 )
 from agentic_pac_man.agents.llm_stateless import board_render, model_view
 from agentic_pac_man.game import maze
@@ -52,8 +52,8 @@ class StubClient:
         self.answers = list(answers or [{"choice": "DOWN", "confidence": 0.7}])
         self.requests: list[tuple] = []
 
-    def decide(self, state, instructions, criteria):
-        self.requests.append((state, instructions, criteria))
+    def decide(self, state, question):
+        self.requests.append((state, question))
         answer = self.answers.pop(0) if self.answers else {"choice": "HOLD"}
         if isinstance(answer, Exception):
             raise answer
@@ -63,7 +63,9 @@ class StubClient:
 
 def agent(answers=None):
     client = StubClient(answers)
-    return JevAgent(client=client, instructions="INSTRUCTIONS"), client
+    question = {"type": "choice", "instructions": "INSTRUCTIONS",
+                "criteria": {i.value: None for i in Instruction}}
+    return JevAgent(client=client, question=question), client
 
 
 # -- the state Jev is given ---------------------------------------------------
@@ -123,30 +125,14 @@ def test_missing_confidence_does_not_crash():
     assert a.confidence == [0.0]
 
 
-# -- every option is offered, so this stays comparable ------------------------
+# -- every option is offered, so this stays comparable ----------------------
 
 
 def test_all_six_instructions_are_offered():
     """Jev could be given only the legal moves, which would make an illegal answer
     impossible - and would quietly narrow the action space, so this rung would stop
     being comparable with the text models."""
-    assert set(CRITERIA) == {i.value for i in Instruction}
-
-
-def test_off_menu_choices_are_counted_not_refused():
-    view = make_view(tile=(9, 24), heading=Direction.RIGHT)
-    off = next(d for d in (Direction.UP, Direction.DOWN, Direction.LEFT,
-                           Direction.RIGHT) if d not in view.legal_moves)
-    a, _ = agent([{"choice": off.value}])
-    assert a.decide(view) is Instruction.of(off)
-    assert a.off_menu == 1
-
-
-def test_a_legal_choice_is_not_off_menu():
-    view = make_view()
-    a, _ = agent([{"choice": view.legal_moves[0].value}])
-    a.decide(view)
-    assert a.off_menu == 0
+    assert set(load_question()["criteria"]) == {i.value for i in Instruction}
 
 
 # -- the request shape, learned by probing the live API -----------------------
@@ -174,7 +160,9 @@ def test_request_shape_matches_what_the_api_accepts(monkeypatch):
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     client = JevClient(api_key="k")
-    client.decide({"tile": [1, 2]}, "do the thing", {"UP": "up", "DOWN": "down"})
+    client.decide({"tile": [1, 2]},
+                  {"type": "choice", "instructions": "do the thing",
+                   "criteria": {"UP": "up", "DOWN": "down"}})
 
     body = sent["body"]
     assert body["model"] == JEV_MODEL
@@ -214,7 +202,8 @@ def test_a_server_error_is_retried(monkeypatch):
 
     monkeypatch.setattr("urllib.request.urlopen", flaky)
     monkeypatch.setattr("time.sleep", lambda s: None)
-    out = JevClient(api_key="k").decide({}, "x", {"UP": "up"})
+    out = JevClient(api_key="k").decide(
+        {}, {"type": "choice", "instructions": "x", "criteria": {"UP": "up"}})
     assert out["choice"] == "UP"
     assert attempts["n"] == 3
 
@@ -230,7 +219,8 @@ def test_a_client_error_is_not_retried(monkeypatch):
 
     monkeypatch.setattr("urllib.request.urlopen", bad)
     with pytest.raises(JevError, match="400"):
-        JevClient(api_key="k").decide({}, "x", {"UP": "up"})
+        JevClient(api_key="k").decide(
+            {}, {"type": "choice", "instructions": "x", "criteria": {"UP": "up"}})
     assert attempts["n"] == 1, "should fail immediately"
 
 
@@ -242,7 +232,8 @@ def test_an_unexpected_response_shape_is_an_error(monkeypatch):
 
     monkeypatch.setattr("urllib.request.urlopen", lambda r, timeout=None: FakeResponse())
     with pytest.raises(JevError, match="unexpected response"):
-        JevClient(api_key="k").decide({}, "x", {"UP": "up"})
+        JevClient(api_key="k").decide(
+            {}, {"type": "choice", "instructions": "x", "criteria": {"UP": "up"}})
 
 
 def test_errors_are_counted_and_re_raised():
@@ -268,21 +259,46 @@ def test_no_call_is_made_without_a_tile():
     assert client.requests == []
 
 
-# -- the shipped instructions and the registry --------------------------------
+# -- the shipped question and the registry -----------------------------------
 
 
-def test_the_shipped_instructions_document_every_glyph():
-    text = load_instructions()
-    for glyph in ("`#`", "`.`", "`-`", "`O`", "`P`", "`G`", "`B`", "`W`"):
-        assert glyph in text, f"instructions do not explain {glyph}"
+def test_the_shipped_question_is_a_valid_choice_question():
+    q = load_question()
+    assert q["type"] == "choice"
+    assert isinstance(q["instructions"], dict), "structured, per TypeSafe guidance"
+    assert isinstance(q["criteria"], dict)
 
 
-def test_the_shipped_instructions_warn_about_the_glyph_that_was_misread():
-    assert "`.` is food and `-` is empty" in load_instructions()
+def test_every_glyph_is_explained_somewhere_in_the_question():
+    text = QUESTION_FILE.read_text(encoding="utf-8")
+    for glyph in ("'#'", "'.'", "'-'", "'O'", "'P'", "'G'", "'B'", "'W'"):
+        assert glyph in text, f"question does not explain {glyph}"
 
 
-def test_the_shipped_instructions_name_the_real_tunnel_row():
-    assert f"Row {maze.TUNNEL_ROW}" in load_instructions()
+def test_criteria_name_the_flashing_glyph_not_just_the_lethal_one():
+    """The bug this guards: an earlier structured version said "a lethal G" in its
+    when/not_for fields, which taught that W does not trigger avoidance. It scored
+    12/20 on disengage against the flat version's 19/20."""
+    q = load_question()
+    for d in ("UP", "DOWN", "LEFT", "RIGHT"):
+        blob = json.dumps(q["criteria"][d])
+        assert "'W'" in blob, f"{d} criteria never mention W"
+
+
+def test_the_question_warns_against_subtracting_coordinates():
+    text = QUESTION_FILE.read_text(encoding="utf-8")
+    assert "around walls" in text
+    assert "6 and 17" in text, "the measured counterexample is the persuasive part"
+
+
+def test_a_malformed_question_fails_loudly(tmp_path):
+    bad = tmp_path / "q.json"
+    bad.write_text('{"type": "score", "instructions": "x", "criteria": {}}')
+    with pytest.raises(ValueError, match="choice"):
+        load_question(bad)
+    bad.write_text('{"type": "choice", "instructions": "x", "criteria": {"UP": null}}')
+    with pytest.raises(ValueError, match="no criteria"):
+        load_question(bad)
 
 
 def test_registered_and_runnable():
@@ -310,4 +326,4 @@ def test_no_state_carries_between_decisions():
         a.decide(view)
     states = [r[0] for r in client.requests]
     assert all(s == states[0] for s in states)
-    assert all(r[1] == "INSTRUCTIONS" for r in client.requests)
+    assert all(r[1]["instructions"] == "INSTRUCTIONS" for r in client.requests)

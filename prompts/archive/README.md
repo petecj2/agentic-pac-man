@@ -23,3 +23,20 @@ The cause is the finding worth keeping: written-out arithmetic made the model
 `llm-stateless-board-terse.md`, which keeps the procedure and adds back the worked
 one-word examples plus an explicit instruction to compute silently. That recovers 4
 output tokens and 545 ms with the procedure still present.
+
+## `jev-instructions.md`
+
+Jev's first question: a flat markdown string for `instructions` and one-line
+strings for `criteria`. It produced the 1,420-point game and **78/80** on the
+four-scenario probe.
+
+Replaced by `prompts/jev-question.json`, which uses the structured forms the API
+supports — an object for `instructions`, and per-option `criteria` objects with
+`what` / `when` / `not_for` / `examples`. Accuracy is a tie at the ceiling (79/80),
+but confidence rises on every scenario family: flee 0.40→0.55, chase 0.64→0.71,
+disengage 0.37→0.53, dots 0.51→0.57.
+
+Kept because the first *structured* attempt scored **worse** than this flat one —
+12/20 on disengage against its 19/20 — by naming "a lethal G" in its `when` and
+`not_for` fields and thereby teaching that `W` needs no avoidance. This file is the
+baseline that caught it.

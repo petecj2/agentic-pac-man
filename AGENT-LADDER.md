@@ -1024,6 +1024,48 @@ the full game - 74 decisions at ~$0.000065 each. Jev is ~30x cheaper than Haiku 
 ~1/40th of a cent per decision, which means cost has stopped being a consideration for
 this rung entirely.
 
+##### Improving the Jev question: structure helps, over-specifying hurts
+
+TypeSafe's docs turned out to document forms the first implementation was not using.
+`instructions` accepts a **string, object, or array** - "use an object when a
+description needs several kinds of guidance, such as what an option covers, what it
+doesn't cover, and some examples" - and each `criteria` value accepts a **string, an
+object, or null**, where the model sees your field names as well as their values. Up
+to 255 options, and the advice is to write descriptions that clearly separate options
+from one another.
+
+So `prompts/jev-question.json` now holds the whole question in the API's own shape:
+an `instructions` object (task, objective, board legend, how to measure distance,
+the frightened flags, a priority order) and per-option `criteria` objects with
+`what` / `when` / `not_for` / `examples`.
+
+**The dot-following probe could not measure the change** - both versions scored 20/20,
+because that probe is saturated. The scenarios that matter are the ones that killed
+Jev in play: it died three times while accepting 91% of its turns, so the weakness is
+survival, not execution. Four paired families, 20 trials each, constant answer = 50%:
+
+| scenario | flat question | structured question | conf flat → structured |
+|---|---|---|---|
+| flee a lethal `G` | 19/20 | **20/20** | 0.40 → **0.55** |
+| chase a blue `B` | 20/20 | 20/20 | 0.64 → **0.71** |
+| disengage from `W` | 19/20 | 19/20 | 0.37 → **0.53** |
+| follow the dots | 20/20 | 20/20 | 0.51 → **0.57** |
+| **overall** | 78/80 | **79/80** | |
+
+Accuracy is a tie at the ceiling - 79 against 78 is one call - so **the measurable
+gain is confidence, up on all four families.** Whether that converts into better play
+is untested; it is the signal Jev gives and no text model does, so it is worth having
+either way.
+
+**The first structured attempt was worse, and the reason is the lesson.** It scored
+**12/20 on disengage** against the flat version's 19/20, because its `when` and
+`not_for` fields said "a lethal `G`" - and a flashing ghost renders as `W`. Adding
+structure added a false specific, and the vaguer strings it replaced had simply
+deferred to the instructions' flag table, which covered all three ghost states.
+Precision about the wrong thing is worse than vagueness about the right one. The
+criteria now name every glyph they mean, and a test asserts `W` appears in all four
+directional criteria.
+
 ##### What the prompt does to Haiku: scores say nothing, latency says plenty
 
 Four prompts on Haiku, same seed, real time, one game each:
