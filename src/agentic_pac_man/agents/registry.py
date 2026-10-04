@@ -99,8 +99,9 @@ def _register_builtins() -> None:
     from .jev import JevAgent
     from .llm_stateless import (
         BOARD_PROMPT,
-        PROCEDURE_PROMPT,
+        EXAMPLES_PROMPT,
         STRATEGY_PROMPT,
+        TERSE_PROMPT,
         LlmStatelessAgent,
     )
     from .random_intersection import RandomIntersectionAgent
@@ -303,23 +304,38 @@ def _register_builtins() -> None:
     )
     register(
         AgentSpec(
-            name="llm-stateless-procedure",
+            name="llm-stateless-examples",
             tier=5,
             summary=(
-                "llm-stateless-board plus ghost-aware's decision procedure written "
-                "out as an algorithm. Deliberate distillation: it asks whether a "
-                "model can execute a described strategy, not whether it can devise "
-                "one."
+                "The board prompt plus four worked one-word examples. Haiku's best "
+                "measured game: 2,000 at 558 ms with 4 output tokens."
             ),
             requires=llm_requires,
             trigger=Trigger.DECISION_POINT,
             strict_moves=False,
         ),
         lambda seed: LlmStatelessAgent(
-            seed=seed,
-            prompt_file=PROCEDURE_PROMPT,
-            name="llm-stateless-procedure",
-            send_board=True,
+            seed=seed, prompt_file=EXAMPLES_PROMPT,
+            name="llm-stateless-examples", send_board=True,
+        ),
+    )
+    register(
+        AgentSpec(
+            name="llm-stateless-terse",
+            tier=5,
+            summary=(
+                "Board, examples, and ghost-aware's procedure together, with the "
+                "measured-wrong Manhattan instruction removed. The procedure alone "
+                "made Haiku narrate 417 tokens of arithmetic; the examples bring it "
+                "back to 4."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: LlmStatelessAgent(
+            seed=seed, prompt_file=TERSE_PROMPT,
+            name="llm-stateless-terse", send_board=True,
         ),
     )
     register(

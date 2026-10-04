@@ -295,34 +295,27 @@ MECHANICS_PROMPT = _PROMPTS / "llm-stateless.md"
 #: Only the state payload is re-evaluated each time (see :data:`MODEL_FIELDS`).
 STRATEGY_PROMPT = _PROMPTS / "llm-stateless-strategy.md"
 
-#: Strategy, plus `ghost-aware`'s actual decision procedure written out as an
-#: algorithm: the distance-to-food cost, the 12-per-step danger penalty inside a
-#: radius of 4, the flat 500 for a ghost on the destination, and the chase branch
-#: while frightened. Deliberate distillation - it asks whether a model can *execute*
-#: a described algorithm, which is a different question from whether it can devise
-#: one, and §9.2 says so rather than letting the two blur.
+#: Everything: mechanics, strategy, the board legend, four worked one-word examples,
+#: `ghost-aware`'s procedure, and a closing reminder that the reply is still one word.
 #:
-#: **Needs the board to be actionable.** Every step is phrased in steps-away through
-#: the maze, and the JSON payload carries only `dots_left`, a scalar. Paired with a
-#: prompt that does not document the board render, the procedure describes
-#: measurements the model cannot take.
-STRATEGY2_PROMPT = _PROMPTS / "llm-stateless-strategy2.md"
+#: The combination matters. The procedure *alone* beside the board scored 290 on Haiku
+#: because written-out arithmetic made the model narrate it - 417 output tokens against
+#: 4, so 4,547 ms and 27.6 tiles of slip. Adding the one-word examples back recovers 4
+#: tokens and 545 ms with the procedure still in place: **worked examples teach response
+#: shape**, and an algorithm without them teaches the shape of an algorithm.
+#:
+#: Also the first prompt to drop the Manhattan instruction. Its predecessors told the
+#: model to judge ghost distance by adding coordinate differences, which is measured
+#: wrong - two ghosts at Manhattan 6 and 17 were both exactly 12 steps away through the
+#: corridors. With a board supplied, counting along the open path is possible.
+#:
+#: 6,211 tokens by the API counter, so cacheable with room to spare.
+TERSE_PROMPT = _PROMPTS / "llm-stateless-board-terse.md"
 
-#: The runnable combination: mechanics, strategy, the board legend, and
-#: `ghost-aware`'s procedure written out with two worked examples - one invented,
-#: one computed from a real frame where the danger penalty flips the choice.
-#:
-#: This exists because `STRATEGY2_PROMPT` describes measurements it does not supply.
-#: Every step of the procedure is phrased in steps-away through the maze, and the
-#: JSON payload carries only `dots_left`, a scalar - so the procedure is only
-#: actionable paired with a documented board.
-#:
-#: **Verified at 4,249 tokens by the API's own counter**, which clears Anthropic's
-#: 4,096 minimum by 153. That margin is thin and the estimate used elsewhere in this
-#: file (chars/3.5) reads 183 tokens *high* on prose, so shortening this prompt can
-#: silently drop it below the threshold and cost the 5.6x caching speedup. Measure,
-#: do not estimate.
-PROCEDURE_PROMPT = _PROMPTS / "llm-stateless-board-procedure.md"
+#: The four worked examples added to the board prompt. Haiku's best measured game
+#: (2,000) used this, and it is registered so the ladder contains it rather than it
+#: being reachable only through an env override.
+EXAMPLES_PROMPT = _PROMPTS / "llm-stateless-board-examples.md"
 
 #: Strategy, plus a documented legend for the full-board render. Pairs with
 #: ``send_board=True``; the two must travel together, since a board the prompt does

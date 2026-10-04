@@ -31,8 +31,8 @@ from agentic_pac_man.agents.llm_stateless import (
     REASONING_REPLY_TOKENS,
     MECHANICS_PROMPT,
     MODEL_FIELDS,
-    PROCEDURE_PROMPT,
-    STRATEGY2_PROMPT,
+    EXAMPLES_PROMPT,
+    TERSE_PROMPT,
     STRATEGY_PROMPT,
     LlmStatelessAgent,
     flip_tile,
@@ -937,103 +937,58 @@ def test_importing_the_agent_loads_dotenv():
     assert "loaded" in out.stdout, out.stderr[-300:]
 
 
-# -- strategy2: ghost-aware's procedure written out --------------------------
 
 
-def test_strategy2_starts_with_the_strategy_prompt_verbatim():
-    """"Same as the original, plus a section" is the contract. If the strategy
-    prompt is edited and this fails, propagate the edit - do not relax the test,
-    because the pair is only a clean comparison while nothing else differs."""
-    base = STRATEGY_PROMPT.read_text(encoding="utf-8").rstrip("\n")
-    assert STRATEGY2_PROMPT.read_text(encoding="utf-8").startswith(base)
+# -- the live board prompts ---------------------------------------------------
 
 
-def test_strategy2_states_ghost_awares_real_constants():
-    """The numbers must match the code, or the prompt teaches a different policy
-    than the one it claims to describe."""
-    from agentic_pac_man.agents import ghost_aware as ga
-
-    text = STRATEGY2_PROMPT.read_text(encoding="utf-8")
-    assert str(ga.DANGER_WEIGHT) in text, "danger penalty per step"
-    assert str(ga.DANGER_RADIUS) in text, "radius within which danger counts"
-    assert str(ga.DANGER_OCCUPIED) in text, "flat cost for a ghost on the tile"
+def test_terse_prompt_drops_the_measured_wrong_manhattan_instruction():
+    """Its predecessors told the model to judge ghost distance by adding coordinate
+    differences. Two ghosts at Manhattan 6 and 17 were both exactly 12 steps away
+    through the corridors, so that instruction asks for a wrong number."""
+    text = TERSE_PROMPT.read_text(encoding="utf-8")
+    assert "add the column difference" not in text
+    assert "counting along the open path" in text
 
 
-def test_strategy2_describes_the_chase_branch():
-    text = STRATEGY2_PROMPT.read_text(encoding="utf-8").lower()
-    assert "edible" in text and "flashing" in text
-
-
-def test_strategy2_warns_that_coordinates_are_not_distances():
-    """ghost-aware measures through the maze. Manhattan arithmetic on this board is
-    wrong by a factor of two or more - two ghosts measured at 6 and 17 apart in
-    coordinates were both 12 steps away."""
-    text = STRATEGY2_PROMPT.read_text(encoding="utf-8")
-    assert "steps-away" in text
-    assert "around" in text and "walls" in text
-
-
-def test_strategy2_records_what_the_procedure_omits():
-    """Stating the limits keeps it a baseline rather than a ceiling."""
-    text = STRATEGY2_PROMPT.read_text(encoding="utf-8").lower()
-    assert "does not save energizers" in text
-    assert "all four ghosts identically" in text
-
-
-def test_strategy2_is_not_yet_long_enough_to_cache_on_anthropic():
-    """Documents a live constraint rather than asserting a target: at 3,567 tokens
-    it sits under the measured 4,096 minimum, so an Anthropic run of this prompt
-    pays full input price on every call and loses the 5.6x latency win."""
-    tokens = len(STRATEGY2_PROMPT.read_text(encoding="utf-8")) / 3.5
-    assert tokens < LlmStatelessAgent.ANTHROPIC_CACHE_MINIMUM_TOKENS
-
-
-# -- the runnable combination -------------------------------------------------
-
-
-def test_procedure_prompt_starts_with_the_board_prompt_verbatim():
-    base = BOARD_PROMPT.read_text(encoding="utf-8").rstrip("\n")
-    assert PROCEDURE_PROMPT.read_text(encoding="utf-8").startswith(base)
-
-
-def test_procedure_prompt_documents_the_board_and_the_procedure():
-    """The whole reason this file exists: strategy2's steps-away instructions are
-    unactionable without a documented board."""
-    text = PROCEDURE_PROMPT.read_text(encoding="utf-8")
-    assert "# The map" in text, "board legend missing"
-    assert "floor you have already cleared" in text
+def test_terse_prompt_has_the_procedure_and_the_one_word_examples():
+    """Both halves are needed. The procedure alone made Haiku narrate 417 tokens of
+    arithmetic; the examples teach the response shape that brings it back to 4."""
+    text = TERSE_PROMPT.read_text(encoding="utf-8")
     assert "steps-away" in text, "procedure missing"
+    assert text.count("Correct reply:") == 4, "one-word examples missing"
+    assert "One word. A reply" in text, "closing reminder missing"
 
 
-def test_procedure_prompt_carries_the_real_worked_example():
-    """Computed from an actual frame where the danger penalty flips the choice -
-    food 0 steps away but a ghost 3 steps away, so the greedy move is the worst."""
-    text = PROCEDURE_PROMPT.read_text(encoding="utf-8")
-    assert "from a real board" in text
-    assert "12 x (4 - 3)" in text
+def test_terse_prompt_clears_the_cache_minimum_with_room():
+    """6,211 tokens by the API counter against a 4,096 minimum. Unlike its
+    predecessor, which cleared it by 153, this has margin an edit will not erase."""
+    chars = len(TERSE_PROMPT.read_text(encoding="utf-8"))
+    assert chars >= 18_000, f"{chars} chars; re-measure before shortening"
 
 
-def test_procedure_prompt_stays_long_enough_to_cache():
-    """Guards a thin margin. The API counter puts this at 4,249 tokens against a
-    4,096 minimum - 153 to spare - and the chars/3.5 estimate used elsewhere reads
-    183 *high* on prose, so it cannot be trusted to protect the threshold. This
-    watermark is the character count at the verified measurement; dropping below it
-    risks silently losing caching, which is worth 5.6x on latency.
-    """
-    chars = len(PROCEDURE_PROMPT.read_text(encoding="utf-8"))
-    assert chars >= 14_400, (
-        f"{chars} chars; verified cacheable at 14,471. Re-measure with "
-        f"anthropic count_tokens before shortening."
-    )
-
-
-def test_procedure_agent_is_registered_and_sends_the_board(monkeypatch):
+def test_both_board_prompts_are_registered(monkeypatch):
+    """Haiku's best game used board-examples, which for a while was reachable only
+    through an env override and so absent from the ladder."""
     monkeypatch.setattr(
         LlmStatelessAgent, "_build_chat",
         staticmethod(lambda *a, **k: StubChat(["DOWN"])),
     )
-    spec = registry.get("llm-stateless-procedure")
-    assert spec.runnable and not spec.strict_moves
-    made = registry.create("llm-stateless-procedure", seed=1)
-    assert made.send_board is True
-    assert "steps-away" in made.system_prompt
+    for name, prompt in (("llm-stateless-examples", EXAMPLES_PROMPT),
+                         ("llm-stateless-terse", TERSE_PROMPT)):
+        spec = registry.get(name)
+        assert spec.runnable and not spec.strict_moves
+        made = registry.create(name, seed=1)
+        assert made.send_board is True
+        assert made.system_prompt == prompt.read_text(encoding="utf-8")
+
+
+def test_archived_prompts_are_not_referenced_by_code():
+    """The archive holds evidence for measured results, not usable prompts."""
+    import subprocess
+    archived = ["llm-stateless-strategy2.md", "llm-stateless-board-procedure.md"]
+    for name in archived:
+        hits = subprocess.run(["grep", "-rl", name, "src/"],
+                              capture_output=True, text=True,
+                              cwd="/Users/pete.johnson/agentic-pac-man").stdout
+        assert not hits.strip(), f"{name} is archived but still referenced: {hits}"
