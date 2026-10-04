@@ -1024,6 +1024,52 @@ the full game - 74 decisions at ~$0.000065 each. Jev is ~30x cheaper than Haiku 
 ~1/40th of a cent per decision, which means cost has stopped being a consideration for
 this rung entirely.
 
+##### What the prompt does to Haiku, at matched latency
+
+Three prompts, same model, same seed, real time. The first two land within 20 ms of
+each other, which makes them the cleanest comparison in this document - same speed,
+different information:
+
+| prompt | score | decisions | p50 | slip | output tok | wall moves |
+|---|---|---|---|---|---|---|
+| **board + examples** | **2,000** | 66 | 558 ms | 3.4 t | 4 | 0 |
+| strategy, **no board** | 870 | 43 | 538 ms | 3.3 t | — | 1 |
+| board + **procedure** | 290 | 11 | 4,547 ms | 27.6 t | **417** | 7 |
+
+**Haiku needs the board: 2,000 with it against 870 without, at equal speed.** That
+question had been open because every Haiku measurement until now used a board. The
+28x32 ASCII maze is worth roughly 1,100 points.
+
+**And writing out an algorithm backfires, for a reason worth keeping.** Spelling out
+`ghost-aware`'s procedure made Haiku *narrate* it - 417 output tokens against 4 - so it
+computes step counts and costs in prose on every decision. Caching was working
+(`cache_read` 4,243); the cost was purely generation. 4,547 ms is 27.6 tiles of slip,
+hence 11 decisions, 7 wall moves and 290 points.
+
+The mechanism is specific: **worked examples teach response shape.** The examples
+prompt shows four one-word answers and gets a one-word answer; the procedure prompt
+shows arithmetic tables and gets arithmetic. Which also retires an earlier conclusion
+here - the four worked examples were added to force terseness, judged to have failed,
+and credited only with crossing the cache threshold. They were doing the terseness job
+the whole time; there was simply no contrast to see it against until a prompt without
+them produced 417 tokens.
+
+**A prediction that was wrong, usefully.** The strategy prompt was expected to run at
+~3.1 s because it sits under the 4,096-token cache minimum. It ran at 538 ms. "Uncached"
+had been conflated with "slow": the 3.1 s figure came from the uncached *4,800-token*
+prompt, and a 2,400-token prompt simply prefills quickly. Caching matters for large
+prompts; a small prompt does not need it. That accident is what produced the matched
+latency above.
+
+##### A flaw still live in the best-scoring prompt
+
+`board-examples` tells the model to judge ghost distance by adding the column
+difference to the row difference. **That is measured to be wrong** - two ghosts at
+Manhattan 6 and 17 from Pac-Man were both exactly 12 steps away through the maze - and
+now that a board is supplied, counting along the open path is possible. It is left in
+place rather than edited because the 2,000 above was measured with it, and the fix
+belongs in a successor prompt where it can be measured rather than assumed.
+
 ##### Two corrections to figures used earlier in this document
 
 - **The payload is 717 tokens, not ~310.** Measured from API token counts. ASCII art
