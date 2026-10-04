@@ -295,6 +295,19 @@ MECHANICS_PROMPT = _PROMPTS / "llm-stateless.md"
 #: Only the state payload is re-evaluated each time (see :data:`MODEL_FIELDS`).
 STRATEGY_PROMPT = _PROMPTS / "llm-stateless-strategy.md"
 
+#: Strategy, plus `ghost-aware`'s actual decision procedure written out as an
+#: algorithm: the distance-to-food cost, the 12-per-step danger penalty inside a
+#: radius of 4, the flat 500 for a ghost on the destination, and the chase branch
+#: while frightened. Deliberate distillation - it asks whether a model can *execute*
+#: a described algorithm, which is a different question from whether it can devise
+#: one, and §9.2 says so rather than letting the two blur.
+#:
+#: **Needs the board to be actionable.** Every step is phrased in steps-away through
+#: the maze, and the JSON payload carries only `dots_left`, a scalar. Paired with a
+#: prompt that does not document the board render, the procedure describes
+#: measurements the model cannot take.
+STRATEGY2_PROMPT = _PROMPTS / "llm-stateless-strategy2.md"
+
 #: Strategy, plus a documented legend for the full-board render. Pairs with
 #: ``send_board=True``; the two must travel together, since a board the prompt does
 #: not explain is worse than no board at all (see :data:`FLOOR`).

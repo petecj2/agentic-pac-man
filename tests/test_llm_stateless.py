@@ -31,6 +31,7 @@ from agentic_pac_man.agents.llm_stateless import (
     REASONING_REPLY_TOKENS,
     MECHANICS_PROMPT,
     MODEL_FIELDS,
+    STRATEGY2_PROMPT,
     STRATEGY_PROMPT,
     LlmStatelessAgent,
     flip_tile,
@@ -933,3 +934,54 @@ def test_importing_the_agent_loads_dotenv():
     if not Path("/Users/pete.johnson/agentic-pac-man/.env").is_file():
         pytest.skip("no .env in this checkout")
     assert "loaded" in out.stdout, out.stderr[-300:]
+
+
+# -- strategy2: ghost-aware's procedure written out --------------------------
+
+
+def test_strategy2_starts_with_the_strategy_prompt_verbatim():
+    """"Same as the original, plus a section" is the contract. If the strategy
+    prompt is edited and this fails, propagate the edit - do not relax the test,
+    because the pair is only a clean comparison while nothing else differs."""
+    base = STRATEGY_PROMPT.read_text(encoding="utf-8").rstrip("\n")
+    assert STRATEGY2_PROMPT.read_text(encoding="utf-8").startswith(base)
+
+
+def test_strategy2_states_ghost_awares_real_constants():
+    """The numbers must match the code, or the prompt teaches a different policy
+    than the one it claims to describe."""
+    from agentic_pac_man.agents import ghost_aware as ga
+
+    text = STRATEGY2_PROMPT.read_text(encoding="utf-8")
+    assert str(ga.DANGER_WEIGHT) in text, "danger penalty per step"
+    assert str(ga.DANGER_RADIUS) in text, "radius within which danger counts"
+    assert str(ga.DANGER_OCCUPIED) in text, "flat cost for a ghost on the tile"
+
+
+def test_strategy2_describes_the_chase_branch():
+    text = STRATEGY2_PROMPT.read_text(encoding="utf-8").lower()
+    assert "edible" in text and "flashing" in text
+
+
+def test_strategy2_warns_that_coordinates_are_not_distances():
+    """ghost-aware measures through the maze. Manhattan arithmetic on this board is
+    wrong by a factor of two or more - two ghosts measured at 6 and 17 apart in
+    coordinates were both 12 steps away."""
+    text = STRATEGY2_PROMPT.read_text(encoding="utf-8")
+    assert "steps-away" in text
+    assert "around" in text and "walls" in text
+
+
+def test_strategy2_records_what_the_procedure_omits():
+    """Stating the limits keeps it a baseline rather than a ceiling."""
+    text = STRATEGY2_PROMPT.read_text(encoding="utf-8").lower()
+    assert "does not save energizers" in text
+    assert "all four ghosts identically" in text
+
+
+def test_strategy2_is_not_yet_long_enough_to_cache_on_anthropic():
+    """Documents a live constraint rather than asserting a target: at 3,567 tokens
+    it sits under the measured 4,096 minimum, so an Anthropic run of this prompt
+    pays full input price on every call and loses the 5.6x latency win."""
+    tokens = len(STRATEGY2_PROMPT.read_text(encoding="utf-8")) / 3.5
+    assert tokens < LlmStatelessAgent.ANTHROPIC_CACHE_MINIMUM_TOKENS

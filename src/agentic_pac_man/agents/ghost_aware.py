@@ -14,22 +14,21 @@ Both are expressed as distance fields, so a decision is still a handful of
 dictionary lookups: one multi-source search from the dots, one from the dangerous
 ghosts, recomputed only when their positions change.
 
-Asked every frame, deliberately
--------------------------------
-This is the first policy to declare ``Trigger.EVERY_FRAME`` rather than answering
-only at junctions, and the difference was measured rather than assumed. Over five
-games: asked at decision points it averages 4058, which is indistinguishable from
-`dot-seeker`'s 3860; asked every frame it averages 4688 and set the project's best
-score so far.
+Asked at junctions, after a reversal
+-----------------------------------
+This policy once declared ``Trigger.EVERY_FRAME`` on the strength of five games -
+4688 dense against 4058 sparse - and the reasoning was appealing: a *goal* barely
+moves, so sampling it sparsely loses nothing, but a *threat* moves every frame, so
+two or three samples a second is too coarse to react to.
 
-The reason generalises. A **goal** barely moves - a dot stays where it is - so the
-sparse trigger loses nothing, which is why `dot-seeker` is well served by it. A
-**threat** moves every frame, so sampling danger two or three times a second is too
-coarse to act on. The right trigger follows from what a policy reasons about.
+**220 games per agent reversed it.** The sparse trigger wins by +691 [+383, +998],
+and this agent is registered as ``DECISION_POINT``. The dense variant is kept as
+`ghost-aware-dense` precisely because it documents the finding: asked 60 times a
+second the policy *dithers*, changing its mind faster than Pac-Man can act, and the
+reversals cost more than the extra reaction time buys. See AGENT-LADDER.md section 7.
 
-The cost shows up in the records: re-deciding mid-corridor means about one request
-in ten is refused by the hardware, so ``turn_accepted`` falls from 100% to ~92%.
-That is the expected price of reacting, not a defect.
+The appealing argument was not wrong about threats moving. It was wrong about what
+to do with that, and five games could not tell the difference.
 
 Deliberately left out
 ---------------------
