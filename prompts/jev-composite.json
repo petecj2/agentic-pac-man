@@ -1,0 +1,139 @@
+{
+  "_comment": "Composite scoring, per TypeSafe's pattern of the same name: atomic per-direction scores combined with weights this project controls in code. Jev does perception; the arithmetic happens in Python where it can be exact. Contrast prompts/jev-question.json, which asks one broad Choice question - the shape TypeSafe's own guidance warns about, because 'broad questions hide several judgments behind one answer'.",
+  "_weights_note": "Untuned starting values, not measured. They encode ghost-aware's ordering - safety clearly ahead of food - rather than its constants, which are in units of maze steps and do not transfer to a 0-4 score. Tune these, not the prompt: that is the point of the pattern.",
+  "weights": {
+    "danger": 3.0,
+    "food": 1.0
+  },
+  "max_level": 4,
+  "questions": {
+    "danger_UP": {
+      "type": "score",
+      "instructions": {
+        "judge": "How dangerous is it to go UP from 'P' right now?",
+        "look_only": "Consider only the path leading upward, towards lower row numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "A 'B' is edible and is NOT dangerous. A 'W' is, because the window is ending."
+      },
+      "criteria": [
+        "Nothing threatening that way for many steps along the open path - safe.",
+        "A 'G' or 'W' lies that way but far off, more than about 8 steps.",
+        "A 'G' or 'W' is roughly 4 to 8 steps that way - worth avoiding.",
+        "A 'G' or 'W' is within about 3 steps that way - likely death.",
+        "A 'G' or 'W' is on or immediately beside that tile - near-certain death."
+      ]
+    },
+    "food_UP": {
+      "type": "score",
+      "instructions": {
+        "judge": "How much uneaten food lies UP of 'P' right now?",
+        "look_only": "Consider only the path leading upward, towards lower row numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "Count '.' characters. '-' is already cleared and worth nothing."
+      },
+      "criteria": [
+        "Only '-' that way for a long stretch - ground already cleared, worth nothing.",
+        "One or two '.' that way, then cleared floor.",
+        "A short run of '.' that way.",
+        "A long run of '.' that way.",
+        "Dense uneaten '.' that way, or an 'O' energizer, or a 'B' edible ghost to eat."
+      ]
+    },
+    "danger_DOWN": {
+      "type": "score",
+      "instructions": {
+        "judge": "How dangerous is it to go DOWN from 'P' right now?",
+        "look_only": "Consider only the path leading downward, towards higher row numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "A 'B' is edible and is NOT dangerous. A 'W' is, because the window is ending."
+      },
+      "criteria": [
+        "Nothing threatening that way for many steps along the open path - safe.",
+        "A 'G' or 'W' lies that way but far off, more than about 8 steps.",
+        "A 'G' or 'W' is roughly 4 to 8 steps that way - worth avoiding.",
+        "A 'G' or 'W' is within about 3 steps that way - likely death.",
+        "A 'G' or 'W' is on or immediately beside that tile - near-certain death."
+      ]
+    },
+    "food_DOWN": {
+      "type": "score",
+      "instructions": {
+        "judge": "How much uneaten food lies DOWN of 'P' right now?",
+        "look_only": "Consider only the path leading downward, towards higher row numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "Count '.' characters. '-' is already cleared and worth nothing."
+      },
+      "criteria": [
+        "Only '-' that way for a long stretch - ground already cleared, worth nothing.",
+        "One or two '.' that way, then cleared floor.",
+        "A short run of '.' that way.",
+        "A long run of '.' that way.",
+        "Dense uneaten '.' that way, or an 'O' energizer, or a 'B' edible ghost to eat."
+      ]
+    },
+    "danger_LEFT": {
+      "type": "score",
+      "instructions": {
+        "judge": "How dangerous is it to go LEFT from 'P' right now?",
+        "look_only": "Consider only the path leading leftward, towards lower column numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "A 'B' is edible and is NOT dangerous. A 'W' is, because the window is ending."
+      },
+      "criteria": [
+        "Nothing threatening that way for many steps along the open path - safe.",
+        "A 'G' or 'W' lies that way but far off, more than about 8 steps.",
+        "A 'G' or 'W' is roughly 4 to 8 steps that way - worth avoiding.",
+        "A 'G' or 'W' is within about 3 steps that way - likely death.",
+        "A 'G' or 'W' is on or immediately beside that tile - near-certain death."
+      ]
+    },
+    "food_LEFT": {
+      "type": "score",
+      "instructions": {
+        "judge": "How much uneaten food lies LEFT of 'P' right now?",
+        "look_only": "Consider only the path leading leftward, towards lower column numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "Count '.' characters. '-' is already cleared and worth nothing."
+      },
+      "criteria": [
+        "Only '-' that way for a long stretch - ground already cleared, worth nothing.",
+        "One or two '.' that way, then cleared floor.",
+        "A short run of '.' that way.",
+        "A long run of '.' that way.",
+        "Dense uneaten '.' that way, or an 'O' energizer, or a 'B' edible ghost to eat."
+      ]
+    },
+    "danger_RIGHT": {
+      "type": "score",
+      "instructions": {
+        "judge": "How dangerous is it to go RIGHT from 'P' right now?",
+        "look_only": "Consider only the path leading rightward, towards higher column numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "A 'B' is edible and is NOT dangerous. A 'W' is, because the window is ending."
+      },
+      "criteria": [
+        "Nothing threatening that way for many steps along the open path - safe.",
+        "A 'G' or 'W' lies that way but far off, more than about 8 steps.",
+        "A 'G' or 'W' is roughly 4 to 8 steps that way - worth avoiding.",
+        "A 'G' or 'W' is within about 3 steps that way - likely death.",
+        "A 'G' or 'W' is on or immediately beside that tile - near-certain death."
+      ]
+    },
+    "food_RIGHT": {
+      "type": "score",
+      "instructions": {
+        "judge": "How much uneaten food lies RIGHT of 'P' right now?",
+        "look_only": "Consider only the path leading rightward, towards higher column numbers from 'P'. Ignore every other direction.",
+        "board": "state.board is the whole maze, 32 rows of 28 characters, row 0 at the top. Row and column indices match state.tile, so tile [18,24] puts 'P' at row 24, column 18. '#'=wall, '.'=uneaten dot, '-'=floor already cleared, 'O'=energizer, 'P'=Pac-Man, 'G'=a ghost that kills on contact, 'B'=a ghost that is edible right now, 'W'=an edible ghost about to turn lethal so treat it as 'G'. '.' is food and '-' is empty - do not swap them. Count distance in steps along the open path, going around walls; do not subtract coordinates, because two ghosts whose coordinates sat 6 and 17 from Pac-Man were both exactly 12 steps away.",
+        "note": "Count '.' characters. '-' is already cleared and worth nothing."
+      },
+      "criteria": [
+        "Only '-' that way for a long stretch - ground already cleared, worth nothing.",
+        "One or two '.' that way, then cleared floor.",
+        "A short run of '.' that way.",
+        "A long run of '.' that way.",
+        "Dense uneaten '.' that way, or an 'O' energizer, or a 'B' edible ghost to eat."
+      ]
+    }
+  }
+}

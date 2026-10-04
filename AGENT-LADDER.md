@@ -1066,6 +1066,58 @@ Precision about the wrong thing is worse than vagueness about the right one. The
 criteria now name every glyph they mean, and a test asserts `W` appears in all four
 directional criteria.
 
+##### `jev-composite`: following TypeSafe's own advice, with a caveat
+
+The research said we were using Jev the way its documentation singles out as wrong.
+*"This is probably the most important concept in this guide. Broad questions hide
+several judgments behind one answer."* `jev-board` asks one: *here is a maze, pick a
+direction* - which hides where the food is, where the threats are, which flag applies,
+how far each is around walls, and how to trade those off. And Jev had been saying so:
+**every decision it has made for this project came back under 0.6 confidence**, the
+floor at which TypeSafe's confidence-routing pattern says not to act automatically.
+
+`jev-composite` follows their composite-scoring pattern instead - "break the judgment
+into atomic scores, combine with weights you control in code." Two Score questions per
+*legal* direction, how dangerous and how much food, combined in Python.
+
+**Decomposition is free here, which is the surprising part:**
+
+| request | p50 | cost per call |
+|---|---|---|
+| 1 broad Choice | 185 ms | $0.000097 |
+| 4 atomic Scores | 267 ms | $0.000048 |
+| **8 atomic Scores** | **164 ms** | **$0.000068** |
+
+Eight questions cost no more wall clock than one, because Jev answers a request in a
+single parallel pass, and they are cheaper because each question's instructions are
+shorter than the one big question object.
+
+**It is a hybrid and should not be read as the model improving.** The weights encode
+`ghost-aware`'s *ordering* - safety clearly ahead of food, 3:1 - though not its
+constants, which are in maze steps and do not transfer to a 0-4 score. Jev contributes
+perception; the arithmetic is ours. The claim on offer is narrow: that moving the
+arithmetic out of the model helps, if it does.
+
+###### Two reasons to doubt it before playing it
+
+Live on three real boards it chose legally in 177-320 ms, and the utilities
+discriminated. But:
+
+- **Confidence collapsed to 0.05-0.09**, against the Choice version's 0.39-0.55, and
+  all three decisions fell under the floor. This is partly expected - the docs note
+  Score questions are "naturally more prone to ambiguity than Choices" because they
+  measure distance from a peak level - but an order of magnitude lower is more than
+  that explains.
+- **The scores cluster.** Danger came back in 0.33-0.56 and food in 0.20-0.32 across
+  every direction, on boards where the ghosts are in specific places. Narrow bands
+  mean the decision turns on small differences, and small differences with near-zero
+  confidence are hard to distinguish from noise.
+
+So the pattern is the documented one and the plumbing is measured, but the early
+signals do not say it will play better. Both Jev rungs are registered so the question
+can be settled rather than argued - and at roughly a cent a game, this is the one
+place in the project where ~114 games is affordable twice over.
+
 ##### What the prompt does to Haiku: scores say nothing, latency says plenty
 
 Four prompts on Haiku, same seed, real time, one game each:

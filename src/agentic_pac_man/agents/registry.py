@@ -97,6 +97,7 @@ def _register_builtins() -> None:
     from .ghost_aware import GhostAwareAgent
     from .ghost_aware_frightened import GhostAwareFrightenedAgent
     from .jev import JevAgent
+    from .jev_composite import JevCompositeAgent
     from .llm_stateless import (
         BOARD_PROMPT,
         EXAMPLES_PROMPT,
@@ -354,6 +355,23 @@ def _register_builtins() -> None:
             strict_moves=False,
         ),
         lambda seed: JevAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="jev-composite",
+            tier=5,
+            summary=(
+                "Jev doing perception and this project doing the arithmetic: two "
+                "atomic score questions per legal direction - how dangerous, how "
+                "much food - combined with weights in code. TypeSafe's composite "
+                "scoring pattern, because one broad question 'hides several "
+                "judgments behind one answer'. A hybrid, not a model playing alone."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevCompositeAgent(seed=seed),
     )
     register(
         AgentSpec(
