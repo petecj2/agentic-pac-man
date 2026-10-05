@@ -1940,6 +1940,87 @@ and windows scoring nothing went back from 1 of 26 to 6 of 29 with incidental pe
 up from 5 to 8. The energizer goals remain the most lethal per decision in the agent
 (`energizer_26_4` at 5.1 per 100).
 
+#### Tried and reverted: escape hysteresis and removing the finish pull
+
+Reverted in `197659a`, kept here because both halves are measurements worth having.
+The code is in `d150b7a` if either is picked up again.
+
+**Escape hysteresis worked on its own terms.** `ESCAPE_TRIGGER = 6` to be worth
+choosing, `ESCAPE_CLEAR = 12` to count as escaped, and no longer offered merely
+because a killer exists somewhere:
+
+| escape | before | after |
+|---|---|---|
+| median hold | **0 frames** | 48 frames |
+| dots per decision | 0.48 | **0.79** |
+| share of all dots eaten there | 5.3% | **8.1%** |
+| frames spent in it | 12.3% | 12.1% |
+| deaths / per 100 decisions | 5 / 2.0 | 7 / **3.4** |
+
+The churn is genuinely gone and productivity nearly doubled at no extra time cost. It
+also got more lethal, which is the price of persisting in a goal rather than
+abandoning it instantly. `ESCAPE_CLEAR = 12` is probably too far; 9 would keep the
+hysteresis without holding Pac-Man in flight for a quarter of a life.
+
+**Removing `finish_level`'s pull was wrong, and the way it was wrong is the lesson.**
+An offline harness tested a centre-of-mass pull at weights 0.15-2.0, committing to the
+local clump, and a two-step tour lookahead, all against a greedy nearest-dot tour on
+random and clustered remnants. All three changed nothing, and allowed to reverse the
+router matched the tour to within 0-6% - so the whole 34-70% overhead is the
+no-reversal rule, the game's and not the agent's.
+
+**The harness had no ghosts in it, and that is exactly the variable that mattered.**
+With a flat goal gradient - and distance-to-nearest-dot *is* flat inside a dot field -
+the danger term is the only thing left to decide a move, so the pull's real job was
+breaking ties the danger penalty otherwise dominates. An empty board cannot show that.
+In the game, `finish_level` went **0.57 to 0.07 dots per decision**, an eightfold
+collapse invisible to the measurement that was trusted. The same mistake as the
+benchmark early in this project that timed one identical payload repeatedly and so
+measured prompt caching instead of work: isolating a thing whose entire function is
+interaction.
+
+Raising `FINISH_DOTS` from 60 to 100 did nothing at all - usage went 1.8% to 1.7% - so
+that goal's scarcity was never about availability.
+
+**The combined run:** mean 3,354, median 3,270, **stdev 623**, and the level clears
+gone (0/10 against 3/10). Variance collapsing like that is the signature of a
+systematic block rather than bad luck. Escape was not the cause - same frame share,
+more dots eaten there - and `finish_level` is only 1.7% of decisions, too small to
+carry a 923-point drop alone. One ten-game run could not attribute the rest, which is
+the reason for reverting rather than iterating again.
+
+#### Where this line stops, and why
+
+Four ten-game runs of the same seeds: **3,952 / 4,071 / 4,277 / 3,354**, with standard
+deviations of 1,486 / 2,406 / 1,718 / 623. At those spreads the standard error on ten
+games is roughly 200-760 points, so differences under about 1,500 are not resolvable
+at this sample size. Three of the four runs sit inside that band of each other.
+
+What ten games *did* resolve reliably was never the score:
+
+- **categorical capability** - 0/10 games reaching level 2 against 3/10;
+- **per-goal death rates per 100 decisions**, which is what cleared `clear_bot-right`
+  of being the problem (2.8 per 100 against `energizer_1_24`'s 6.2) and found the real
+  fault in threat perception;
+- **mechanism counters** - `achieved` replans going 7 to 116, escape's median hold
+  going 0 to 48 frames, windows scoring nothing going 7-of-26 to 1-of-26.
+
+Further tuning of this rung needs ~50-100 games per variant to separate score effects
+from noise. At human speed that is two to four hours of wall clock per variant, and the
+tuning knobs left are the ones already measured as marginal.
+
+The planner line delivered its finding: **planning rather than the model is what moved
+the score.** Every reactive LLM agent topped out at 2,000 and both planners sit near
+4,000 with level clears. That claim does not need another decimal place.
+
+What it cannot do is **learn**. Every game starts from the same frozen priors - the
+occupancy table measured from `ghost-aware` and the 199 attributed deaths - and the
+selection bias in that prior was flagged three times in this document and is
+unfixable from that dataset, because it was measured under a policy that avoided
+danger. An agent with memory would build its prior **under its own policy**, which is
+the one thing that makes the conditional occupancy honest. That is a better reason to
+move to §9.3 than a change of subject.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the
