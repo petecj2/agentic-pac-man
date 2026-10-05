@@ -177,3 +177,41 @@ def test_the_control_plans_synchronously():
     one's request is local arithmetic, so threading it would only add a one-decision
     adoption lag to the control - noise in the comparison, not fairness."""
     assert agent().blocking is True
+
+
+# -- the control sees the house too ------------------------------------------
+
+
+def test_a_pellet_is_worth_less_while_ghosts_are_caged():
+    """The control has to use the same facts as the treatment or it stops being a
+    control. A ghost in the house cannot be eaten or chased, so it is a share of the
+    window thrown away."""
+    a = agent()
+    view = make_view()
+    caged = goal("energizer", distance=4, ghost_distance=5, ghosts_housed=2)
+    loose = goal("energizer", distance=4, ghost_distance=5, ghosts_housed=0)
+    assert a._value(view, caged) < a._value(view, loose)
+
+
+def test_the_discount_scales_with_how_many_are_caged():
+    a = agent()
+    view = make_view()
+    values = [a._value(view, goal("energizer", distance=4, ghost_distance=5,
+                                 ghosts_housed=n)) for n in (0, 1, 2, 3)]
+    assert values == sorted(values, reverse=True)
+
+
+def test_a_missing_housed_fact_does_not_crash_the_control():
+    """Facts come from the shared `candidates`, but a hand-built goal in a test or a
+    future goal kind should not take the control down."""
+    a = agent()
+    a._value(make_view(), goal("energizer", distance=4, ghost_distance=5))
+
+
+def test_the_discount_cannot_make_a_pellet_worth_negative_urgency():
+    """Four ghosts housed is a dead window, not a reason to run towards it."""
+    a = agent()
+    view = make_view()
+    assert a._value(view, goal("energizer", distance=4, ghost_distance=5,
+                               ghosts_housed=4)) <= a._value(
+        view, goal("energizer", distance=4, ghost_distance=5, ghosts_housed=0))

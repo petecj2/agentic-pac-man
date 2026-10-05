@@ -1567,6 +1567,81 @@ that still has a slope once you are inside the region.** Distance to the nearest
 cannot provide one. Dots remaining in the direction of travel, or distance to the
 region's uncleared centre of mass, both would.
 
+#### What the four fixes did
+
+**1. `clear_region` gained a gradient.** The cost keeps `ghost-aware`'s distance to
+the nearest remaining target and adds `REGION_PULL = 0.5` times the steps to the
+region's uncleared centre of mass - a real tile near the centroid, not the centroid
+itself, which can land in a wall. Both terms are in maze steps, which is what lets
+them be added and what lets the danger constants keep their meaning. At 0.5 the pull
+decides ties and biases without overriding a genuine step of progress.
+
+```
+goal clear_bot-left, Pac-Man at raw (15,24), core raw (20,24)
+  UP     nearest=0  core=6  cost=3.0
+  LEFT   nearest=0  core=4  cost=2.0     <- chosen
+  RIGHT  nearest=0  core=6  cost=3.0
+```
+
+**2. The danger ramp reaches eight steps at the same peak.** `PLAN_DANGER_RADIUS = 8`
+with `PLAN_DANGER_PEAK` pinned to `ghost-aware`'s one-step penalty, so the reach
+changes and the strength does not. A ghost four steps along the dot-rich direction now
+diverts Pac-Man, where before it was outside the radius and contributed nothing.
+`DANGER_OCCUPIED` is still imported, so what standing on a killer costs has one
+definition.
+
+**3. Energizer goals now see the house.** `ghosts_housed`, `ghosts_loose` and the
+names of the caged ghosts are attached as facts, and the question says that a pellet
+taken while ghosts are housed throws away that share of the window, that inky leaves
+at 30 dots and clyde at 60, and that `ghost_distance: -1` is the *least* urgent case
+rather than the safest moment. `code-planner` gets the same fact as an explicit
+`HOUSED_GHOST_DISCOUNT`, because a control that cannot see what the treatment sees is
+not a control.
+
+**4. Labels now match the board.** `SCREEN_REGION` translates the raw region key to
+the half of the screen it actually is, applied to goal names and the `region` fact
+only; energizer names and tiles go through the existing `flip_tile`, imported rather
+than restated. The measured data keeps its raw keys, because
+`samples/ghost-occupancy.json` and `tools/analyse_ghost_traces.py` are written that
+way and re-labelling data to match a view is how the two drift apart. The question's
+prose was rewritten into the same frame, and a `frame_of_reference` instruction now
+states that the labels and the picture agree.
+
+**Jev's confidence on the opening board rose from 0.72-0.75 to 0.79-0.85** across six
+asks each, which is the clearest evidence that the mirrored labels were costing real
+certainty rather than being a cosmetic defect. It is also the only confidence this
+project has recorded above TypeSafe's 0.6 action floor by a clear margin.
+
+**The opening is now a deterministic bottom sweep.** `LEFT LEFT DOWN LEFT UP LEFT`
+through rows 24-27, identical in all four games played afterwards and identical for
+both planners:
+
+| | life 1 points | life 1 frames |
+|---|---|---|
+| primed, before the fixes | 160, 160 | ~250, ~250 |
+| after the fixes | 2,760 / 2,200 / 3,710 | 1,479 / 1,170 / 1,579 |
+
+Three games is this project's functional check, not a sample - the full games came in
+at 4,440 / 4,160 / 3,960 with the control at 3,620, and the within-agent spread
+already measured is wider than that. What the three games *do* establish is
+behavioural and visible in the move trace: Pac-Man clears the bottom first and life 1
+stops being thrown away.
+
+Ghost-eats now arrive in **pairs** - 200 then 400 within one window - where before
+each pellet bought a single ghost.
+
+**Fix 3 is correct and insufficient, and the trace says why.** Energizers are still
+being eaten at 17-28 dots, with inky and clyde still housed. But no `energizer` goal
+chose them: raw `(26,24)` and `(1,24)` sit on **row 24, Pac-Man's own starting row**,
+in the bottom corners, so the bottom sweep walks straight over them. `(26,24)` appears
+in the first eight tiles of every post-fix game. Energizers are not members of
+`view.dots`, so they are never *targets* of a `clear_region` goal - they are simply
+collateral on the path to one.
+
+So the remaining half of this fault is a routing question rather than a planning one:
+a `clear_region` route should probably treat an uneaten energizer as a tile to step
+around unless an `energizer` or `hunt` goal is live. That is not done.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the

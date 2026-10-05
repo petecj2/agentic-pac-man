@@ -97,6 +97,11 @@ from ..game.state import GameView
 from ..mame.protocol import Direction
 from .base import Instruction
 from .ghost_aware import DANGER_OCCUPIED, DANGER_RADIUS, DANGER_WEIGHT
+from .llm_stateless import flip_tile
+
+#: ghost-aware's penalty one step from a killer, which the stretched ramp below
+#: preserves: the reach changes, the peak does not.
+PLAN_DANGER_PEAK = DANGER_WEIGHT * (DANGER_RADIUS - 1)
 from .jev import JevClient, jev_state
 
 Tile = tuple[int, int]
@@ -109,6 +114,22 @@ OCCUPANCY_FILE = (
 #: Quadrants in **raw** maze coordinates, matching how the occupancy data was
 #: measured. Not the screen-flipped frame the text models are shown.
 REGIONS = ("top-l", "top-r", "bot-l", "bot-r")
+
+#: Raw-coordinate region key -> the half of the screen it actually is.
+#:
+#: The cabinet is rotated 90°, so the board is rendered to the model as
+#: ``FLIP_COLUMN - column`` (see `llm_stateless`). A region selected on raw
+#: ``col < 14`` is therefore the **right** half of the picture Jev is looking at,
+#: and calling it "-l" labelled the opposite side of the board from the one meant -
+#: the third time this rotation has caught this project out, after `maze.STEPS` and
+#: the model-facing tile coordinates.
+#:
+#: The keys stay raw because the measured occupancy in
+#: `samples/ghost-occupancy.json` and `tools/analyse_ghost_traces.py` are keyed that
+#: way, and re-labelling data to match a view is how the two drift apart. Only what
+#: the model is *shown* is translated, at this one boundary.
+SCREEN_REGION = {"top-l": "top-right", "top-r": "top-left",
+                 "bot-l": "bot-right", "bot-r": "bot-left"}
 
 #: A region with fewer than this many dots left is not worth crossing the maze for;
 #: it stops being offered as a goal and whatever remains gets swept up incidentally.
@@ -144,6 +165,33 @@ PLAN_MAX_AGE_FRAMES = 150
 #: couple of retries is worth having; unbounded is not. After this the blocking
 #: first decision covers it.
 PRIME_ATTEMPTS = 3
+
+#: How hard a `clear_region` goal pulls towards the bulk of its remaining dots.
+#:
+#: Breadth-first distance to the *nearest* remaining target is the cost
+#: `ghost-aware` uses, and inside the region being cleared it is **flat**: every
+#: neighbouring tile holds a dot, so every move scores 0 and the goal exerts no
+#: gradient at all. The tie then fell to the first entry of `legal_moves`, which is
+#: `UP`, and Pac-Man walked out of the safe bottom towards the ghost house because
+#: of list order - measured as two primed games losing life 1 for 160 points to
+#: Pinky in the 94%-occupied top quadrant.
+#:
+#: So the cost gains a second term: steps to the region's uncleared centre of mass.
+#: That has a slope everywhere, including inside the region. Both terms are in maze
+#: steps, which is what lets them be added - and what lets `ghost-aware`'s danger
+#: constants keep their meaning. At 0.5 the pull decides when the nearest-dot term
+#: ties and biases, rather than overrides, when it does not.
+REGION_PULL = 0.5
+
+#: The planner's own danger ramp, deliberately not `ghost-aware`'s.
+#:
+#: `DANGER_RADIUS = 4` is right for `ghost-aware`, where the dot term is a
+#: board-wide gradient and danger *modifies* it. Here the goal term is nearly flat
+#: inside a region, so danger was the only discriminator - and beyond three steps
+#: there was none at all, about half a second of warning. The ramp is stretched to
+#: eight steps while keeping ghost-aware's peak penalty at one step away, so this is
+#: a longer reach rather than a stronger reaction.
+PLAN_DANGER_RADIUS = 8
 
 
 def region_of(tile: Tile) -> str:
@@ -324,10 +372,12 @@ class JevPlannerAgent:
                 continue
             distance = self._distance(view, tiles)
             goals.append(Goal(
-                name=f"clear_{region}", kind="clear_region",
+                # Named for the screen, looked up by the raw key. See SCREEN_REGION.
+                name=f"clear_{SCREEN_REGION[region]}", kind="clear_region",
                 targets=frozenset(tiles),
                 facts={
-                    "region": region, "dots": len(tiles), "distance": distance,
+                    "region": SCREEN_REGION[region], "dots": len(tiles),
+                    "distance": distance,
                     "ghosts_now": self._occupancy_now(phase, region),
                     "ghosts_if_committed": self._occupancy_committed(phase, region),
                     "deaths": self.deaths.get(region, 0),
@@ -336,13 +386,27 @@ class JevPlannerAgent:
 
         killers = frozenset(g.tile for g in view.threats if g.on_playfield)
         nearest_killer = self._distance(view, killers) if killers else -1
+        housed = self._housed(view)
 
         for tile in sorted(energizers):
+            # Named and reported in the screen-aligned frame, like the regions and
+            # like everything else the model is shown - `flip_tile` is imported
+            # rather than restated so the flip has one definition.
+            shown = flip_tile(tile)
             goals.append(Goal(
-                name=f"energizer_{tile[0]}_{tile[1]}", kind="energizer",
+                name=f"energizer_{shown[0]}_{shown[1]}", kind="energizer",
                 targets=frozenset({tile}),
-                facts={"tile": list(tile), "distance": self._distance(view, {tile}),
-                       "ghost_distance": nearest_killer},
+                facts={"tile": shown, "distance": self._distance(view, {tile}),
+                       "ghost_distance": nearest_killer,
+                       # The fault this fixes: `ghost_distance` only counts ghosts
+                       # on the playfield, so a board with two ghosts still in the
+                       # house was indistinguishable from an empty one - and read
+                       # as -1, maximum safety, rather than "the level has not
+                       # started". Energizers were being spent at 40-55 dots, with
+                       # clyde not leaving until 60, and bought one ghost each.
+                       "ghosts_housed": len(housed),
+                       "housed": sorted(g.name for g in housed),
+                       "ghosts_loose": len(killers)},
             ))
 
         prey = frozenset(g.tile for g in view.prey if g.on_playfield)
@@ -655,11 +719,49 @@ class JevPlannerAgent:
             "cost_usd": round(self.cost, 6),
         }
 
+    @staticmethod
+    def _housed(view: GameView) -> list:
+        """Ghosts inside the house: a known tile that the maze grid calls wall.
+
+        They cannot be eaten and cannot be fled, so an energizer eaten while they
+        are in there wastes that much of the window.
+        """
+        return [g for g in view.ghosts
+                if g.tile is not None and not g.on_playfield]
+
+    @staticmethod
+    def region_core(targets: frozenset[Tile]) -> Tile | None:
+        """The remaining target nearest the centre of mass of all of them.
+
+        A real tile rather than the bare centroid, which can land in a wall or
+        outside the region entirely. This is what gives a `clear_region` goal a
+        slope once Pac-Man is already inside it - see :data:`REGION_PULL`.
+        """
+        if not targets:
+            return None
+        count = len(targets)
+        mean_col = sum(t[0] for t in targets) / count
+        mean_row = sum(t[1] for t in targets) / count
+        return min(
+            targets,
+            key=lambda t: ((t[0] - mean_col) ** 2 + (t[1] - mean_row) ** 2, t),
+        )
+
     def _route(self, view: GameView, moves: list[Direction], goal: Goal):
         """`ghost-aware`'s scoring, aimed at the goal rather than the nearest dot.
 
-        The danger constants are imported rather than restated so there is one
-        definition of what proximity to a killer costs.
+        Two deliberate departures from `ghost-aware`, both because the cost
+        landscape here is different:
+
+        * a `clear_region` goal adds a pull towards its remaining dots' centre of
+          mass, because distance-to-nearest-target is flat inside the region and
+          left the choice to `legal_moves` order (:data:`REGION_PULL`);
+        * the danger ramp reaches eight steps rather than four, at the same peak,
+          because with a nearly flat goal term danger was the only discriminator
+          (:data:`PLAN_DANGER_RADIUS`).
+
+        `DANGER_OCCUPIED` is still imported, so what standing on a killer costs has
+        one definition.
         """
         targets = goal.targets
         if goal.kind == "clear_region":
@@ -672,20 +774,33 @@ class JevPlannerAgent:
         killers = frozenset(g.tile for g in view.threats if g.on_playfield)
         threat = pathing.distance_field(killers) if killers else {}
 
-        scored: list[tuple[int, Direction]] = []
+        # Only `clear_region` needs the pull. The other three goals have a handful
+        # of targets, or one, so distance-to-nearest already varies by direction.
+        core = self.region_core(targets) if goal.kind == "clear_region" else None
+        pull = pathing.distance_field({core}) if core is not None else {}
+
+        scored: list[tuple[float, Direction]] = []
         for move in moves:
             destination = maze.step(view.tile, move)
             if destination is None:
                 continue
-            cost = pathing.distance_to_nearest(field, destination)
+            cost: float = pathing.distance_to_nearest(field, destination)
             if cost == pathing.UNREACHABLE:
                 continue
+            if pull:
+                towards = pathing.distance_to_nearest(pull, destination)
+                if towards != pathing.UNREACHABLE:
+                    cost += REGION_PULL * towards
             if threat:
                 danger = pathing.distance_to_nearest(threat, destination)
                 if danger == 0:
                     cost += DANGER_OCCUPIED
-                elif danger != pathing.UNREACHABLE and danger < DANGER_RADIUS:
-                    cost += DANGER_WEIGHT * (DANGER_RADIUS - danger)
+                elif danger != pathing.UNREACHABLE and danger < PLAN_DANGER_RADIUS:
+                    # Same peak as ghost-aware one step out, stretched over eight.
+                    cost += PLAN_DANGER_PEAK * (
+                        (PLAN_DANGER_RADIUS - danger)
+                        / (PLAN_DANGER_RADIUS - 1)
+                    )
             scored.append((cost, move))
 
         if not scored:

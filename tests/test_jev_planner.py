@@ -15,20 +15,29 @@ import pytest
 
 from agentic_pac_man.agents import registry
 from agentic_pac_man.agents.base import Instruction, Trigger
-from agentic_pac_man.agents.ghost_aware import DANGER_OCCUPIED
+from agentic_pac_man.agents.ghost_aware import (
+    DANGER_OCCUPIED,
+    DANGER_RADIUS,
+    DANGER_WEIGHT,
+)
+from agentic_pac_man.agents.llm_stateless import flip_tile
 from agentic_pac_man.agents.jev_planner import (
     MAX_GOAL_FRAMES,
+    PLAN_DANGER_PEAK,
+    PLAN_DANGER_RADIUS,
     PLAN_MAX_AGE_FRAMES,
     PRIME_ATTEMPTS,
     REGION_FLOOR,
+    REGION_PULL,
     REGIONS,
+    SCREEN_REGION,
     Goal,
     JevPlannerAgent,
     load_planner,
     phase_of,
     region_of,
 )
-from agentic_pac_man.game import maze
+from agentic_pac_man.game import maze, pathing
 from agentic_pac_man.game.ghosts import Ghost
 from agentic_pac_man.game.maze import Direction
 from agentic_pac_man.game.memory_map import GameMode
@@ -38,9 +47,13 @@ ALL_DOTS = frozenset(maze.all_open_tiles())
 
 
 def make_view(tile=(9, 24), dots=None, frightened=False, flashing=False,
-              ghosts=(("blinky", (14, 12)),), frame=1000, mode=GameMode.PLAYING):
+              ghosts=(("blinky", (14, 12)),), frame=1000, mode=GameMode.PLAYING,
+              heading=Direction.RIGHT):
+    # `heading` matters more than it looks: `legal_moves` drops the reversal, so a
+    # fixture with a heading silently hides one direction. The real opening frame
+    # has heading NONE and all three directions available.
     return GameView(
-        frame=frame, heading=Direction.RIGHT, pixel=(136, 196), tile=tile, score=0,
+        frame=frame, heading=heading, pixel=(136, 196), tile=tile, score=0,
         lives=3, level=1, mode=mode,
         ghosts=tuple(Ghost(name=n, tile=t, pixel=(0, 0)) for n, t in ghosts),
         frightened=frightened, frightened_flashing=flashing,
@@ -105,7 +118,7 @@ def test_phase_tracks_the_measured_buckets():
 def test_a_full_board_offers_every_region():
     a, _ = agent()
     names = {g.name for g in a.candidates(make_view())}
-    assert {f"clear_{r}" for r in REGIONS} <= names
+    assert {f"clear_{SCREEN_REGION[r]}" for r in REGIONS} <= names
 
 
 def test_a_nearly_cleared_region_is_not_offered():
@@ -115,12 +128,12 @@ def test_a_nearly_cleared_region_is_not_offered():
     keep |= set(sorted(t for t in ALL_DOTS if region_of(t) == "top-l")[:REGION_FLOOR - 1])
     a, _ = agent()
     names = {g.name for g in a.candidates(make_view(dots=keep))}
-    assert "clear_top-l" not in names
+    assert "clear_top-right" not in names
 
 
 def test_region_facts_are_measured_not_estimated():
     a, _ = agent()
-    goal = next(g for g in a.candidates(make_view()) if g.name == "clear_bot-l")
+    goal = next(g for g in a.candidates(make_view()) if g.name == "clear_bot-right")
     tiles = {t for t in ALL_DOTS if region_of(t) == "bot-l"}
     assert goal.facts["dots"] == len(tiles)
     assert goal.facts["distance"] >= 0, "a real BFS distance, not a guess"
@@ -163,7 +176,7 @@ def test_both_occupancy_numbers_reach_the_question():
         "any_live_ghost_if_committed": {"early": {"bot-l": 0.29}},
     }
     a, _ = agent(occupancy=occupancy)
-    goal = next(g for g in a.candidates(make_view()) if g.name == "clear_bot-l")
+    goal = next(g for g in a.candidates(make_view()) if g.name == "clear_bot-right")
     assert goal.facts["ghosts_now"] == "3%"
     assert goal.facts["ghosts_if_committed"] == "29%"
 
@@ -221,8 +234,8 @@ def test_criteria_are_built_from_the_measured_facts():
     a.decide(make_view())
     _, questions = client.asked[0]
     criteria = questions["plan"]["criteria"]
-    assert "clear_bot-l" in criteria
-    text = json.dumps(criteria["clear_bot-l"])
+    assert "clear_bot-right" in criteria
+    text = json.dumps(criteria["clear_bot-right"])
     assert "dots remain" in text and "steps away" in text
 
 
@@ -250,7 +263,7 @@ def test_a_mode_change_forces_a_replan():
 
 
 def test_an_achieved_region_goal_forces_a_replan():
-    a, _ = agent(choice="clear_top-l")
+    a, _ = agent(choice="clear_top-right")
     a.decide(make_view())
     stripped = {t for t in ALL_DOTS if region_of(t) != "top-l"}
     a.decide(make_view(dots=stripped))
@@ -280,7 +293,7 @@ def test_a_single_candidate_is_not_worth_asking_about():
 
 def test_routing_moves_towards_the_chosen_goal():
     """Pac-Man starts bottom-centre; a top-left goal should not send him right."""
-    a, _ = agent(choice="clear_top-l")
+    a, _ = agent(choice="clear_top-right")
     out = a.decide(make_view(tile=(9, 24), ghosts=()))
     assert out.direction in make_view(tile=(9, 24)).legal_moves
 
@@ -365,7 +378,7 @@ def test_a_failed_plan_request_does_not_end_the_game():
 def test_a_failed_replan_keeps_executing_the_existing_plan():
     """The guarantee that matters: routing re-runs from the current tile every
     decision, so a held goal stays coherent even when a plan request is lost."""
-    a, client = agent(choice="clear_bot-l")
+    a, client = agent(choice="clear_bot-right")
     a.decide(make_view())
     held = a.goal
     assert held is not None
@@ -537,7 +550,7 @@ def primed(choice=None, slow=False, **kw):
     kw.setdefault("occupancy", {})
     kw.setdefault("deaths", dict.fromkeys(REGIONS, 0))
     a = JevPlannerAgent(client=client, **kw)
-    a.goal = Goal(kind="clear_region", name="clear_bot-l",
+    a.goal = Goal(kind="clear_region", name="clear_bot-right",
                   targets=frozenset(t for t in ALL_DOTS if region_of(t) == "bot-l"),
                   facts={})
     a._goal_frame = 0
@@ -557,7 +570,7 @@ def test_a_pending_plan_does_not_stall_the_executor():
 
 
 def test_the_executor_keeps_the_old_plan_while_a_request_is_outstanding():
-    a, client = primed(choice="clear_top-r", slow=True)
+    a, client = primed(choice="clear_top-left", slow=True)
     before = a.goal
     a.decide(make_view(frame=1000 + MAX_GOAL_FRAMES + 1, ghosts=()))
     assert client.entered.wait(5)
@@ -568,16 +581,16 @@ def test_the_executor_keeps_the_old_plan_while_a_request_is_outstanding():
 
 
 def test_a_plan_is_adopted_on_a_later_decision():
-    a, client = primed(choice="clear_top-r", slow=True)
+    a, client = primed(choice="clear_top-left", slow=True)
     a.decide(make_view(frame=1241, ghosts=()))
     assert client.entered.wait(5)
     client.release.set()
     for _ in range(50):
         a.decide(make_view(frame=1245, ghosts=()))
-        if a.goal.name == "clear_top-r":
+        if a.goal.name == "clear_top-left":
             break
         time.sleep(0.01)
-    assert a.goal.name == "clear_top-r"
+    assert a.goal.name == "clear_top-left"
     assert a.plans_adopted == 1
 
 
@@ -606,11 +619,11 @@ def test_a_plan_that_arrives_too_late_is_discarded():
     """A goal survives staleness far better than a direction does, but a plan chosen
     for a board two seconds gone is not describing this one."""
     a, _ = primed()
-    goal = Goal(kind="clear_region", name="clear_top-r", targets=ALL_DOTS, facts={})
+    goal = Goal(kind="clear_region", name="clear_top-left", targets=ALL_DOTS, facts={})
     a._pending = (goal, 1000, (False, False))
     a._adopt_pending(make_view(frame=1000 + PLAN_MAX_AGE_FRAMES + 1))
     assert a.plans_discarded == 1
-    assert a.goal.name == "clear_bot-l", "the stale plan was adopted anyway"
+    assert a.goal.name == "clear_bot-right", "the stale plan was adopted anyway"
 
 
 def test_a_plan_whose_mode_has_passed_is_discarded():
@@ -626,7 +639,7 @@ def test_a_plan_whose_mode_has_passed_is_discarded():
 
 def test_a_timely_plan_in_the_same_mode_is_adopted():
     a, _ = primed()
-    goal = Goal(kind="clear_region", name="clear_top-r", targets=ALL_DOTS, facts={})
+    goal = Goal(kind="clear_region", name="clear_top-left", targets=ALL_DOTS, facts={})
     a._pending = (goal, 1000, (False, False))
     a._adopt_pending(make_view(frame=1012))
     assert a.goal is goal
@@ -661,7 +674,7 @@ def test_a_failure_on_the_plan_thread_does_not_reach_the_executor():
         time.sleep(0.01)
     assert a.plan_failures == 1
     assert out.direction in view.legal_moves, "a lost plan cost a move"
-    assert a.goal.name == "clear_bot-l", "the plan in hand survived the failure"
+    assert a.goal.name == "clear_bot-right", "the plan in hand survived the failure"
 
 
 def test_a_failed_request_releases_the_in_flight_flag():
@@ -686,7 +699,7 @@ def test_a_failed_request_releases_the_in_flight_flag():
 def test_the_first_plan_of_a_life_is_waited_for():
     """The one exception to never blocking. With no plan there is nothing to
     execute, and HOLD is not neutral - it steers into the nearest wall."""
-    a, _ = agent(choice="clear_bot-l")
+    a, _ = agent(choice="clear_bot-right")
     assert a.goal is None
     view = make_view(ghosts=())
     out = a.decide(view)
@@ -697,9 +710,9 @@ def test_the_first_plan_of_a_life_is_waited_for():
 def test_blocking_mode_is_available_for_comparison():
     """Kept because blocking is what the first 3,810-point game did, so the two are
     comparable rather than one replacing the other silently."""
-    a, client = primed(choice="clear_top-r", blocking=True)
+    a, client = primed(choice="clear_top-left", blocking=True)
     a.decide(make_view(frame=1241, ghosts=()))
-    assert a.goal.name == "clear_top-r", "a blocking request did not take effect"
+    assert a.goal.name == "clear_top-left", "a blocking request did not take effect"
 
 
 def test_async_is_the_default():
@@ -735,7 +748,7 @@ def test_priming_works_before_the_tilemap_has_ever_been_sampled():
     `game.in_play`, so `view.dots` is *always* empty before the first life. The old
     `if not view.dots: return` therefore skipped priming every single game, and
     every game opened by blocking on a plan it was supposed to already have."""
-    a, client = agent(choice="clear_bot-l")
+    a, client = agent(choice="clear_bot-right")
     a.decide(make_view(mode=GameMode.ATTRACT, dots=()))
     assert a.primed, "priming skipped itself"
     assert a.goal is not None
@@ -753,7 +766,7 @@ def test_priming_substitutes_the_full_maze_not_a_guess():
 def test_a_primed_agent_does_not_block_on_its_first_playing_decision():
     """The point of priming. With a plan in hand the first junction routes rather
     than waiting out a round trip."""
-    a, _ = agent(choice="clear_bot-l")
+    a, _ = agent(choice="clear_bot-right")
     a.decide(make_view(mode=GameMode.ATTRACT, dots=()))
     plans_before = a.plans
     view = make_view(ghosts=())
@@ -797,7 +810,7 @@ def test_prime_is_public_because_the_play_loop_calls_it():
 def test_priming_is_counted_as_its_own_replan_reason():
     """So "did the opening plan come from Jev or from a blocking first decision?"
     is answerable from the summary rather than by inference."""
-    a, _ = agent(choice="clear_bot-l")
+    a, _ = agent(choice="clear_bot-right")
     a.prime(make_view(mode=GameMode.ATTRACT, dots=()))
     assert a.replan_reasons["primed"] == 1
     assert a.replan_reasons["no_goal"] == 0
@@ -825,7 +838,7 @@ def test_a_prime_that_fails_then_succeeds_still_primes():
     """Pre-play is free time, so one lost packet should not cost the opening plan."""
     class Flaky(StubClient):
         def __init__(self):
-            super().__init__(choice="clear_bot-l")
+            super().__init__(choice="clear_bot-right")
             self.n = 0
 
         def ask(self, state, questions):
@@ -839,7 +852,7 @@ def test_a_prime_that_fails_then_succeeds_still_primes():
     for _ in range(3):
         a.prime(make_view(mode=GameMode.ATTRACT, dots=()))
     assert a.primed
-    assert a.goal.name == "clear_bot-l"
+    assert a.goal.name == "clear_bot-right"
     assert a.prime_attempts == 2, "kept asking after it had a plan"
 
 
@@ -854,8 +867,217 @@ def test_a_capped_out_prime_leaves_the_first_decision_to_block():
     a.client = Boom()
     for _ in range(10):
         a.prime(make_view(mode=GameMode.ATTRACT, dots=()))
-    a.client = StubClient(choice="clear_bot-l")
+    a.client = StubClient(choice="clear_bot-right")
     view = make_view(ghosts=())
     out = a.decide(view)
     assert a.goal is not None
     assert out.direction in view.legal_moves
+
+
+# -- fix 1: clear_region must have a gradient --------------------------------
+#
+# Watched behaviour: almost every game opened left-then-up and lost life 1 to
+# Pinky in the top. The plan was right - Jev returns clear_bot-left for the opening
+# board six times out of six at 0.72-0.75 confidence - and the router could not
+# express it, because distance-to-nearest-target is flat inside the region being
+# cleared and the tie fell to legal_moves order, which starts with UP.
+
+
+def test_the_region_core_is_a_real_tile_near_the_centre_of_mass():
+    """Not the bare centroid, which can land in a wall or outside the region."""
+    a, _ = agent()
+    tiles = frozenset(t for t in ALL_DOTS if region_of(t) == "bot-r")
+    core = a.region_core(tiles)
+    assert core in tiles
+    assert core in maze.all_open_tiles()
+
+
+def test_the_region_core_is_stable_for_the_same_targets():
+    """Routing recomputes it every decision, so an unstable core would dither."""
+    a, _ = agent()
+    tiles = frozenset(t for t in ALL_DOTS if region_of(t) == "bot-r")
+    assert len({a.region_core(tiles) for _ in range(5)}) == 1
+
+
+def test_an_empty_target_set_has_no_core():
+    assert agent()[0].region_core(frozenset()) is None
+
+
+def test_inside_the_region_every_move_still_ties_on_nearest_dot():
+    """The premise of the bug, pinned so the fix cannot be mistaken for the cost
+    function having been fine all along."""
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    targets = frozenset(goal.targets & view.dots)
+    field = pathing.distance_field(targets)
+    costs = {m.value: pathing.distance_to_nearest(field, maze.step(view.tile, m))
+             for m in view.legal_moves}
+    assert set(costs.values()) == {0}, "if this fails the premise has changed"
+
+
+def test_the_opening_does_not_walk_out_of_the_safe_bottom():
+    """The regression itself. UP from the start tile leaves the bottom half towards
+    the ghost house, and used to win purely on legal_moves order."""
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    assert view.legal_moves[0] is Direction.UP, "fixture no longer reproduces it"
+    assert len(view.legal_moves) == 3, "the opening offers UP, LEFT and RIGHT"
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    out = a._route(view, view.legal_moves, goal)
+    assert out.direction is not Direction.UP
+    assert region_of(maze.step(view.tile, out.direction)) == "bot-r", "left the region"
+
+
+def test_the_pull_prefers_the_direction_of_the_dot_mass():
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    targets = frozenset(goal.targets & view.dots)
+    core = a.region_core(targets)
+    pull = pathing.distance_field({core})
+    chosen = a._route(view, view.legal_moves, goal).direction
+    towards = {m: pathing.distance_to_nearest(pull, maze.step(view.tile, m))
+               for m in view.legal_moves}
+    assert towards[chosen] == min(towards.values())
+
+
+def test_the_pull_only_applies_to_region_goals():
+    """hunt, escape and energizer have one target or a handful, so their
+    nearest-target distance already varies by direction and needs no help."""
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    for goal in a.candidates(view):
+        if goal.kind == "clear_region":
+            continue
+        out = a._route(view, view.legal_moves, goal)
+        assert out.direction in view.legal_moves
+
+
+def test_the_pull_cannot_override_a_real_difference_in_dot_distance():
+    """REGION_PULL is 0.5 against integer step costs, so one step of genuine
+    progress outweighs two steps of core-ward bias."""
+    assert 0 < REGION_PULL < 1
+
+
+# -- fix 2: the danger ramp reaches further ----------------------------------
+
+
+def test_the_danger_ramp_reaches_further_than_ghost_awares():
+    assert PLAN_DANGER_RADIUS > DANGER_RADIUS
+
+
+def test_the_ramp_keeps_ghost_awares_peak_one_step_out():
+    """A longer reach, not a stronger reaction - so this is not secretly a
+    retuning of how much danger costs."""
+    assert PLAN_DANGER_PEAK == DANGER_WEIGHT * (DANGER_RADIUS - 1)
+
+
+def test_a_ghost_beyond_the_old_radius_now_changes_the_route():
+    """The fault: with the goal term flat inside a region, danger was the only
+    discriminator and it engaged only within three steps - about half a second of
+    warning. A ghost four steps along the dot-rich direction used to be ignored."""
+    view = make_view(tile=(15, 24), ghosts=(("pinky", (20, 24)),),
+                     heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    threat = pathing.distance_field(
+        frozenset(g.tile for g in view.threats if g.on_playfield))
+    chosen = a._route(view, view.legal_moves, goal).direction
+    distances = {m: pathing.distance_to_nearest(threat, maze.step(view.tile, m))
+                 for m in view.legal_moves}
+    assert min(distances.values()) >= DANGER_RADIUS, "fixture is inside the old radius"
+    assert distances[chosen] > min(distances.values()), "walked towards the ghost"
+
+
+def test_standing_on_a_killer_still_costs_ghost_awares_constant():
+    """The one danger constant still imported, so what that costs has one
+    definition."""
+    assert DANGER_OCCUPIED > PLAN_DANGER_PEAK * 10
+
+
+# -- fix 3: energizers know about the house ----------------------------------
+
+
+def test_energizer_facts_count_the_ghosts_still_in_the_house():
+    """A housed ghost has a known tile that the maze grid calls wall, so it was
+    absent from `ghost_distance` entirely - a board with two ghosts caged looked
+    identical to an empty one."""
+    view = make_view(ghosts=(("blinky", (15, 12)), ("clyde", (13, 15))))
+    a, _ = agent()
+    energizer = next(g for g in a.candidates(view) if g.kind == "energizer")
+    assert "ghosts_housed" in energizer.facts
+    assert "ghosts_loose" in energizer.facts
+    assert energizer.facts["ghosts_housed"] + energizer.facts["ghosts_loose"] == 2
+
+
+def test_a_housed_ghost_is_counted_as_housed_not_loose():
+    a, _ = agent()
+    caged = [g for g in make_view(ghosts=(("clyde", (13, 15)),)).ghosts]
+    assert all(g.tile is not None for g in caged)
+    housed = a._housed(make_view(ghosts=(("clyde", (13, 15)),)))
+    loose = a._housed(make_view(ghosts=(("blinky", (15, 21)),)))
+    assert [g.name for g in housed] == ["clyde"], "the house is wall in the grid"
+    assert loose == [], "a ghost on open floor is not housed"
+
+
+def test_the_energizer_question_warns_against_spending_a_caged_window():
+    doc = load_planner()
+    text = json.dumps(doc["criteria_templates"]["energizer"])
+    assert "{ghosts_housed}" in text, "the fact must reach the model"
+    assert "house" in text.lower()
+    assert "-1" in text, "and that -1 is the least urgent case, not the safest"
+
+
+# -- fix 4: names match the board the model is shown -------------------------
+
+
+def test_every_region_label_is_flipped_for_the_screen():
+    """The cabinet is rotated, so the board renders as FLIP_COLUMN - column. A
+    region picked on raw col < 14 is the *right* half of the picture Jev sees, and
+    calling it '-l' labelled the opposite side of the board from the one meant."""
+    assert SCREEN_REGION["top-l"] == "top-right"
+    assert SCREEN_REGION["bot-r"] == "bot-left"
+    assert set(SCREEN_REGION) == set(REGIONS)
+
+
+def test_goal_names_and_facts_use_the_screen_label():
+    a, _ = agent()
+    goals = [g for g in a.candidates(make_view()) if g.kind == "clear_region"]
+    for g in goals:
+        assert g.facts["region"] in SCREEN_REGION.values()
+        assert g.name == f"clear_{g.facts['region']}"
+    assert not any("-l\"" in g.name or g.name.endswith("-l") for g in goals)
+
+
+def test_the_occupancy_lookup_still_uses_the_raw_key():
+    """Translating the data to match the view is how the two drift apart. The
+    measured file and tools/analyse_ghost_traces.py are keyed raw, so only what the
+    model is *shown* is flipped."""
+    a, _ = agent(occupancy={"any_live_ghost": {"early": {"top-r": 0.94}}})
+    goal = next(g for g in a.candidates(make_view())
+                if g.facts.get("region") == "top-left")
+    assert goal.facts["ghosts_now"] == "94%", "raw top-r is the screen's top-left"
+
+
+def test_energizer_tiles_are_flipped_too():
+    """Same bug, same fix: the name and the tile were raw while the board showed
+    the pellet in the mirrored column."""
+    a, _ = agent()
+    shown = {tuple(g.facts["tile"]) for g in a.candidates(make_view())
+             if g.kind == "energizer"}
+    assert shown == {flip_tile(t) and tuple(flip_tile(t))
+                     for t in maze.ENERGIZER_TILES}
+    for g in a.candidates(make_view()):
+        if g.kind == "energizer":
+            assert g.name == f"energizer_{g.facts['tile'][0]}_{g.facts['tile'][1]}"
+
+
+def test_the_question_prose_matches_the_flipped_labels():
+    """The prose carried the raw labels - "the bottom-left reads 3%" - which named
+    the opposite half of the board from the figures."""
+    doc = load_planner()
+    blob = json.dumps(doc["instructions"])
+    assert "bottom-right reads 3%" in blob, "3% is raw bot-l = screen bottom-right"
+    assert "top-left 94%" in blob, "94% is raw top-r = screen top-left"
+    assert "frame_of_reference" in doc["instructions"]

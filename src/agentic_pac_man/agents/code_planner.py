@@ -51,6 +51,15 @@ ESCAPE_RADIUS = 6
 OCCUPANCY_PENALTY = 2.0
 ENERGIZER_URGENCY = 8.0
 
+#: What each ghost still in the house costs an energizer's value, as a fraction.
+#:
+#: The control has to use the same facts as the treatment or it stops being a
+#: control. At level 1 inky leaves after 30 dots and clyde after 60, so a pellet
+#: taken early turns one ghost edible instead of four - observed at 40-55 dots
+#: across four games, buying exactly one ghost each time. At 0.25 a pellet with two
+#: ghosts housed is worth half of one with none.
+HOUSED_GHOST_DISCOUNT = 0.25
+
 
 def _percent(value: str) -> float:
     """Parse the "34%" facts back to a fraction; unknown priors count as neutral."""
@@ -118,7 +127,12 @@ class CodePlannerAgent(JevPlannerAgent):
             # Valuable in proportion to how close trouble is, and discounted by how
             # far the energizer is. A pellet eaten while safe is 50 points wasted.
             urgency = 0.0 if ghost < 0 else max(0.0, ESCAPE_RADIUS * 2 - ghost)
-            return ENERGIZER_URGENCY * urgency - distance
+            # ...and by how much of the window is still locked in the house. A
+            # housed ghost cannot be eaten or chased, so it is a share of the
+            # window thrown away.
+            housed = int(facts.get("ghosts_housed", 0))
+            share = max(0.0, 1.0 - HOUSED_GHOST_DISCOUNT * housed)
+            return ENERGIZER_URGENCY * urgency * share - distance
 
         # clear_region: dots per step, penalised by what the region becomes once
         # committed to. The occupancy prior is a floor, not a forecast - see
