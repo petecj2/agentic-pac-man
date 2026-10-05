@@ -392,6 +392,61 @@ level-dependent schedule. Not probed.
 
 ---
 
+### 4.6 Where the ghosts actually go
+
+Ghost positions arrive in every 60 Hz state packet, and for most of this project
+nothing wrote them down - the decision records carry Pac-Man's tile and nothing
+about the ghosts, so 101 recorded games held zero ghost tracks.
+`tools/capture_ghost_traces.py` fixes that by hooking `view_of`, which runs once per
+frame, rather than the agent, which is only asked at junctions and would miss most
+of the movement. A hundred `ghost-aware` games unthrottled took **91 seconds** and
+produced **108,662 samples**; `tools/analyse_ghost_traces.py` aggregates them into
+`samples/ghost-occupancy.json`.
+
+**There is strong spatial structure, and it is strongest early.** Fraction of
+samples with at least one live ghost in each quadrant (raw 28x32 coordinates):
+
+| phase (dots left) | top-left | top-right | bottom-left | bottom-right |
+|---|---|---|---|---|
+| early (>180) | 34% | **94%** | **3%** | 13% |
+| mid (90-180) | 45% | 78% | 15% | 22% |
+| late (<90) | 46% | 65% | 23% | 29% |
+
+Per ghost in the early phase, blinky sits in the top-right 78% of the time and in
+the bottom-left **0%**; pinky is 80% top-right. The spread (max share minus min)
+runs 78% early and decays to 33% late, so whatever a plan wants to exploit, it
+should exploit in the opening.
+
+**Two ghosts are usually not even out.** Fraction of samples in the house or off
+field: blinky 16%, pinky 32%, inky 50%, **clyde 74%**. For much of a game there are
+effectively two active ghosts, which makes the early board safer than it looks.
+
+#### The occupancy is conditional on the driver, not a property of the game
+
+Ghosts partly respond to where Pac-Man is, so numbers measured from one policy's
+games describe *that policy's* world. Conditioning blinky's quadrant on Pac-Man's
+shows how much:
+
+| Pac-Man in | blinky top-l | top-r | bot-l | bot-r |
+|---|---|---|---|---|
+| top-left | 51% | 40% | 4% | 4% |
+| top-right | 27% | 65% | 3% | 5% |
+| **bottom-left** | 39% | 37% | **20%** | 4% |
+| bottom-right | 17% | 72% | 3% | 8% |
+
+So "the bottom-left is empty" is partly *because nobody goes there*: committing to
+it raises blinky's presence from 3-4% to 20%. The asymmetry is still real - even
+then he is there only a fifth of the time and more often top-right - but a policy
+cannot treat 3% as the figure it will face once it acts on it. The honest form of
+the prior is conditional: **3% now, historically ~20% once you commit.**
+
+#### What it says about the agents we have
+
+`ghost-aware`, at a mean of 4,083 over these hundred games, spends its early game
+**58% in the bottom-right and 14% in the bottom-left** - the one quadrant that is
+97% clear. The project's strongest policy is ignoring free dots, which is the first
+concrete evidence that a forward-looking plan has something to win.
+
 ## 5. How often we check
 
 The loop is lockstep: the emulator advances only when Python has answered, so

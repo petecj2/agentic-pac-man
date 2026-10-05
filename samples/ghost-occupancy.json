@@ -1,0 +1,246 @@
+{
+  "_comment": "Measured ghost occupancy by quadrant and level phase, from tools/capture_ghost_traces.py. Raw maze coordinates (28x32), not the screen-flipped frame the models see. CONDITIONAL on the driver policy: ghosts partly respond to where Pac-Man is, so these are priors for a policy that plays like the driver, not properties of the game.",
+  "samples": 108662,
+  "games": 100,
+  "driver": "ghost-aware",
+  "quadrants": [
+    "top-l",
+    "top-r",
+    "bot-l",
+    "bot-r"
+  ],
+  "any_live_ghost": {
+    "early": {
+      "top-l": 0.3424,
+      "top-r": 0.9357,
+      "bot-l": 0.0325,
+      "bot-r": 0.1298
+    },
+    "mid": {
+      "top-l": 0.4454,
+      "top-r": 0.7837,
+      "bot-l": 0.1547,
+      "bot-r": 0.2196
+    },
+    "late": {
+      "top-l": 0.4561,
+      "top-r": 0.6501,
+      "bot-l": 0.2295,
+      "bot-r": 0.2883
+    }
+  },
+  "per_ghost": {
+    "blinky": {
+      "early": {
+        "top-l": 0.2036,
+        "top-r": 0.7772,
+        "bot-l": 0.0003,
+        "bot-r": 0.0189
+      },
+      "mid": {
+        "top-l": 0.3225,
+        "top-r": 0.5605,
+        "bot-l": 0.067,
+        "bot-r": 0.05
+      },
+      "late": {
+        "top-l": 0.3611,
+        "top-r": 0.4217,
+        "bot-l": 0.1247,
+        "bot-r": 0.0924
+      }
+    },
+    "pinky": {
+      "early": {
+        "top-l": 0.0773,
+        "top-r": 0.7985,
+        "bot-l": 0.0174,
+        "bot-r": 0.1068
+      },
+      "mid": {
+        "top-l": 0.1426,
+        "top-r": 0.6883,
+        "bot-l": 0.0463,
+        "bot-r": 0.1228
+      },
+      "late": {
+        "top-l": 0.1718,
+        "top-r": 0.5967,
+        "bot-l": 0.0904,
+        "bot-r": 0.1411
+      }
+    },
+    "inky": {
+      "early": {
+        "top-l": 0.4266,
+        "top-r": 0.4192,
+        "bot-l": 0.0521,
+        "bot-r": 0.1021
+      },
+      "mid": {
+        "top-l": 0.2172,
+        "top-r": 0.3557,
+        "bot-l": 0.1674,
+        "bot-r": 0.2597
+      },
+      "late": {
+        "top-l": 0.2338,
+        "top-r": 0.2944,
+        "bot-l": 0.2435,
+        "bot-r": 0.2283
+      }
+    },
+    "clyde": {
+      "early": {
+        "top-l": 0.5148,
+        "top-r": 0.1754,
+        "bot-l": 0.123,
+        "bot-r": 0.1868
+      },
+      "mid": {
+        "top-l": 0.385,
+        "top-r": 0.3378,
+        "bot-l": 0.1094,
+        "bot-r": 0.1678
+      },
+      "late": {
+        "top-l": 0.2816,
+        "top-r": 0.2195,
+        "bot-l": 0.2031,
+        "bot-r": 0.2957
+      }
+    }
+  },
+  "pacman": {
+    "early": {
+      "top-l": 0.0818,
+      "top-r": 0.2036,
+      "bot-l": 0.1391,
+      "bot-r": 0.5754
+    },
+    "mid": {
+      "top-l": 0.2125,
+      "top-r": 0.2877,
+      "bot-l": 0.2128,
+      "bot-r": 0.287
+    },
+    "late": {
+      "top-l": 0.2522,
+      "top-r": 0.2911,
+      "bot-l": 0.2243,
+      "bot-r": 0.2324
+    }
+  },
+  "housed_fraction": {
+    "blinky": 0.1558,
+    "pinky": 0.3182,
+    "inky": 0.5004,
+    "clyde": 0.7378
+  },
+  "chase_conditional": {
+    "blinky": {
+      "top-l": {
+        "top-l": 0.5083,
+        "top-r": 0.4026,
+        "bot-l": 0.0449,
+        "bot-r": 0.0441
+      },
+      "top-r": {
+        "top-l": 0.2746,
+        "top-r": 0.6515,
+        "bot-l": 0.0281,
+        "bot-r": 0.0458
+      },
+      "bot-l": {
+        "top-l": 0.3887,
+        "top-r": 0.3683,
+        "bot-l": 0.2006,
+        "bot-r": 0.0424
+      },
+      "bot-r": {
+        "top-l": 0.1732,
+        "top-r": 0.716,
+        "bot-l": 0.033,
+        "bot-r": 0.0778
+      }
+    },
+    "pinky": {
+      "top-l": {
+        "top-l": 0.29,
+        "top-r": 0.599,
+        "bot-l": 0.0475,
+        "bot-r": 0.0635
+      },
+      "top-r": {
+        "top-l": 0.1717,
+        "top-r": 0.7187,
+        "bot-l": 0.0425,
+        "bot-r": 0.0671
+      },
+      "bot-l": {
+        "top-l": 0.0415,
+        "top-r": 0.6967,
+        "bot-l": 0.1284,
+        "bot-r": 0.1334
+      },
+      "bot-r": {
+        "top-l": 0.0473,
+        "top-r": 0.6992,
+        "bot-l": 0.0163,
+        "bot-r": 0.2372
+      }
+    },
+    "inky": {
+      "top-l": {
+        "top-l": 0.4088,
+        "top-r": 0.2832,
+        "bot-l": 0.1271,
+        "bot-r": 0.1809
+      },
+      "top-r": {
+        "top-l": 0.2747,
+        "top-r": 0.5013,
+        "bot-l": 0.1043,
+        "bot-r": 0.1196
+      },
+      "bot-l": {
+        "top-l": 0.1389,
+        "top-r": 0.2029,
+        "bot-l": 0.3731,
+        "bot-r": 0.2852
+      },
+      "bot-r": {
+        "top-l": 0.1364,
+        "top-r": 0.3249,
+        "bot-l": 0.1473,
+        "bot-r": 0.3914
+      }
+    },
+    "clyde": {
+      "top-l": {
+        "top-l": 0.4668,
+        "top-r": 0.2339,
+        "bot-l": 0.1468,
+        "bot-r": 0.1525
+      },
+      "top-r": {
+        "top-l": 0.2998,
+        "top-r": 0.3799,
+        "bot-l": 0.0781,
+        "bot-r": 0.2421
+      },
+      "bot-l": {
+        "top-l": 0.2601,
+        "top-r": 0.1505,
+        "bot-l": 0.3384,
+        "bot-r": 0.251
+      },
+      "bot-r": {
+        "top-l": 0.2144,
+        "top-r": 0.234,
+        "bot-l": 0.1651,
+        "bot-r": 0.3866
+      }
+    }
+  }
+}
