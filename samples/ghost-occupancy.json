@@ -137,6 +137,26 @@
     "inky": 0.5004,
     "clyde": 0.7378
   },
+  "any_live_ghost_if_committed": {
+    "early": {
+      "top-l": 0.8195,
+      "top-r": 0.7795,
+      "bot-l": 0.1047,
+      "bot-r": 0.1452
+    },
+    "mid": {
+      "top-l": 0.7086,
+      "top-r": 0.7624,
+      "bot-l": 0.2606,
+      "bot-r": 0.227
+    },
+    "late": {
+      "top-l": 0.7022,
+      "top-r": 0.707,
+      "bot-l": 0.4017,
+      "bot-r": 0.3109
+    }
+  },
   "chase_conditional": {
     "blinky": {
       "top-l": {

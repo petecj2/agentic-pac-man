@@ -1,0 +1,35 @@
+{
+  "_comment": "The planner's question. Jev chooses a tactical GOAL, not a direction; code routes to it with breadth-first search and ghost-aware's danger penalty. Directions were the wrong question - UP/DOWN/LEFT/RIGHT have no stable meaning across boards, so criteria could not describe when to pick one without circularity, and confidence sat at 0.15-0.34. Goals mean the same thing on every board, which is what `criteria` is for.",
+  "_criteria_note": "Built per call from these templates, because the available goals change with the board: a cleared region or an eaten energizer stops being an option, and hunting only exists while ghosts are edible. Placeholders in braces are filled with measured values.",
+  "instructions": {
+    "task": "Choose Pac-Man's next tactical goal. Code will route to it; you are picking what to aim for.",
+    "objective": "Maximise score over the whole level, not this junction. Staying alive serves that; dying ends it.",
+    "state_is_exact": "Everything in `state` is measured exactly from the game's memory and from breadth-first search through the maze - dot counts, step distances, ghost positions. None of it is an estimate, so do not re-derive it or second-guess it. Your job is the judgement the numbers cannot settle: which plan is worth committing to.",
+    "commitment": "A goal is held until it is achieved or stops making sense, so choose something worth several seconds of play rather than the best next step. Changing plans every junction wastes the time spent travelling.",
+    "the_conditional_trap": "`ghosts_now` is how occupied a region is at this moment. `ghosts_if_committed` is how occupied it has historically been *while Pac-Man was in it*. Early, the bottom-left reads 3% now and 10% committed; the bottom-right 13% and 15%; the top-left 34% and 82%. Judge with the second number - acting on the first changes it, because ghosts follow.\\n\\nBut treat `ghosts_if_committed` as a FLOOR rather than a forecast. It was measured from a policy that avoided danger, so the moments it spent in a region are disproportionately the moments that region was clear. In the early top-right the committed figure is even lower than the unconditional one (78% against 94%) purely because of that selection. Where the two numbers are both high, believe them; where committed is suspiciously low for a region known to be busy, assume worse.",
+    "measured_background": "From 108,662 sampled frames across 100 games: early in a level at least one ghost is in the top-right 94% of the time and the bottom-left 3%. The bottom half stays roughly three times safer than the top even after committing - early committed figures are 10% and 15% for the bottom halves against 82% and 78% for the top. That structure decays as dots are eaten; by late level the bottom-left committed figure is 40%. Two ghosts are often not even out: clyde sits in the house 74% of the time and inky 50%.",
+    "scoring": "A dot is 10 and an energizer 50, but eating a frightened ghost is 200, then 400, 800, 1600 within one window. A window is worth far more than a corridor of dots, and it is the only time ghosts are an opportunity rather than a cost."
+  },
+  "criteria_templates": {
+    "clear_region": {
+      "what": "Go to the {region} quadrant and eat the dots there. {dots} dots remain, {distance} steps away.",
+      "when": "That region holds enough uneaten dots to be worth the trip and is not crawling with ghosts: {ghosts_now} occupied now, {ghosts_if_committed} historically once committed.",
+      "not_for": "A region nearly cleared already, or one far away while something closer is equally full, or one where ghosts have killed us repeatedly ({deaths} deaths recorded there)."
+    },
+    "energizer": {
+      "what": "Go to the energizer at {tile}, {distance} steps away, and eat it to make every ghost edible.",
+      "when": "Ghosts are close enough that turning the tables is worth more than the 50 points - nearest lethal ghost is {ghost_distance} steps off. This is the move that converts a threat into 200-1600 points.",
+      "not_for": "When no ghost is anywhere near: the window is wasted and the energizer is gone for the rest of the level. There are only four."
+    },
+    "hunt": {
+      "what": "Chase the edible ghosts while the window lasts. Nearest is {distance} steps away.",
+      "when": "`frightened` is true and `flashing` is false. A ghost is worth 200 to 1600 against a dot's 10, so this outranks eating dots whenever one is catchable.",
+      "not_for": "When `flashing` is true - the window is ending and a ghost that un-freezes beside Pac-Man kills him - or when the nearest edible ghost is too far to reach in time."
+    },
+    "escape": {
+      "what": "Break away from the ghosts: head for open ground and the row-15 tunnel, where ghosts move slowly.",
+      "when": "A lethal ghost is close ({ghost_distance} steps) and no region or energizer is worth the risk right now. Surviving a few seconds costs little and dying costs a third of the game.",
+      "not_for": "When nothing is actually close. Running from nothing eats no dots and wins nothing."
+    }
+  }
+}

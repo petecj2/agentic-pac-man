@@ -99,6 +99,7 @@ def _register_builtins() -> None:
     from .jev import JevAgent
     from .jev_composite import JevCompositeAgent
     from .jev_offense import JevOffenseAgent
+    from .jev_planner import JevPlannerAgent
     from .llm_stateless import (
         BOARD_PROMPT,
         EXAMPLES_PROMPT,
@@ -389,6 +390,23 @@ def _register_builtins() -> None:
             strict_moves=False,
         ),
         lambda seed: JevOffenseAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="jev-planner",
+            tier=6,
+            summary=(
+                "The first agent with a plan. Jev chooses a tactical goal - clear a "
+                "region, take an energizer, hunt, escape - from exact numbers and a "
+                "measured conditional prior; ghost-aware's breadth-first routing "
+                "and danger penalty execute it. Deliberation is affordable because "
+                "it happens per plan, not per junction."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevPlannerAgent(seed=seed),
     )
     register(
         AgentSpec(

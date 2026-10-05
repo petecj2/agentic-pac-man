@@ -74,6 +74,14 @@ def main() -> None:
     any_ghost = defaultdict(Counter)   # phase -> quadrant (at least one live ghost)
     pacman = defaultdict(Counter)      # phase -> quadrant
     chase = defaultdict(Counter)       # (ghost, pac quadrant) -> ghost quadrant
+    # P(at least one live ghost in R | Pac-Man in R). Must be in the SAME units as
+    # any_live_ghost, or a planner comparing "3% now" with a per-ghost mean is
+    # comparing different things - and can read "committing makes it safer".
+    # Keyed by (phase, region) because the "now" figure is phase-specific. Blending
+    # phases here made the top-right read 94% now against 74% committed - the decay
+    # from early to late masquerading as committing being safe.
+    committed_hit = Counter()
+    committed_n = Counter()
     housed = Counter()
     seen = Counter()
     samples = Counter()
@@ -101,6 +109,9 @@ def main() -> None:
             live.add(quad)
         for quad in live:
             any_ghost[phase][quad] += 1
+        committed_n[(phase, pac_quad)] += 1
+        if pac_quad in live:
+            committed_hit[(phase, pac_quad)] += 1
 
     print(f"\nat least one live ghost in each quadrant:")
     print(f"{'phase':8}" + "".join(f"{q:>8}" for q in QUADS))
@@ -127,6 +138,14 @@ def main() -> None:
         total = sum(pacman[phase].values()) or 1
         print(f"{phase:8}" + "".join(
             f"{pacman[phase][q] / total:>7.0%} " for q in QUADS))
+
+    print(f"\nP(a live ghost in R | Pac-Man in R) - the committed figure, per phase"
+          f"\nso it is comparable with the table above:")
+    print(f"{'phase':8}" + "".join(f"{q:>8}" for q in QUADS))
+    for phase, _ in PHASES:
+        print(f"{phase:8}" + "".join(
+            f"{committed_hit[(phase, q)] / (committed_n[(phase, q)] or 1):>7.0%} "
+            for q in QUADS))
 
     print(f"\nin the house or off-field:")
     for name in NAMES:
@@ -175,6 +194,11 @@ def main() -> None:
             for phase, _ in PHASES},
         "housed_fraction": {
             name: round(housed[name] / (seen[name] or 1), 4) for name in NAMES},
+        "any_live_ghost_if_committed": {
+            phase: {q: round(committed_hit[(phase, q)]
+                             / (committed_n[(phase, q)] or 1), 4)
+                    for q in QUADS}
+            for phase, _ in PHASES},
         "chase_conditional": {
             name: {pac_quad: {q: round(chase[(name, pac_quad)][q]
                                        / (sum(chase[(name, pac_quad)].values()) or 1), 4)

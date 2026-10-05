@@ -1262,6 +1262,84 @@ belongs in a successor prompt where it can be measured rather than assumed.
 remaining gap, and it is latency rather than judgement - the model produced zero
 violations and zero substitutions across 66 decisions.
 
+### 9.8 The shift: from reacting to planning
+
+Every rung up to here is **purely reactive**. Each answers "which way now?" from the
+current frame and keeps no notion of what it is trying to do - including the LLM
+rungs, which are stateless by definition, and `ghost-aware`, which recomputes from
+scratch at every junction. Nothing in this project has ever had a plan.
+
+That shows up in the measurements. The composite Jev rungs took **2.5-3.5 decisions
+per distinct tile** and accepted only **56% of their turns**, at latency identical to
+the agents that did neither - they were re-deciding and abandoning, not acting late.
+
+And it shows up as money left on the table. Measured over 100 games (§4.6 of
+ARCHITECTURE.md), early in a level at least one ghost is in the top-right **94%** of
+the time and the bottom-left **3%** - while `ghost-aware`, the project's strongest
+policy at a mean of 4,083, spends its early game **58% in the bottom-right and 14% in
+the bottom-left**. It ignores the one quadrant that is nearly empty. That is the first
+concrete evidence a plan has something to win rather than just something to try.
+
+#### `jev-planner`: the division of labour the data supports
+
+| owner | responsibility |
+|---|---|
+| **code** | the arithmetic and the priors - exact dot counts per region, exact BFS distances, ghost positions, frightened flags, 199 attributed deaths, measured occupancy |
+| **Jev** | the judgement arithmetic cannot settle: given those numbers, which plan is worth committing to |
+| **code** | execution - `ghost-aware`'s BFS routing and danger penalty, aimed at the goal |
+
+Four goal kinds are offered, each only when it exists: clear a region (above a
+4-dot floor), take one of the four energizers, hunt while ghosts are edible and not
+flashing, or escape when a killer is on the field.
+
+**Deliberation becomes affordable because it is no longer per junction.** A goal is
+held until achieved, invalidated by a mode change, or stale after 240 frames - so a
+game spends roughly ten plans across a hundred junctions. That is also the dithering
+fix, structurally: there is nothing to re-decide.
+
+**The previous Jev rungs had it backwards.** They asked Jev to *estimate distances
+off an ASCII grid* - perception, on quantities we read exactly from RAM and compute
+exactly by BFS. That is why their scores came back in narrow mid-scale bands with
+0.05-0.34 confidence. Perception is the one thing not to outsource.
+
+#### The prior is observational, and that took three corrections to state honestly
+
+The useful number is not "how occupied is this region" but "how occupied will it be
+once I go there", because ghosts follow. Getting that comparable took three passes,
+each of which would have fed the model a quietly wrong figure:
+
+1. Averaging the four ghosts' individual conditionals against an *any-ghost* live
+   figure reported the top-right as 94% now and **56% committed** - i.e. that
+   committing made it safer.
+2. Fixing the units but blending phases still gave 94% against **74%**, because the
+   top-right's decay from early to late was masquerading as the same thing.
+3. Matching units *and* phase gives 94% against **78%** - still lower, and this time
+   the data is telling us something real.
+
+That residue is **selection bias, and it is not fixable from this dataset.** The
+driver avoids danger, so the moments it spent in a region are disproportionately the
+moments that region was clear - it went there *because* it was safe. So
+`ghosts_if_committed` is a **floor, not a forecast**, and both the question and a
+test say so. A causal version would need a policy that commits to regions regardless
+of danger and measures what happens, which is a different experiment.
+
+What survives is the comparison that matters: early, the bottom halves sit at **10%
+and 15% committed against 82% and 78% for the top halves**. The bottom stays roughly
+three times safer even after the ghosts follow, so "clear the bottom first" holds up
+under the conditional rather than being an artefact of nobody going there.
+
+#### What is deliberately not yet built: the control
+
+The routing and the danger penalty are `ghost-aware`'s, so a good score is partly
+`ghost-aware`'s. The claim on offer is narrow - **whether a model choosing tactical
+goals beats a reactive policy with the same execution** - and separating it from
+"planning helps at all" needs a **code-only planner**: the same goals and routing,
+chosen by a fixed rule instead of by Jev. That does not exist yet, and without it a
+planner scoring 5,000 would be unattributable. Given this project's history with
+hybrids - the examples prompt quietly carrying `ghost-aware`'s moves, the composite
+weights nearly doing the same - the control should arrive before any score is
+believed.
+
 #### Inspecting what the model actually receives
 
 `samples/` holds real decision frames from a game (seed 20001), one file each: the
