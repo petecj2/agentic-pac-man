@@ -2021,6 +2021,82 @@ danger. An agent with memory would build its prior **under its own policy**, whi
 the one thing that makes the conditional occupancy honest. That is a better reason to
 move to §9.3 than a change of subject.
 
+#### 300 games: the control wins, and the model's contribution is negative
+
+100 games per arm on identical seeds 1337-1436, human speed, 5 workers, for $0.49 of
+Jev credit. This is the measurement the whole planner line was built to make, and it
+reverses the reading the earlier ten-game runs supported.
+
+| agent | n | mean | median | sd | 95% CI | best | level 2+ | level 3+ | dots/game |
+|---|---|---|---|---|---|---|---|---|---|
+| **`code-planner`** | 100 | **5,100** | 4,825 | 2,905 | 4,560-5,682 | **15,640** | **51/100** | **6/100** | **298** |
+| `jev-planner` | 100 | 4,029 | 3,945 | 1,680 | 3,699-4,372 | 8,140 | 16/100 | 0 | 214 |
+| `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 3,495-4,040 | 9,910 | 8/100 | 0 | 194 |
+
+Pairwise, 95% bootstrap intervals:
+
+| comparison | difference | verdict |
+|---|---|---|
+| `code-planner` - `jev-planner` | **+1,071 [+418, +1,725]** | **distinguishable** |
+| `code-planner` - `ghost-aware` | **+1,343 [+725, +1,981]** | **distinguishable** |
+| `jev-planner` - `ghost-aware` | +272 [-155, +701] | not distinguishable |
+
+**Jev's goal choices are measurably worse than a hand-written ranking over the same
+goals, the same facts and the same executor.** That is the control doing exactly what a
+control is for. The §9 claim has to be stated the hard way round: planning is worth a
+great deal, and the model choosing the plans is worth *less than nothing* - about 1,000
+points of negative contribution against arithmetic that costs nothing to run.
+
+**The LLM planner is not distinguishable from `ghost-aware`.** Every reactive LLM agent
+topped out at 2,000, so the two-loop architecture roughly doubles that - but it lands at
+parity with the hand-written heuristic it borrows its executor from, not ahead of it.
+
+**The code planner is the first policy in this project to play well.** 51 of 100 games
+clear level 1 against `ghost-aware`'s 8, six games reach level 3 where nothing else has
+ever reached it, and the best game scored 15,640 - 58% above the previous project best.
+It eats 298 dots a game against 194.
+
+#### Two things this corrects
+
+**`ghost-aware` does clear levels.** §9 said no policy in this project ever had. That
+came from the prompt-sample capture, where nothing got below 60 dots remaining, and it
+was wrong as a general claim: over 100 games `ghost-aware` reaches level 2 eight times.
+Its mean here (3,757) is also below the 220-game figure of 4,316 recorded earlier,
+across a different seed set - worth noting rather than explaining away.
+
+**The confidence signal was accurate, and it was ignored on purpose.** Jev reported a
+mean confidence of **0.454** across these 100 games, below TypeSafe's documented 0.6
+floor for acting automatically. The confidence-gating pattern was deliberately *counted
+rather than implemented*, on the grounds that deferring the hard decisions to a
+hand-written fallback would make the score unattributable. The 300-game result says the
+fallback was simply better, and the model had been reporting as much all along. Counting
+the signal instead of acting on it was the right call for attribution and the wrong call
+for score, and both halves of that are worth keeping.
+
+#### The confound that turned out not to be one
+
+Five parallel workers held only **0.73x realtime per worker**, so emulation ran 27%
+slow. That is asymmetric: `code-planner` and `ghost-aware` are frame-synchronous and
+unaffected at any speed, while `jev-planner`'s plan requests complete on a wall clock
+and would land ~27% fresher in game frames - flattering the arm that lost.
+
+Measured, it did not: **`plan_lag` p50 came out at 20 frames, identical to the solo
+ten-game runs.** Jev's own latency scaled with five concurrent callers and cancelled the
+emulation slowdown. The comparison stands without correction, and the direction of the
+bias means the result would only strengthen if it were removed.
+
+#### What 100 games does and does not settle
+
+Pooled sd is **1,994**, so resolving a 10% effect (510 points) needs about **245 games
+per arm**. The +1,071 gap is 21% and is resolved; the +272 between `jev-planner` and
+`ghost-aware` is not, and would need that larger sample.
+
+The ten-game runs had `jev-planner` at 4,277 and single `code-planner` games at
+3,250-3,620 - the opposite order. At n=10 with sd ~1,700 the standard error is ~540 and
+the true ~1,071 gap was invisible. **Four consecutive ten-game runs supported a
+conclusion that 100 games reverses**, which is the most useful methodological result in
+this document.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the

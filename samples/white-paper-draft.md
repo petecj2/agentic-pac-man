@@ -63,6 +63,8 @@ The JSON structure at the beginning describes state not obvious from simply look
 
 This harnass was set up so that it can produce a state map every 16.67 ms and either let the game run at normal human speed or pause between frames to give an agent the chance to make a decision without any latency penalty. This pause functionality was critical to determining if a particular agent configuration was struggling with latency but could make good decisions or if it were both struggling with latency and the decsions. This mode was not used when compiling results, where the human speed without pausing was mandatory.
 
+The other nice side effect of using MAME is that each game of Pac Man can be programmatically seeded with a random number at the start of each game that, in part, determins the behavior of the ghosts. This meant that we could use the same seed and run different agents against it to get a more fair comparison on the scoring differences achieved by each agent.
+
 ## Early, Simple Agents Without LLMs
 
 Early in the project, agents that did not use LLMs but instead simple hueristics were tested involving over 200 games each:
@@ -319,45 +321,62 @@ that does not instrument the harness as carefully as the model is measuring thei
 
 ## Results
 
-| family | agent | games | mean | best |
-|---|---|---|---|---|
-| heuristic | `random-intersection` | 220 | 1,886 | 4,130 |
-| heuristic | `dot-seeker` | 220 | 3,401 | 7,140 |
-| heuristic | `ghost-aware` | 220 | **4,316** | 10,860 |
-| local LLM, stateless | various | - | no better than heuristics | - |
-| paid LLM, stateless | Haiku 4.5 | 1 | 2,000 | 2,000 |
-| typed-decision, stateless | one broad question | 1 | 1,420 | 1,420 |
-| typed-decision, decomposed | per-direction scores | 1 | 760-950 | 950 |
-| **two-loop planner** | goal model + code executor | **10** | **4,277** | 9,700 |
+| family | agent | games | mean | best | cleared level 1 |
+|---|---|---|---|---|---|
+| heuristic | `random-intersection` | 220 | 1,886 | 4,130 | - |
+| heuristic | `dot-seeker` | 220 | 3,401 | 7,140 | - |
+| heuristic | `ghost-aware` | 100 | 3,757 | 9,910 | 8% |
+| local LLM, stateless | various | - | no better than heuristics | - | 0 |
+| paid LLM, stateless | Haiku 4.5 | 1 | 2,000 | 2,000 | 0 |
+| typed-decision, stateless | one broad question | 1 | 1,420 | 1,420 | 0 |
+| typed-decision, decomposed | per-direction scores | 1 | 760-950 | 950 | 0 |
+| two-loop, **model** chooses goals | goal model + code executor | 100 | 4,029 | 8,140 | 16% |
+| two-loop, **code** chooses goals | hand-written ranking + same executor | 100 | **5,100** | **15,640** | **51%** |
 
-The honest reading is narrower than "the LLM won", and worth stating plainly:
+The last two rows are the same agent, differing by one function: who picks the goal.
+They were run on identical seeds, 100 games each, and the 95% bootstrap interval on the
+difference is **+1,071 [+418, +1,725] in favour of the code.**
 
-**Every reactive LLM agent topped out at 2,000.** The two-loop planner averages 4,277
-over ten games and three of those ten cleared a level, which no configuration in this
-project had ever done. So the architecture is worth about **double** what any
-single-shot LLM agent achieved on the same harness.
+### The Control Beat the Model
 
-**It does not beat the best hand-written heuristic on score.** `ghost-aware` averages
-4,316 over 220 games; the planner averages 4,277 over ten. That is parity, on a
-twentieth of the sample.
+The honest reading is not "the LLM won". It is almost the opposite, and it only became
+visible at a hundred games per arm.
 
-**But it does something no heuristic in this project ever did: it clears a level.**
-`ghost-aware` never did, across 220 games - it accumulates its score from dots and eaten
-ghosts and dies with dots still on the board. Clearing requires sustained board coverage
-rather than good local play, which is exactly what having a plan buys.
+**The architecture works.** Every reactive, single-shot LLM agent topped out at 2,000.
+Both two-loop planners roughly double that, and the code-driven one clears level 1 in
+**51 of 100 games** against the best heuristic's 8, reaches level 3 six times where
+nothing else in the project has ever reached it, and scored 15,640 at best. Having a
+plan and committing to it is worth a great deal.
 
-What changed is **not** that a model out-played the arithmetic. A code-only planner was
-built as the control - identical goals, identical facts, identical executor, with the
-model replaced by a hand-written ranking - and it lands in the same range on the single
-games it was run for. So the honest attribution is that **planning rather than the model
-is what moved the score**, and that control is the only reason the claim can be made at
-all. Whether the model's goal choices beat the fixed rule is still unresolved: it would
-take something like a hundred games per arm to separate them, which the variance section
-below explains.
+**The model choosing the plans is worth less than nothing.** Replace the goal model with
+a hand-written ranking over the *same* goals, the *same* measured facts and the *same*
+executor, and the score goes **up** by 1,071 points, with a 95% bootstrap interval of
+[+418, +1,725]. That is one function's difference between the two agents. The model's
+contribution to goal selection is negative and the margin is resolved, not marginal.
 
-**It costs about half a cent a game.** The goal model is consulted 20-40 times per game
-rather than at every junction, which is roughly forty times cheaper than the per-decision
-Haiku agent at $0.22 a game.
+**The LLM planner is not distinguishable from the heuristic it borrows from.** Against
+`ghost-aware` it is +272 [-155, +701] - inside the noise. So the LLM version earns its
+doubling over reactive LLM agents and then stops, exactly level with forty lines of
+hand-written logic.
+
+And the model said so. Jev reported a mean confidence of **0.454** across those 100
+games, below the 0.6 floor its own documentation gives for acting automatically rather
+than deferring to a fallback. That gate was deliberately *counted rather than
+implemented*, on the grounds that handing the hard decisions to a hand-written fallback
+would make the score impossible to attribute. The 300-game result says the fallback was
+simply better the whole time. **The confidence signal was accurate and we logged it
+instead of believing it.**
+
+The one correction this run forces on the section above: **`ghost-aware` does clear
+levels** - 8 times in 100 - which an earlier draft of this paper denied. That claim came
+from a sample capture in which nothing got below 60 dots remaining, and it was wrong as
+a general statement. The real contrast is 51% against 8%, which is a better finding
+anyway, and belongs to the architecture rather than to the model.
+
+**It costs about half a cent a game** - measured at $0.0049 across those 100 games,
+because the goal model is consulted 20-40 times rather than at every junction. That is
+forty times cheaper than the per-decision Haiku agent at $0.22 a game. The code planner
+costs nothing, which is now the awkward part of the economics.
 
 ## What Ten Games Can and Cannot Tell You
 
@@ -369,6 +388,21 @@ Four ten-game runs of the same seeds, as the planner was tuned, produced means o
 differences under about 1,500 are simply not resolvable. Three of those four runs sit
 inside each other's noise. Within a *single* game, the three lives routinely scored
 160, 2,230 and 770.
+
+**Those ten-game runs pointed the wrong way.** They had the model-driven planner at
+4,277 and single games of the code-driven control at 3,250-3,620 - the reverse of the
+true order. At n=10 the standard error is around 540 and the real gap of ~1,071 was
+invisible beneath it. Four consecutive runs supported a conclusion that a hundred games
+per arm overturned. Pooled across the three arms the standard deviation is **1,994**, so
+resolving a 10% effect needs about **245 games per agent**: at 100 games the 21% gap
+between the planners is resolved and the 7% gap between the LLM planner and the
+heuristic is not.
+
+If there is one transferable lesson in this project, it is that **an agent architecture
+cannot be evaluated at the sample sizes that feel sufficient while you are building
+it.** Every intermediate decision in this work was made on three to ten games, and the
+one measurement large enough to be trusted contradicted the accumulated impression of
+all of them.
 
 What ten games did resolve reliably was never the score:
 
@@ -394,10 +428,25 @@ function is interaction will reliably tell you it does nothing.**
 
 ## Where It Stands
 
-A two-loop agent - a slow model choosing tactical goals, fast code executing them -
-plays Pac-Man at parity with the best hand-written heuristic on this harness, clears
-levels, and costs half a cent a game. Every single-shot LLM configuration tried on the
-same harness scored half as much or less.
+A two-loop agent - a slow planner choosing tactical goals, fast code executing them -
+is the first thing in this project to play Pac-Man well: it clears level 1 in half its
+games, reaches level 3, and beats the best hand-written heuristic by 1,343 points over
+100 games. Every single-shot LLM configuration scored half as much or less.
+
+But the planner that does that has **no model in it.** The version where a model picks
+the goals is 1,071 points worse, and indistinguishable from the heuristic. The
+architecture was the finding; the model was not. A fair summary of this project is that
+it spent most of its effort discovering what to ask, and the answer - a committed
+tactical goal, re-chosen a few dozen times a game, executed by exact arithmetic - turns
+out to be answerable without an LLM at all on a board this small and this well
+instrumented.
+
+That is not a result against language models. It is a result about **where the
+uncertainty actually lives.** Everything the model was asked to judge here was
+ultimately a function of facts the harness could measure exactly, and once those facts
+were extracted properly the judgement collapsed into arithmetic. The open question is
+what happens when the facts cannot be extracted - which is the ordinary case outside an
+emulator with a documented memory map.
 
 What it cannot do is **learn.** Every game begins from the same frozen priors: a ghost
 occupancy table measured under a different policy, with selection bias that cannot be
