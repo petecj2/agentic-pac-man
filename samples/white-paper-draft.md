@@ -77,3 +77,335 @@ Early in the project, agents that did not use LLMs but instead simple hueristics
 As the name implies 'random-intersection' would randomly return a legal direction once an intersection was encountered. 'dot-seeker' used an algorithm to seek out dots closest to Pac Man's current position. 'ghost-aware' combined the logic of 'dot-seeker' with the ability to move away from ghosts regardless of whether or not frightened mode was active, while 'ghost-aware-frightened' added some logic to be aggressive towards ghosts when frightened mode was active.
 
 What all these simple agents had in common was amazingly low latency. Since each ran in memory on the same machine as MAME, they could return decisions quickly. At this point in the experiment, the quality of those decisions were suspect and their ability to consider context beyond the current state map was non-existant.  
+
+## Stateless Local Open Weight LLM-based Agents
+With a good game harness and the observability to be able to see the impact of decisions, the next step was to involve LLMs instead of simple heuristics. First, local models like Qwen and GPT nano were used and despite running locally on a Mac with an M4 chip and each was presented with game state as it changed. This is where latency started to matter. Unlike the Simple Agents, the introduction of an LLM created think time latency to the response loop.
+
+And it turned out that these models could return with low latency or with good decisions, but not both. Even the M4 chip was a limiting factor in this trade off and didn't yield scores any better than the Simple Agents.
+
+## Stateless Paid Model-Based Agents
+Haiku did better and with lower latency than even the local models despite running over wifi, but still didn't do great.
+Tried experiments with Jev and realized that the better breakdown was to have two loops going. The Goal Loop was from Jev and changed what the current goal was and the Tactical Loop responded quicky when new game frames came in based on what the current goal was. This balanced the latency and decision trade offs and generally did much better.
+<!-- Added below: material from the work done since this draft was written.
+     Nothing above this line has been edited. -->
+
+Haiku 4.5 answered in **558 ms at the median** (min 470, max 3,140) and scored **2,000**.
+That is better than every local model and still below `dot-seeker`, a forty-line
+heuristic. It was, however, the first LLM configuration that could both read the board
+and play at human speed at all.
+
+Two findings came out of getting it there, and both are about context rather than the
+model.
+
+**Prompt caching is a latency fix, not just a cost one.** Marking the system prompt
+cacheable made the call **3.6x cheaper, which was expected, and 5.6x faster, which was
+not.** The cached prompt is re-used server-side instead of re-processed, and for a
+4,800-token board prompt that dominates the round trip.
+
+**Anthropic declines to cache a prompt under 4,096 tokens, silently.** No error, no
+warning, the cache counters simply stay zero. One prompt in this project sat just under
+the line and ran at 3.1 seconds instead of 558 ms for that reason alone. The fix was to
+make the prompt *longer* - four worked examples pushed it over the threshold - so **a
+40% longer prompt is 3.6x cheaper and 5.6x faster than the shorter one.** That is not a
+trade-off anyone would guess at.
+
+**The board legend fought a convention the models already had.** The first version used
+`.` for an uneaten dot and a space for cleared floor, which is how a person would draw
+it. But in roguelike games `.` conventionally means *empty floor*, and the models read it
+that way: they walked over dots they had been told were there. Changing the legend to
+`-` for cleared and `.` for a dot moved one probe from a 30% to a 50% hit rate. The
+glyphs are not neutral; they carry prior meaning from the training data.
+
+### The Latency Frontier
+
+The clearest single result in the local-model work was not a score. It was a separation.
+
+Across five local configurations asked to pick the dot-rich direction from an ASCII
+board, **every configuration that could read the board took over 11 seconds per
+decision, and both that answered in under a second could not read it at all.** There
+was no overlap - not a gradient, a gap. The maze is 28 tiles wide, so 11 seconds of
+thinking is Pac-Man crossing the whole board twice over before his instruction arrives.
+
+Two sub-results killed the obvious explanations. Turning reasoning on in a single model
+took it from 65% to 100% on the same board with the same weights, so deliberation is
+doing real work rather than the model simply being larger. And the board *is* a working
+representation - three configurations chose the dot-rich direction perfectly, matching
+the alternation at every position. The earlier conclusion that ASCII maps were
+unreadable had been drawn from one model that cannot deliberate at all.
+
+So the frontier was real: **see, or be fast.** Everything afterwards is an attempt to
+get on both sides of it at once.
+
+### Structured Output, and the Moment Latency Stopped Being the Problem
+
+The next step was a model built for typed decisions rather than prose - one that returns
+a choice from an enumerated set with a confidence, instead of text to be parsed. The
+latency was **179 ms**, three times faster than Haiku.
+
+It crossed the frontier, and in doing so it moved the bottleneck:
+
+| | score | latency | real turns accepted |
+|---|---|---|---|
+| Haiku 4.5 | **2,000** | 558 ms | 47% |
+| typed decision model | 1,420 | **179 ms** | **91%** |
+
+"Real turns accepted" is the share of decisions where Pac-Man actually turned the way he
+was told before leaving the tile. At 558 ms he misses more than half of them; at 179 ms
+he misses almost none. **The faster model executed beautifully and scored worse.** Below
+roughly 200 ms, latency stops being what limits the score, and judgement becomes the
+gap.
+
+The obvious next move was to decompose the judgement - ask four narrow questions per
+direction (how dangerous, how much food, how catchable, how close is a power pellet)
+and combine the answers with weights in code, rather than asking one broad "which way".
+That is the recommended pattern for this kind of model, it made each individual answer
+better, and **it scored worse again: 760 and 950 against 1,420.** Breaking a judgement
+into parts is only an improvement if the parts recombine into the judgement you wanted,
+and a per-direction score has no way to express "go the long way round".
+
+Which is what made the two-loop idea necessary rather than merely clever.
+
+### Why Two Loops Works: Plans Tolerate Staleness, Directions Do Not
+
+The two loops in the section above are worth stating precisely, because the reason they
+work is specific and not obvious.
+
+A **direction** chosen 200 ms ago is wrong. Pac-Man has moved 12 frames and left the
+tile the decision was about; the instruction arrives for a situation that no longer
+exists. That is the whole of the latency problem.
+
+A **goal** chosen 200 ms ago is still right. "Clear the bottom-left quadrant" is just as
+true twelve frames later. Nothing about the passage of time invalidates it.
+
+So latency stops being a constraint on model choice **precisely because the slow half of
+the agent was made coarse.** The Goal Loop can afford to be slow because what it
+produces does not decay; the Tactical Loop has to be fast and so is pure code - a
+breadth-first search to the goal's targets, plus a penalty for tiles near a ghost,
+running in about 1 ms.
+
+The first version of this got it wrong in an instructive way: the goal request was made
+*inline*, so every replan still froze input for the whole round trip. Measured, that was
+a p95 of 248 ms against a code-only control's 4 ms - about fifteen frames of Pac-Man
+coasting, twenty-three times a game. Running the request on its own thread and swapping
+the plan in whenever it lands:
+
+| | before | after |
+|---|---|---|
+| decision latency, p95 | 248 ms | **5.1 ms** |
+| worst single decision | 314 ms | **7.6 ms** |
+| real turns accepted | 89% | **100%** |
+
+The cost of a slow model is now paid in **plan freshness** - measured at a median of 14
+frames of staleness - rather than in frames of lost control. Two guards keep staleness
+from becoming incoherence: a plan older than 150 frames is discarded, and so is one
+whose frightened-mode assumption has expired, since a plan to hunt ghosts is worthless
+once they stop being edible.
+
+### What the Goal Loop Actually Chooses
+
+Four goals, each offered only when it exists, each carrying facts computed in code and
+never asked of the model:
+
+| goal | what it means |
+|---|---|
+| `clear_<quadrant>` | eat the dots in one quarter of the maze |
+| `energizer_<tile>` | take a specific power pellet |
+| `hunt` | chase the edible ghosts while the window lasts |
+| `escape` | break contact, heading for the tunnel row where ghosts move slowly |
+
+Plus a fifth added later, `finish_level`, which targets every remaining dot with no
+quadrant floor - because without it the last scattered dots belonged to no goal at all.
+
+The division of labour matters: **code owns everything that can be computed exactly** -
+dot counts per quadrant, breadth-first distances through the maze, ghost positions,
+frightened flags - and the model owns only the judgement arithmetic cannot settle:
+given those numbers, which plan is worth committing to. Earlier versions asked the model
+to *estimate distances off the ASCII grid*, which is why their answers came back in
+narrow mid-scale bands with 0.05-0.34 confidence. Asking a model for a fact you can read
+from memory is adding a chance to be wrong for nothing.
+
+## Context: Priors Measured From Play, and Why They Lie
+
+Pac-Man's ghosts are deterministic but their patterns are not obvious, so the agent was
+given measured ones. A hundred games driven by the best heuristic agent produced
+**108,662 sampled frames** of ghost positions, bucketed by quadrant and by how far
+through the level the game was.
+
+The headline numbers are stark: early in a level, at least one ghost is in the top-right
+quadrant **94% of the time**, and in the bottom-left **3% of the time.** The heuristic
+agents ignore that structure entirely - they treat all four quadrants as the same
+problem.
+
+And then the measurement turned out to be a trap, in two separate ways.
+
+**First, it is conditional on the policy that produced it.** The bottom-left reads 3%
+occupied - but conditioning on where Pac-Man was shows occupancy rising to 20% *once
+Pac-Man goes there*, because ghosts follow him. A planner choosing against the 3% is
+choosing against a board that stops existing the moment it acts. Getting that comparison
+stated honestly took three attempts: the first mixed per-ghost and any-ghost figures,
+the second mixed early-level and late-level phases, and only the third compared like
+with like. **Two numbers a model is asked to weigh against each other have to match on
+every axis, not just the obvious one.**
+
+**Second, there is selection bias that cannot be removed from the dataset.** The games
+were driven by an agent that avoided danger, so the moments it spent in any quadrant are
+disproportionately the moments that quadrant was clear. In the early top-right, the
+conditional figure comes out *lower* than the unconditional one - 78% against 94% -
+which is not a fact about ghosts, it is a fact about the driver. The prior can be used
+as a **floor**, never as a forecast.
+
+And then the prior did something nobody predicted. Given numbers saying the top half of
+the board is 46-65% occupied with the most recorded deaths, the Goal Loop correctly
+refused to go there - **it chose a top quadrant for 1.7% of its decisions, while those
+quadrants held 110 of the board's 239 dots.** Pac-Man was in the top half constantly,
+but always while escaping or hunting, never on purpose. Nearly half the board was
+reachable only by accident, and no game ever finished a level.
+
+The fix was not a better prior. It was **putting something on the other side of the
+scale**: a `share_of_remaining_dots` fact, in the same percentage units as the occupancy
+figures so the two could actually be compared, and an instruction saying plainly that a
+quadrant holding half of what is left has to be entered eventually. Three of ten games
+cleared a level immediately afterwards, where none ever had.
+
+**The measurement that made the agent work was also what stopped it finishing.** A prior
+describes where the ghosts are. It says nothing about where the points are, and an agent
+given only one of those will optimise the wrong thing beautifully.
+
+## Correctness: The Bugs That Looked Like Model Limitations
+
+The most time-consuming category of problem in this project was not model quality. It
+was **harness bugs that presented as model limitations**, and they are worth cataloguing
+because every one of them would have produced a publishable-looking negative result.
+
+**The cabinet is rotated 90 degrees, and that bit three times.** Pac-Man's video memory
+is column-major and the display is rotated, so the horizontal axis is inverted: pressing
+LEFT *increases* the raw column number. Every layer that forgot this mirrored the board.
+It was caught in the movement tables, then again in the coordinates shown to the model,
+and then a third time in the *names of the quadrants* - a region selected on raw columns
+was labelled "left" while being the right half of the picture the model was looking at,
+and the prompt's own prose about the occupancy figures named the opposite half of the
+board from the figures themselves. Fixing the labels raised the model's confidence on
+the opening board from 0.72-0.75 to 0.79-0.85, which says the mirroring had been costing
+real certainty rather than being cosmetic.
+
+**The agent was playing the attract-mode demo.** The guard for "is the game in play"
+checked whether Pac-Man's tile was readable. It is readable during the demo that plays
+before a coin is inserted - so **63% of one early run's decisions were made about a game
+that was not being played.**
+
+**The board was reported as cleared when a life ended.** The playfield is wiped during
+the death-and-respawn animation, which reads as zero dots remaining. The agent was told
+the level was complete, and the dots-eaten counter went to minus 167. Four other
+explanations were eliminated first, including a plausible-sounding "dots only ever
+decrease" filter that would have locked the bad zero in permanently.
+
+**Local models returned empty responses five different ways**, every one of which looked
+like the model being incapable. Reasoning models spend their token budget on hidden
+thinking and return *nothing* when it runs out, so an output cap that is generous for a
+non-reasoning model starves a reasoning one completely.
+
+**A validation guard was in the wrong place and the test agreed with it.** One model
+rejects a temperature setting at *invoke* time rather than at construction, so every
+decision raised, the runner substituted a hold, and Pac-Man drove into a wall and stayed
+there. The unit test passed because the fake client raised in its constructor - **the
+test encoded the same wrong assumption as the code it was testing.** That happened three
+times in this project in different forms, including one test whose docstring asserted
+the buggy behaviour as correct, and two that assumed a maze row was a straight corridor
+when it has a wall in the middle of it.
+
+The general shape: **a harness bug and a model limitation produce the same symptom - bad
+play - and the harness is the cheaper hypothesis to test.** Any benchmark of this kind
+that does not instrument the harness as carefully as the model is measuring their sum.
+
+## Results
+
+| family | agent | games | mean | best |
+|---|---|---|---|---|
+| heuristic | `random-intersection` | 220 | 1,886 | 4,130 |
+| heuristic | `dot-seeker` | 220 | 3,401 | 7,140 |
+| heuristic | `ghost-aware` | 220 | **4,316** | 10,860 |
+| local LLM, stateless | various | - | no better than heuristics | - |
+| paid LLM, stateless | Haiku 4.5 | 1 | 2,000 | 2,000 |
+| typed-decision, stateless | one broad question | 1 | 1,420 | 1,420 |
+| typed-decision, decomposed | per-direction scores | 1 | 760-950 | 950 |
+| **two-loop planner** | goal model + code executor | **10** | **4,277** | 9,700 |
+
+The honest reading is narrower than "the LLM won", and worth stating plainly:
+
+**Every reactive LLM agent topped out at 2,000.** The two-loop planner averages 4,277
+over ten games and three of those ten cleared a level, which no configuration in this
+project had ever done. So the architecture is worth about **double** what any
+single-shot LLM agent achieved on the same harness.
+
+**It does not beat the best hand-written heuristic on score.** `ghost-aware` averages
+4,316 over 220 games; the planner averages 4,277 over ten. That is parity, on a
+twentieth of the sample.
+
+**But it does something no heuristic in this project ever did: it clears a level.**
+`ghost-aware` never did, across 220 games - it accumulates its score from dots and eaten
+ghosts and dies with dots still on the board. Clearing requires sustained board coverage
+rather than good local play, which is exactly what having a plan buys.
+
+What changed is **not** that a model out-played the arithmetic. A code-only planner was
+built as the control - identical goals, identical facts, identical executor, with the
+model replaced by a hand-written ranking - and it lands in the same range on the single
+games it was run for. So the honest attribution is that **planning rather than the model
+is what moved the score**, and that control is the only reason the claim can be made at
+all. Whether the model's goal choices beat the fixed rule is still unresolved: it would
+take something like a hundred games per arm to separate them, which the variance section
+below explains.
+
+**It costs about half a cent a game.** The goal model is consulted 20-40 times per game
+rather than at every junction, which is roughly forty times cheaper than the per-decision
+Haiku agent at $0.22 a game.
+
+## What Ten Games Can and Cannot Tell You
+
+A note on method, because it changed how the later work was done.
+
+Four ten-game runs of the same seeds, as the planner was tuned, produced means of
+**3,952 / 4,071 / 4,277 / 3,354** with standard deviations of **1,486 / 2,406 / 1,718 /
+623.** At those spreads the standard error on ten games is 200-760 points, so
+differences under about 1,500 are simply not resolvable. Three of those four runs sit
+inside each other's noise. Within a *single* game, the three lives routinely scored
+160, 2,230 and 770.
+
+What ten games did resolve reliably was never the score:
+
+- **categorical capability** - 0 of 10 games reaching level 2 against 3 of 10 is not a
+  noisy measurement;
+- **per-goal death rates normalised per 100 decisions**, which exonerated the goal that
+  looked guiltiest. It accounted for 12 of 26 deaths, and per decision that was 2.8 -
+  middling, against 6.2 and 3.8 for two of the power-pellet goals - while it had the
+  *highest* dots per decision of all eleven goals. Its deaths were **exposure**: it
+  simply had more decisions than anything else. Without the normalisation the obvious
+  fix would have been applied to the wrong thing, and the real fault - a pursuing ghost
+  that holds its distance reading as harmless - would have been missed;
+- **mechanism counters** - goals completing rather than timing out went from 7 times in
+  ten games to 116; frightened windows that scored nothing went from 7 of 26 to 1 of 26.
+
+Two further lessons the hard way. A benchmark that timed the same payload repeatedly
+measured **prompt caching rather than work**, reporting 50 ms for something that takes
+121 ms on varying input. And an offline harness built to test whether a navigation
+heuristic helped **had no ghosts in it** - which removed the only thing the heuristic
+interacted with, so it correctly measured no effect, and the change it justified made
+the agent eight times less efficient in real play. **Isolating a component whose entire
+function is interaction will reliably tell you it does nothing.**
+
+## Where It Stands
+
+A two-loop agent - a slow model choosing tactical goals, fast code executing them -
+plays Pac-Man at parity with the best hand-written heuristic on this harness, clears
+levels, and costs half a cent a game. Every single-shot LLM configuration tried on the
+same harness scored half as much or less.
+
+What it cannot do is **learn.** Every game begins from the same frozen priors: a ghost
+occupancy table measured under a different policy, with selection bias that cannot be
+removed from that dataset, and a tally of where previous deaths happened. The agent
+plays well and then forgets everything.
+
+Which is the natural next question, and the one that gives the whole "context" pillar
+somewhere to go: an agent with short-term memory within a game and long-term memory
+across games would build its occupancy prior **under its own policy** - the one thing
+that would make the conditional numbers honest, rather than a measurement of how a
+different agent behaved.
