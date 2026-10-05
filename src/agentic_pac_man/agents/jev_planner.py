@@ -237,6 +237,35 @@ FINISH_DOTS = 60
 #: dot too many.
 PLAN_DANGER_CLOSING = 1.75
 
+#: A killer this close is a threat whether or not the gap is currently shrinking.
+#:
+#: Defining pursuit as a one-step derivative was wrong, and the records say so
+#: exactly. Blinky's gap before one death ran **9, 9, 9, 9, 9, 3, 3, 3, 4, 4 ->
+#: dead**: flagged for a single decision on the 9->3 step, then silent for four more
+#: while the ghost sat three or four steps away. A ghost *holding station* is the
+#: most dangerous state in the game and a derivative cannot see it. Five of ten
+#: games died with the same signature - blinky at gap 4, "not closing".
+HOLDING_GAP = 5
+
+#: How many decisions back the gap trend is measured over, so a pursuer that pauses
+#: for one decision does not read as having given up.
+TREND_WINDOW = 4
+
+#: A killer within this many steps makes a committed corridor dangerous.
+COMMIT_GAP = 6
+
+#: Tiles of a forced run that are free before the commitment itself is charged for.
+COMMIT_FREE = 2
+
+#: Cost per committed tile beyond that, while a killer is within `COMMIT_GAP`.
+#:
+#: At gap 3 in a corridor every legal move carries the same penalty, so the choice is
+#: already irrelevant - Pac-Man is trapped, and the decision that killed him was
+#: entering the corridor several decisions earlier. `forced_run` already knows how far
+#: a move commits him with no say in the matter; it was being used for energizers and
+#: not for ghosts.
+COMMIT_WEIGHT = 3.0
+
 #: `escape` is achieved once the nearest killer is at least this far off.
 #:
 #: It used to be achievable only by timing out, and it eats nothing by construction
@@ -438,11 +467,16 @@ class JevPlannerAgent:
         #: closing now. See :meth:`_track_ghosts`.
         self._gaps: dict[str, int] = {}
         self._closing: frozenset[str] = frozenset()
+        #: Killers that are near, or closing over the trend window, or both. This is
+        #: what the router and the facts use; `_closing` is kept for the records.
+        self._threatening: frozenset[str] = frozenset()
+        #: Recent gaps per ghost, for the trend. Kept across frightened windows.
+        self._history: dict[str, collections.deque] = {}
         #: Frame the current frightened window opened, or None.
         self._window_opened: int | None = None
-        #: Decisions where at least one killer was closing. Zero would mean the
-        #: tracker never fired and the new danger term is dead weight.
-        self.closing_seen = 0
+        #: Decisions where at least one killer was near or closing. Zero would mean
+        #: the tracker never fired and the danger term is dead weight.
+        self.threatening_seen = 0
 
         # --- the asynchronous planner ---------------------------------------
         # The executor must never wait for a plan. A synchronous request stalled
@@ -483,7 +517,7 @@ class JevPlannerAgent:
         nearest_killer = self._distance(view, killers) if killers else -1
         threat = pathing.distance_field(killers) if killers else {}
         housed = self._housed(view)
-        closing = sorted(self._closing)
+        threatening = sorted(self._threatening)
 
         by_region: dict[str, set[Tile]] = {r: set() for r in REGIONS}
         for tile in dots:
@@ -557,7 +591,7 @@ class JevPlannerAgent:
                        "ghosts_housed": len(housed),
                        "housed": sorted(g.name for g in housed),
                        "ghosts_loose": len(killers),
-                       "ghosts_closing": closing},
+                       "ghosts_threatening": threatening},
             ))
 
         prey = frozenset(g.tile for g in view.prey if g.on_playfield)
@@ -588,7 +622,7 @@ class JevPlannerAgent:
             goals.append(Goal(
                 name="escape", kind="escape", targets=feeding or tunnel,
                 facts={"ghost_distance": nearest_killer,
-                       "ghosts_closing": closing,
+                       "ghosts_threatening": threatening,
                        "dots_on_the_way": len(feeding),
                        "clear_at": ESCAPE_CLEAR},
             ))
@@ -649,38 +683,59 @@ class JevPlannerAgent:
         return max(0, view.frame - self._window_opened)
 
     def _track_ghosts(self, view: GameView) -> None:
-        """Work out which killers are closing, by comparing gaps between decisions.
+        """Work out which killers are a threat, from the gap and from its trend.
 
-        The danger ramp was a function of distance alone, so a ghost five steps off
-        and receding scored like one five steps off closing head-on - where the gap
-        shuts at two tiles a step. "Closing" is the gap *shrinking*, which accounts
-        for Pac-Man's own movement as well as the ghost's.
+        Two corrections to the first version, both of which the records caught:
+
+        **Smallness counts as much as shrinkage.** "Closing" was a one-step
+        derivative, and blinky's gap before one death ran 9, 9, 9, 9, 9, 3, 3, 3, 4,
+        4 - flagged for exactly one decision, then silent for four while the ghost
+        held station three steps away. A pursuer keeping pace is not safe. So a gap
+        at or inside :data:`HOLDING_GAP` is a threat regardless of trend, and the
+        trend itself is measured over :data:`TREND_WINDOW` decisions rather than one,
+        so a ghost that pauses for a moment does not read as having given up.
+
+        **The history is kept through a frightened window.** It used to be wiped,
+        which left the first decisions after a window with nothing to compare
+        against - every ghost read as harmless at the moment they were most
+        dangerous. Seven of eight "nothing closing" deaths happened exactly there.
+        Gaps are now measured for every ghost on the playfield whatever its state;
+        only whether it *threatens* depends on being edible.
         """
-        if view.frightened:
-            # Nothing edible is a threat, and the window resets the comparison.
-            if self._window_opened is None:
-                self._window_opened = view.frame
-            self._gaps, self._closing = {}, frozenset()
-            return
-        self._window_opened = None
+        if view.frightened and self._window_opened is None:
+            self._window_opened = view.frame
+        if not view.frightened:
+            self._window_opened = None
         if view.tile is None:
             return
+
         reach = pathing.distance_field({view.tile})
         gaps: dict[str, int] = {}
+        threatening: set[str] = set()
         closing: set[str] = set()
-        for ghost in view.threats:
-            if not ghost.on_playfield:
+        for ghost in view.ghosts:
+            if ghost.tile is None or not ghost.on_playfield:
                 continue
             gap = pathing.distance_to_nearest(reach, ghost.tile)
             if gap == pathing.UNREACHABLE:
                 continue
             gaps[ghost.name] = gap
-            previous = self._gaps.get(ghost.name)
-            if previous is not None and gap < previous:
+            past = self._history.setdefault(
+                ghost.name, collections.deque(maxlen=TREND_WINDOW)
+            )
+            if past and gap < max(past):
                 closing.add(ghost.name)
-        self._gaps, self._closing = gaps, frozenset(closing)
-        if closing:
-            self.closing_seen += 1
+            # Edible ghosts are opportunities, not threats - but their gaps are
+            # still tracked, so the history is warm when the window ends.
+            if not view.frightened and (gap <= HOLDING_GAP or ghost.name in closing):
+                threatening.add(ghost.name)
+            past.append(gap)
+
+        self._gaps = gaps
+        self._closing = frozenset(closing)
+        self._threatening = frozenset(threatening)
+        if threatening:
+            self.threatening_seen += 1
 
     def _distance(self, view: GameView, targets) -> int:
         if not targets or view.tile is None:
@@ -972,7 +1027,9 @@ class JevPlannerAgent:
             # hunting could not be told apart after the fact - which is exactly the
             # question the ten-game run could not answer.
             "ghosts": [
-                {"name": name, "gap": gap, "closing": name in self._closing}
+                {"name": name, "gap": gap,
+                 "threatening": name in self._threatening,
+                 "closing": name in self._closing}
                 for name, gap in sorted(self._gaps.items())
             ],
             "window_age_frames": self._window_opened,
@@ -999,7 +1056,7 @@ class JevPlannerAgent:
             "blocking": self.blocking,
             "replan_reasons": dict(self.replan_reasons),
             "goal_kinds": dict(self.goal_kinds),
-            "closing_seen": self.closing_seen,
+            "threatening_seen": self.threatening_seen,
             "plan_lag_frames": {
                 "n": len(lag),
                 "p50": lag[len(lag) // 2] if lag else None,
@@ -1020,6 +1077,23 @@ class JevPlannerAgent:
         """
         return [g for g in view.ghosts
                 if g.tile is not None and not g.on_playfield]
+
+    @staticmethod
+    def dense_core(targets: frozenset[Tile]) -> Tile | None:
+        """The centre of the busiest quadrant of what is left.
+
+        `region_core` alone is wrong for a board-wide target set: the centroid of
+        dots scattered round the edges lands in the middle of the maze, near the
+        ghost house, and the nearest dot to it is in no particular cluster. Picking
+        the fullest quadrant first makes the pull point at food.
+        """
+        if not targets:
+            return None
+        by_region: dict[str, set[Tile]] = {}
+        for tile in targets:
+            by_region.setdefault(region_of(tile), set()).add(tile)
+        fullest = max(sorted(by_region), key=lambda r: len(by_region[r]))
+        return JevPlannerAgent.region_core(frozenset(by_region[fullest]))
 
     @staticmethod
     def region_core(targets: frozenset[Tile]) -> Tile | None:
@@ -1075,7 +1149,7 @@ class JevPlannerAgent:
         # one is shutting, and to a receding ghost it is not.
         chasing = frozenset(
             g.tile for g in view.threats
-            if g.on_playfield and g.name in self._closing
+            if g.on_playfield and g.name in self._threatening
         )
         pursuit = pathing.distance_field(chasing) if chasing else {}
 
@@ -1095,7 +1169,16 @@ class JevPlannerAgent:
 
         # Only `clear_region` needs the pull. The other three goals have a handful
         # of targets, or one, so distance-to-nearest already varies by direction.
-        core = self.region_core(targets) if goal.kind == "clear_region" else None
+        if goal.kind == "clear_region":
+            core = self.region_core(targets)
+        elif goal.kind == "finish_level":
+            # Without this it had the exact flat-gradient fault `clear_region` had:
+            # its targets span the board, so distance-to-nearest is ~0 everywhere.
+            # Measured at 0.26 dots per decision, four times worse than any other
+            # goal - it found the board and not the dots.
+            core = self.dense_core(targets)
+        else:
+            core = None
         pull = pathing.distance_field({core}, toll) if core is not None else {}
 
         scored: list[tuple[float, Direction]] = []
@@ -1119,17 +1202,36 @@ class JevPlannerAgent:
                 if towards != pathing.UNREACHABLE:
                     cost += REGION_PULL * towards
             if threat:
-                danger = pathing.distance_to_nearest(threat, destination)
+                # Scored over the whole stretch this move commits to, not just the
+                # tile it lands on. At gap 3 in a corridor every option carries the
+                # same penalty and the choice is already irrelevant: the decision
+                # that killed Pac-Man was entering the corridor, several decisions
+                # earlier, when he still had somewhere else to go.
+                committed = forced_run(view.tile, destination)
+                danger = min(
+                    (pathing.distance_to_nearest(threat, tile) for tile in committed
+                     if pathing.distance_to_nearest(threat, tile)
+                     != pathing.UNREACHABLE),
+                    default=pathing.UNREACHABLE,
+                )
                 if danger == 0:
                     cost += DANGER_OCCUPIED
                 else:
-                    cost += self._ramp(threat, destination)
+                    cost += max(self._ramp(threat, tile) for tile in committed)
                     if pursuit:
-                        # Charged on top, so a ghost that is both near and closing
-                        # is worse than either alone, and a receding one is
-                        # unchanged from before.
-                        cost += (PLAN_DANGER_CLOSING - 1.0) * self._ramp(
-                            pursuit, destination
+                        # Charged on top, so a ghost that is both near and chasing
+                        # is worse than either alone, and a distant idle one is
+                        # unchanged.
+                        cost += (PLAN_DANGER_CLOSING - 1.0) * max(
+                            self._ramp(pursuit, tile) for tile in committed
+                        )
+                    # And charge for the commitment itself. A long one-way corridor
+                    # entered with a ghost behind cannot be aborted, however clear
+                    # the corridor looks right now.
+                    nearest = pathing.distance_to_nearest(threat, destination)
+                    if nearest != pathing.UNREACHABLE and nearest <= COMMIT_GAP:
+                        cost += COMMIT_WEIGHT * max(
+                            0, len(committed) - COMMIT_FREE
                         )
             scored.append((cost, move))
 

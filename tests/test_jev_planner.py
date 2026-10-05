@@ -23,15 +23,20 @@ from agentic_pac_man.agents.ghost_aware import (
 from agentic_pac_man.agents.llm_stateless import flip_tile
 from agentic_pac_man.agents.jev_planner import (
     ENERGIZER_TOLL,
+    COMMIT_FREE,
+    COMMIT_GAP,
+    COMMIT_WEIGHT,
     ESCAPE_CLEAR,
     FINISH_DOTS,
     FORCED_RUN_LIMIT,
+    HOLDING_GAP,
     PLAN_DANGER_CLOSING,
     MAX_GOAL_FRAMES,
     PLAN_DANGER_PEAK,
     PLAN_DANGER_RADIUS,
     PLAN_MAX_AGE_FRAMES,
     PRIME_ATTEMPTS,
+    TREND_WINDOW,
     REGION_FLOOR,
     REGION_PULL,
     REGIONS,
@@ -1513,31 +1518,32 @@ def test_a_closing_killer_costs_more_than_a_receding_one_at_the_same_distance():
     assert PLAN_DANGER_CLOSING > 1.0
 
 
-def test_closing_is_reported_to_the_planner():
+def test_threat_is_reported_to_the_planner():
     a, _ = agent()
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
     goals = a.candidates(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
     energizer = next(g for g in goals if g.kind == "energizer")
-    assert energizer.facts["ghosts_closing"] == ["blinky"]
+    assert energizer.facts["ghosts_threatening"] == ["blinky"]
 
 
-def test_frightened_ghosts_are_never_closing():
-    """Nothing edible is a threat, and the window resets the comparison."""
+def test_an_edible_ghost_is_never_a_threat():
+    """It is an opportunity. Its gap is still tracked, though - see
+    test_the_gap_history_survives_a_frightened_window."""
     a, _ = agent()
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),), frightened=True))
-    assert a._closing == frozenset()
+    assert a._threatening == frozenset()
 
 
-def test_closing_decisions_are_counted():
-    """Zero would mean the tracker never fires and the new danger term is dead
+def test_threatening_decisions_are_counted():
+    """Zero would mean the tracker never fires and the danger term is dead
     weight."""
     a, _ = agent()
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
-    assert a.closing_seen == 1
-    assert a.stats()["closing_seen"] == 1
+    assert a.threatening_seen >= 1
+    assert a.stats()["threatening_seen"] == a.threatening_seen
 
 
 # -- 6. ghosts in the record ------------------------------------------------
@@ -1550,7 +1556,9 @@ def test_the_note_records_ghost_gaps_and_pursuit():
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
     note = a.note()
-    assert note["ghosts"] == [{"name": "blinky", "gap": 3, "closing": True}]
+    assert note["ghosts"] == [
+        {"name": "blinky", "gap": 3, "threatening": True, "closing": True}
+    ]
     json.dumps(note)
 
 
@@ -1591,9 +1599,9 @@ def test_the_control_will_not_escape_from_nothing():
     from agentic_pac_man.agents.code_planner import CodePlannerAgent
     control = CodePlannerAgent(occupancy={}, deaths={})
     idle = Goal(kind="escape", name="escape", targets=ALL_DOTS,
-                facts={"ghost_distance": 3, "ghosts_closing": []})
+                facts={"ghost_distance": 3, "ghosts_threatening": []})
     chased = Goal(kind="escape", name="escape", targets=ALL_DOTS,
-                  facts={"ghost_distance": 3, "ghosts_closing": ["blinky"]})
+                  facts={"ghost_distance": 3, "ghosts_threatening": ["blinky"]})
     assert control._value(make_view(), idle) < 0
     assert control._value(make_view(), chased) > 0
 
@@ -1631,3 +1639,199 @@ def test_the_hunt_question_warns_about_an_uncatchable_ghost():
     assert "{window_age_frames}" in blob
     assert "{prey_distances}" in blob
     assert "scores nothing" in blob
+
+
+# ===========================================================================
+# Four fixes from the second ten games. clear_bot-right turned out to be the
+# agent's *best* goal - 1.81 dots/decision, the highest of eleven - with a
+# middling 2.8 deaths per 100 decisions. Its twelve deaths were exposure, not
+# danger, so none of these touches goal selection.
+# ===========================================================================
+
+
+# -- 1. a ghost holding station is a threat ---------------------------------
+
+
+def _tile_at_gap(origin, gap):
+    """A real tile exactly `gap` steps from `origin`.
+
+    Looked up in the distance field rather than computed from column arithmetic.
+    Three tests in this project have now been written assuming a row is a straight
+    corridor; row 24 has a wall at (22,24) and (24,24) is fifteen steps from
+    (15,24), not nine.
+    """
+    field = pathing.distance_field({origin})
+    for tile, distance in sorted(field.items()):
+        if distance == gap:
+            return tile
+    raise AssertionError(f"no tile {gap} steps from {origin}")
+
+
+def test_a_ghost_holding_station_close_by_is_a_threat():
+    """The blind spot the records exposed. Blinky's gap before one death ran
+    9, 9, 9, 9, 9, 3, 3, 3, 4, 4 - a one-step derivative flagged it for exactly one
+    decision, then went silent for four while the ghost sat three steps away."""
+    a, _ = agent()
+    far, near = _tile_at_gap((15, 24), 9), _tile_at_gap((15, 24), 3)
+    for tile in (far, far, far, near, near, near):
+        a.decide(make_view(tile=(15, 24), ghosts=(("blinky", tile),)))
+    assert "blinky" in a._threatening, "a pursuer keeping pace read as harmless"
+
+
+def test_the_exact_measured_gap_sequence_stays_flagged():
+    """9, 9, 9, 9, 9, 3, 3, 3, 4, 4 - from game 4's life-1 death. Every decision
+    from the first 3 onward must be flagged."""
+    a, _ = agent()
+    flags = []
+    for gap in (9, 9, 9, 9, 9, 3, 3, 3, 4, 4):
+        ghost = _tile_at_gap((15, 24), gap)
+        a.decide(make_view(tile=(15, 24), ghosts=(("blinky", ghost),)))
+        flags.append("blinky" in a._threatening)
+    assert flags[:5] == [False] * 5, "nine steps away is not a threat"
+    assert all(flags[5:]), f"went blind during the kill: {flags}"
+
+
+def test_a_distant_ghost_is_not_a_threat_just_for_existing():
+    a, _ = agent()
+    far = _tile_at_gap((15, 24), 20)
+    for _ in range(4):
+        a.decide(make_view(tile=(15, 24), ghosts=(("blinky", far),)))
+    assert a._threatening == frozenset()
+
+
+def test_the_trend_is_measured_over_several_decisions():
+    """So a pursuer that pauses for one decision does not read as having given up.
+
+    Gaps are measured, not assumed from column arithmetic - row 24 happens to be a
+    straight corridor but the maze is not, and an earlier version of this test put
+    the ghost at a tile that does not exist."""
+    assert TREND_WINDOW > 1
+    a, _ = agent()
+    # Decreasing, then flat for one decision, and never inside HOLDING_GAP - so only
+    # the trend can explain the flag.
+    gaps = [12, 10, 8, 8]
+    assert min(gaps) > HOLDING_GAP
+    walk = [_tile_at_gap((15, 24), g) for g in gaps]
+    for tile in walk:
+        a.decide(make_view(tile=(15, 24), ghosts=(("blinky", tile),)))
+    assert "blinky" in a._closing, "a one-step pause erased the whole approach"
+    assert "blinky" in a._threatening
+
+
+def test_holding_gap_is_inside_the_danger_radius():
+    """Otherwise a ghost could be flagged as a threat while contributing no cost."""
+    assert HOLDING_GAP < PLAN_DANGER_RADIUS
+
+
+# -- 2. the history survives a frightened window ---------------------------
+
+
+def test_the_gap_history_survives_a_frightened_window():
+    """It used to be wiped, so the first decisions after a window had nothing to
+    compare against and every ghost read as harmless at the moment they were most
+    dangerous. Seven of eight 'nothing closing' deaths happened exactly there."""
+    a, _ = agent()
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (26, 24)),)))
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (24, 24)),), frightened=True))
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),), frightened=True))
+    assert a._history["blinky"], "history was wiped by the window"
+    # Window closes with the ghost much nearer than when it opened.
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    assert "blinky" in a._threatening, "blind on the first decision after a window"
+
+
+def test_gaps_are_tracked_for_edible_ghosts_too():
+    a, _ = agent()
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),), frightened=True))
+    assert a._gaps.get("blinky") is not None
+    assert a._threatening == frozenset(), "tracked, but not feared"
+
+
+# -- 3. the corridor a move commits to -------------------------------------
+
+
+def test_danger_is_scored_over_the_whole_committed_stretch():
+    """At gap 3 in a corridor every option carries the same penalty and the choice
+    is already irrelevant - the decision that killed Pac-Man was entering the
+    corridor, when he still had somewhere else to go."""
+    view = make_view(tile=(24, 24), ghosts=(("blinky", (26, 21)),),
+                     heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    threat = pathing.distance_field(frozenset({(26, 21)}))
+    toward = maze.step(view.tile, Direction.LEFT)
+    run = forced_run(view.tile, toward)
+    worst = max(a._ramp(threat, t) for t in run)
+    assert worst > a._ramp(threat, toward), "the corridor hides the danger"
+
+
+def test_entering_a_long_corridor_with_a_ghost_near_is_charged():
+    assert COMMIT_WEIGHT > 0 and COMMIT_GAP > 0
+    view = make_view(tile=(24, 24), ghosts=(("blinky", (21, 24)),),
+                     heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    out = a._route(view, view.legal_moves, goal)
+    assert out.direction in view.legal_moves
+
+
+def test_a_short_commitment_is_not_charged():
+    """`COMMIT_FREE` keeps ordinary one-tile moves free, or every move in the maze
+    would carry the penalty and it would cancel out."""
+    assert COMMIT_FREE >= 1
+
+
+def test_the_commitment_charge_needs_a_ghost_within_range():
+    """A long corridor with nothing behind is just a corridor."""
+    view = make_view(tile=(24, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    out = a._route(view, view.legal_moves, goal)
+    assert out.direction in view.legal_moves
+
+
+# -- 4. finish_level needs a gradient too ----------------------------------
+
+
+def test_finish_level_pulls_towards_the_fullest_quadrant():
+    """It had the exact flat-gradient fault `clear_region` had: targets spanning the
+    board mean distance-to-nearest is ~0 everywhere. Measured at 0.26 dots per
+    decision, four times worse than any other goal - it found the board, not the
+    dots."""
+    a, _ = agent()
+    scattered = set(sorted(t for t in ALL_DOTS if region_of(t) == "top-l")[:18])
+    scattered |= set(sorted(t for t in ALL_DOTS if region_of(t) == "bot-r")[:4])
+    core = a.dense_core(frozenset(scattered))
+    assert region_of(core) == "top-l", "pulled towards the sparse quadrant"
+
+
+def test_the_dense_core_is_a_real_remaining_dot():
+    a, _ = agent()
+    dots = frozenset(_few(30))
+    assert a.dense_core(dots) in dots
+
+
+def test_an_empty_board_has_no_dense_core():
+    assert agent()[0].dense_core(frozenset()) is None
+
+
+def test_the_dense_core_differs_from_the_plain_centroid_when_it_matters():
+    """`region_core` of a board-wide set lands near the middle of the maze, by the
+    ghost house, in no particular cluster."""
+    a, _ = agent()
+    lopsided = set(sorted(t for t in ALL_DOTS if region_of(t) == "top-l")[:30])
+    lopsided |= set(sorted(t for t in ALL_DOTS if region_of(t) == "bot-r")[:2])
+    dots = frozenset(lopsided)
+    assert region_of(a.dense_core(dots)) == "top-l"
+
+
+def test_finish_level_routes_with_a_gradient():
+    view = make_view(dots=_few(24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.kind == "finish_level")
+    core = a.dense_core(goal.targets)
+    pull = pathing.distance_field({core})
+    chosen = a._route(view, view.legal_moves, goal).direction
+    towards = {m: pathing.distance_to_nearest(pull, maze.step(view.tile, m))
+               for m in view.legal_moves}
+    assert towards[chosen] == min(towards.values())

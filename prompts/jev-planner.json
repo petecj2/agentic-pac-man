@@ -12,7 +12,7 @@
     "frame_of_reference": "All names, tiles and directions are in the frame of the board you are shown: `top-left` is the top-left of that picture, and an energizer at tile [1, 24] is one column from its left edge. The game's own memory is rotated 90 degrees and everything has already been translated for you, so trust the picture and the labels together.",
     "the_level_must_be_finished": "A cleared board is worth more than any single plan on it: the level restarts full, with every dot and all four energizers back. No game has ever cleared one. Across ten measured games the two top quadrants were chosen as the plan for 1.7% of decisions, because they read 46-65% occupied against the bottom's 3-13% - and they hold 110 of the 239 dots. Avoiding them is locally correct and loses the level. `share_of_remaining_dots` is there to be weighed against `ghosts_if_committed`: a quadrant holding half of what is left has to be entered eventually, and entering it early, while there are still three lives and an unspent energizer, is cheaper than entering it last.",
     "the_journey_counts": "`distance` says how far a goal is; `route_danger` says how close the shortest path comes to a live ghost, and `route_crosses` which halves of the board it goes through. A low `route_danger` on a long route is how Pac-Man dies with nothing eaten - eight of thirty deaths over ten games happened in transit to an energizer. Judge the trip, not only the destination.",
-    "closing_is_not_distance": "`ghosts_closing` names the ghosts whose distance to Pac-Man actually shrank since the last decision. A ghost five steps away and closing head-on in a corridor is far more dangerous than one five steps away and wandering off: the gap shuts at two tiles a step. An empty list means nothing is currently hunting him, however near the ghosts look."
+    "closing_is_not_distance": "`ghosts_threatening` names the ghosts that are either within a few steps of Pac-Man or whose gap to him has shrunk over the last few decisions. Both halves matter. A ghost five steps away and closing head-on in a corridor shuts the gap at two tiles a step - but so does a ghost that simply holds station three steps behind, and measuring only the change missed exactly that: one death was preceded by gaps of 9, 9, 9, 9, 9, 3, 3, 3, 4, 4. An empty list means nothing is near him and nothing is gaining, however many ghosts are on the board."
   },
   "criteria_templates": {
     "clear_region": {
@@ -22,7 +22,7 @@
     },
     "energizer": {
       "what": "Go to the energizer at screen tile {tile}, {distance} steps away, and eat it to make every ghost edible for a few seconds.",
-      "when": "Ghosts are close enough that turning the tables is worth more than the 50 points - nearest lethal ghost is {ghost_distance} steps off, and {ghosts_closing} are actively closing - AND the ghosts are out where they can be eaten: {ghosts_loose} loose, {ghosts_housed} still in the house ({housed}). This is the move that converts a threat into 200-1600 points.",
+      "when": "Ghosts are close enough that turning the tables is worth more than the 50 points - nearest lethal ghost is {ghost_distance} steps off, and {ghosts_threatening} are near or closing on him - AND the ghosts are out where they can be eaten: {ghosts_loose} loose, {ghosts_housed} still in the house ({housed}). This is the move that converts a threat into 200-1600 points.",
       "not_for": "When no ghost is anywhere near, OR when ghosts are still in the house. A ghost in the house cannot be eaten and cannot be chased, so every one still in there is a share of the window thrown away. At level 1 inky leaves after 30 dots and clyde after 60, so an energizer taken early buys one ghost instead of four. `ghost_distance` of -1 means no lethal ghost is on the playfield at all, which is the *least* urgent case, not the safest moment to spend one. Also not when the journey is the danger rather than the destination: this route passes within {route_danger} steps of a live ghost and crosses {route_crosses}. Fetching a far pellet across a busy half of the board is how Pac-Man dies with nothing to show. There are only four energizers and they do not come back."
     },
     "hunt": {
@@ -32,8 +32,8 @@
     },
     "escape": {
       "what": "Break away from the ghosts: head for the tunnel row where ghosts move slowly, preferring the stretches that still have dots ({dots_on_the_way} of them on the way).",
-      "when": "A lethal ghost is close ({ghost_distance} steps) and {ghosts_closing} are closing, and no region or energizer is worth the risk right now. Surviving a few seconds costs little and dying costs a third of the game.",
-      "not_for": "When nothing is actually close, or nothing is closing. Running from nothing eats no dots and wins nothing, and this goal ends by itself once the nearest ghost is {clear_at} steps away - so it is a way out of trouble, not a place to live."
+      "when": "A lethal ghost is close ({ghost_distance} steps) and {ghosts_threatening} are near or closing on him, and no region or energizer is worth the risk right now. Surviving a few seconds costs little and dying costs a third of the game.",
+      "not_for": "When nothing is actually close, or nothing is near or closing. Running from nothing eats no dots and wins nothing, and this goal ends by itself once the nearest ghost is {clear_at} steps away - so it is a way out of trouble, not a place to live."
     },
     "finish_level": {
       "what": "Stop working quadrant by quadrant and clear whatever is left of the board: {dots} dots, nearest {distance} steps away, lying in {where_they_are}. {energizers_left} energizers also still uneaten.",

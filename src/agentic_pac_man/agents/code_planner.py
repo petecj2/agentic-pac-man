@@ -147,10 +147,10 @@ class CodePlannerAgent(JevPlannerAgent):
             pressure = facts.get("ghost_distance", -1)
             if pressure < 0 or pressure > ESCAPE_RADIUS:
                 return -1.0
-            # Only worth it if something is actually hunting him. Escape used to be
-            # a sink: 215 decisions over ten games, five deaths, and two games that
-            # ended in it with dots still on the board.
-            if not facts.get("ghosts_closing"):
+            # Only worth it if something is actually near or gaining. Escape used
+            # to be a sink: 215 decisions over ten games, five deaths, and two games
+            # that ended in it with dots still on the board.
+            if not facts.get("ghosts_threatening"):
                 return -1.0
             return 500.0 - pressure
 

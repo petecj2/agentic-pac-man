@@ -1853,6 +1853,93 @@ means a bad plan gets four seconds of Pac-Man's life before anything reconsiders
 That is the next thing to look at, and three identical scores is an unusually clean
 signal to start from.
 
+#### Four more fixes, and asking the right question first
+
+`clear_bot-right` was the obvious suspect - 12 of 26 attributed deaths - and it was
+innocent. Deaths **per 100 decisions** said so: 2.8 for `clear_bot-right` against 6.2
+for `energizer_1_24`, 3.8 for `energizer_26_4` and 2.9 for `escape`. It also had the
+highest dots-per-decision of all eleven goals (1.81). Its deaths were **exposure**: it
+had 428 decisions, more than anything else. Neither "tactical work" nor "refine when
+it is chosen" was the answer, and the per-100 normalisation is what separated the two.
+
+What the ghost gaps in the records actually showed:
+
+**The threat detector had a blind spot I had built in.** Blinky's gap before game 4's
+life-1 death ran **9, 9, 9, 9, 9, 3, 3, 3, 4, 4 -> dead.** A one-step derivative
+flagged it for a single decision on the 9->3 step and then went silent for four more
+while the ghost held station three steps away. Five of the ten games died with that
+signature. A pursuer *keeping pace* is the most dangerous state in the game and a
+derivative cannot see it. So threat is now `gap <= HOLDING_GAP` **or** the gap
+shrinking over `TREND_WINDOW = 4` decisions, and the fact was renamed
+`ghosts_threatening` because the meaning genuinely changed.
+
+**Pursuit was invisible after a frightened window.** `_track_ghosts` wiped the gap
+history while frightened, so the first decisions after a window had nothing to compare
+against - every ghost read as harmless at the moment they became dangerous again.
+Seven of eight "nothing closing" deaths were exactly there. Gaps are now tracked for
+every ghost on the playfield whatever its state; only whether it *threatens* depends
+on edibility.
+
+**The death was settled before the fatal decision.** At gap 3 in a corridor every
+legal move carries the same penalty, so the choice is already irrelevant - Pac-Man is
+trapped, and what killed him was entering the corridor. `forced_run` already knew how
+far a move commits him with no say; it was being used for energizers and not for
+ghosts. Danger is now scored over the **whole committed stretch**, plus
+`COMMIT_WEIGHT` per committed tile while a killer is within `COMMIT_GAP`.
+
+**`finish_level` had the flat-gradient fault all over again** - 0.26 dots per decision,
+four times worse than any other goal, because its targets span the board so
+distance-to-nearest is ~0 everywhere. `dense_core` picks the fullest quadrant first,
+then its centre: `region_core` of a board-wide set lands near the ghost house, in no
+cluster at all.
+
+#### Three runs of the same ten seeds
+
+| | baseline | eight changes | four fixes |
+|---|---|---|---|
+| mean | 3,952 | 4,071 | **4,277** |
+| **median** | 3,830 | 3,165 | **4,345** |
+| stdev | 1,486 | 2,406 | 1,718 |
+| games reaching level 2 | 0/10 | **3/10** | **3/10** |
+| best score | 6,130 | **9,700** | 6,790 |
+| `clear_bot-right` deaths / per 100 | 7 / 1.8 | 12 / 2.8 | **3 / 0.5** |
+| `achieved` replans | 7 | 38 | **116** |
+
+The third run is the first that is good rather than merely capable. **The median rose
+1,180 points over the eight-change run and 515 over the baseline**, variance came back
+down from 2,406 to 1,718, and the three level clears were kept. `clear_bot-right` went
+from the single largest cause of death to the **safest goal with real volume** - 0.5
+deaths per 100 decisions across 580 decisions - which is the clean confirmation that
+the problem was commitment and perception, not the goal.
+
+`achieved` now rivals `stale` (116 against 119), where it fired seven times in ten
+games originally. Goals complete instead of timing out, which is what the whole
+two-tier design was for.
+
+Honest about the score: at stdev ~1,700 the standard error on ten games is ~540, so
+the 325-point mean gain is inside noise. The *median* shift and the per-goal death
+rates are the load-bearing numbers, and the identical-score cluster - three games at
+exactly 2,790 - simply disappeared.
+
+#### Two regressions this introduced
+
+**`escape` is churning.** 254 decisions (12.8%), back up from 69 (4.4%), with a
+**median hold of zero frames**: chosen, found already satisfied on the very next
+decision, replanned, chosen again. `ESCAPE_CLEAR = 8` is close enough to
+`HOLDING_GAP = 5` that the condition for wanting escape and the condition for having
+achieved it nearly overlap, and the wider threat detection made escape attractive far
+more often. **The two thresholds need hysteresis** - the gap that makes Pac-Man want
+to run has to be clearly smaller than the gap that counts as having got away. It is
+also the least productive goal with volume (0.48 dots per decision) and five of the
+thirty deaths. Most of the plan-call growth - 243 to 329, $0.041 to $0.057 - is this
+churn.
+
+**`finish_level` is still barely used:** 35 decisions (1.8%). The pull more than
+doubled its productivity (0.26 to 0.57 dots per decision) but it is rarely the plan,
+and windows scoring nothing went back from 1 of 26 to 6 of 29 with incidental pellets
+up from 5 to 8. The energizer goals remain the most lethal per decision in the agent
+(`energizer_26_4` at 5.1 per 100).
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the
