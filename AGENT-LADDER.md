@@ -1365,7 +1365,8 @@ One game, seed 20001, real time at human speed:
 
 Several things moved together, which is what makes it more than a lucky seed.
 `decide()` has a **1 ms median** - most junctions are pure breadth-first search with
-no network call, and only the p95 of 248 ms shows the replans. **89% of real turns
+no network call, and only the p95 of 248 ms shows the replans - which is a flaw, not a
+feature, and is fixed below. **89% of real turns
 accepted**, against 47-81% before: latency has stopped costing turns. It survived
 **2,101 playing frames** against Haiku's 992, ate **174 dots** against a previous best
 of 130, and visited **65 distinct decision tiles** - the measurable signature of
@@ -1396,6 +1397,66 @@ The planner used the raw flag as part of its mode signal, so every flicker count
 a mode change and bought a plan request. Latched now, which should cut the call count
 and stop the agent re-deciding its whole strategy several times a second during a
 frightened window.
+
+#### Two loops, and two hooks that never ran
+
+Both planners stalled on something, and the 248 ms p95 above is the visible half.
+
+**The planner blocked the executor.** `decide()` called Jev inline, so every replan
+froze input for the whole round trip - about fifteen frames of Pac-Man coasting, 23
+times a game. Both loops now run at their own speed: the executor answers every state
+packet by routing to the plan it currently holds and never waits for anything, while
+the planner runs on its own thread, one request at a time, leaving its answer to be
+swapped in by the next decision.
+
+What makes that sound is a property of **goals** rather than of the model: a
+*direction* chosen twelve frames ago is wrong, because Pac-Man has left the tile, but
+"clear the bottom-left" is just as true twelve frames later. Latency stopped being a
+constraint on model choice precisely because the slow half of the agent was made
+coarse. The cost of a slow model is now paid in plan freshness, which is recorded as
+`plan_lag` - measured **p50 of 12-16 frames**, i.e. the round trip itself - instead of
+in frames of lost control.
+
+Two guards keep staleness from becoming incoherence: a plan older than 150 frames is
+discarded, and so is one whose frightened mode has passed, since a plan to hunt is
+worthless once the window has closed. One request in flight at a time, because `stale`
+fires on a timer and would otherwise queue a fresh request every decision behind a
+slow reply.
+
+**And priming never once fired.** The agent was supposed to fetch its opening plan
+while the game was firing up. That code lived inside `decide()`, and the runner only
+asks an agent to decide while `view.in_play` - so in every game ever run, `decide()`
+was called *only* at playing junctions, the priming branch was unreachable, and the
+first decision of each game blocked on a plan it was meant to already have. The
+counters reported `primed: false` the whole time and nothing failed.
+
+Two separate guards had to go for this to work, and the second is the instructive one:
+
+- `if not view.dots: return` - the tilemap is only sampled once play has begun
+  (`needs_field` is gated on `game.in_play`), so the dot set is *always* empty
+  before the first life. Waiting for it was waiting for something that cannot
+  arrive. The pre-play board needs no sampling anyway: every dot is still there,
+  so the full maze is exact rather than approximate.
+- the hook's location. Priming now runs from an explicit `prime(view)` lifecycle
+  hook that the play loop calls on pre-play frames.
+
+**A test asserted the wrong behaviour and passed for that reason.** It said "no dot
+set means the tilemap has not been sampled yet; planning off that would be planning
+off nothing" - premise right, conclusion wrong - so it defended the bug. That is the
+second time this project has had a green test encoding my own mistaken assumption,
+after the Sonnet temperature fake that raised in `__init__` where the real client
+raises at invoke. Both times the test was the reason the bug survived.
+
+| | before | after |
+|---|---|---|
+| `decide()` p95 | 248 ms | **5.8 ms** |
+| `decide()` max | 314 ms | **7.6 ms** |
+| real turns accepted | 89% | **100%** |
+| opening plan | blocking first decision | **primed, 0 stalls** |
+
+Agent-reported counters now reach `summary.json` through an optional `stats()` method,
+which is how `primed: false` became visible at all. Before that, plan adoption,
+discards and lag were only readable by poking at the object in a REPL.
 
 #### `code-planner`: the control
 
@@ -1428,6 +1489,36 @@ What a result would mean:
 Neither has been run enough to say. At roughly a cent a game for `jev-planner` and
 nothing at all for `code-planner`, this is the one comparison in the project where the
 sample size the variance demands is genuinely affordable.
+
+**Where it stands after the fixes above, one game each, both primed, both at 100% of
+real turns accepted:**
+
+| agent | score | decisions | p50 | p95 | plans | plan lag p50 | cost |
+|---|---|---|---|---|---|---|---|
+| jev-planner | 4,840 | 125 | 1.0 ms | 5.1 ms | 18 | 14 frames | $0.002 |
+| code-planner | 3,160 | 104 | 1.1 ms | 4.0 ms | 14 | — | $0 |
+
+The executors are now indistinguishable, which is the point: the 244 ms that used to
+separate them was the blocking plan call, not the policy. Whatever remains is
+judgement.
+
+**That 4,840 is the top of a wide range, not a new level of play.** Five
+`jev-planner` games were played during this work: **2,820, 2,910, 3,160, 3,380,
+4,840**. The last three differ by no code change that touches goal choice at all, and
+the 1,460-point step to 4,840 came after a change to *how many times priming retries
+on failure* - which fired once, successfully, in every one of those games. Within a
+single `code-planner` game the per-life scores ran 160, 2,230 and 770. The variance
+inside one agent swamps the gap between the two several times over.
+
+So the claim worth making is the narrow one: **both planners sit in the 3,000-5,000
+band where every reactive LLM agent topped out at 2,000**, and what moved the score
+was planning rather than the model doing the planning. Which of the two planners is
+better is not answerable from one game each, and the single-game numbers in the table
+above should not be read as a ranking.
+
+The staleness guard does earn its place: `plans_discarded` is non-zero in a normal
+game, so plans arriving for boards that had moved on were being thrown out rather
+than executed.
 
 #### Inspecting what the model actually receives
 

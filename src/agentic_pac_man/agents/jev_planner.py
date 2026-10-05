@@ -37,19 +37,56 @@ So both numbers go in the state, and the question says to judge with the second.
 That is the single most useful thing a model can contribute here, because it is a
 judgement about a world that responds.
 
+Two loops, not one
+------------------
+The split above is worth nothing if the executor still waits for the planner, and
+the first version of this file did: `decide` called Jev inline, so each replan froze
+input for the whole round trip. Measured, that was a p95 of **248 ms against the
+code-only control's 4 ms** - about fifteen frames of Pac-Man coasting on stale
+input, 23 times a game.
+
+So the loops run at their own speeds:
+
+* **the executor** answers every state packet, routing to the plan it currently
+  holds. It never waits for anything.
+* **the planner** runs on its own thread, one request at a time. When an answer
+  lands it is left in `_pending`, and the next decision swaps it in.
+
+What makes this sound is a property of *goals* specifically: **a direction chosen
+twelve frames ago is wrong, because Pac-Man has left the tile, but "clear the
+bottom-left" is just as true twelve frames later.** Latency stops being a constraint
+on model choice precisely because the slow half of the agent was made coarse. The
+cost of a slow model is now paid in plan freshness - `plan_lag` records it - rather
+than in frames of lost control.
+
+Two guards keep staleness from becoming incoherence. A plan older than
+:data:`PLAN_MAX_AGE_FRAMES` is discarded, and so is one whose frightened mode has
+passed, since a plan to hunt is worthless once the window has closed. Both are
+counted in `plans_discarded`. One request in flight at a time, because `stale` fires
+on a timer and would otherwise queue a fresh request every decision behind a slow
+reply.
+
+The single exception is the first plan of a life, which *is* waited for: with no
+plan there is nothing to execute, and HOLD is not a neutral alternative - it steers
+Pac-Man into the nearest wall and holds him there. Priming normally means this never
+happens during play.
+
 What this is
 ------------
 A hybrid, deliberately. The routing and the danger penalty are `ghost-aware`'s, so a
 good score is partly `ghost-aware`'s. The claim on offer is narrow and should stay
 stated: **whether a model choosing tactical goals beats a reactive policy with the
 same execution.** A code-only planner is the control that separates "planning helps"
-from "a model choosing plans helps", and it does not exist yet.
+from "a model choosing plans helps": `code-planner`, which shares every line of this
+file except `_choose`.
 """
 
 from __future__ import annotations
 
 import collections
+import dataclasses
 import json
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,6 +130,20 @@ MAX_GOAL_FRAMES = 240
 #: plan calls run 180-800 ms, so 2 s is already generous.
 PLAN_TIMEOUT_S = 2.0
 PLAN_RETRIES = 1
+
+#: A plan that lands later than this many frames after it was requested is thrown
+#: away. Goals tolerate staleness far better than directions do - "clear the
+#: bottom-left" is as true twelve frames later, where a *direction* twelve frames
+#: late is simply wrong - but a plan chosen for a board two seconds gone is not
+#: describing this one.
+PLAN_MAX_AGE_FRAMES = 150
+
+#: Attempts allowed at the opening plan. The play loop calls `prime` on every
+#: pre-play frame and there are ~460 of them, so a request that fails would
+#: otherwise retry hundreds of times during one coin-up. Pre-play is free time, so a
+#: couple of retries is worth having; unbounded is not. After this the blocking
+#: first decision covers it.
+PRIME_ATTEMPTS = 3
 
 
 def region_of(tile: Tile) -> str:
@@ -182,8 +233,13 @@ class JevPlannerAgent:
         occupancy: dict | None = None,
         deaths: dict[str, int] | None = None,
         name: str = "jev-planner",
+        blocking: bool = False,
     ) -> None:
         self.name = name
+        #: Wait for each plan instead of running it alongside execution. Off by
+        #: default; kept so the two can be compared, since blocking is what the
+        #: first 3,810 game did.
+        self.blocking = blocking
         self.seed = seed
         self.doc = planner if planner is not None else load_planner()
         self.occupancy = occupancy if occupancy is not None else load_occupancy()
@@ -219,6 +275,27 @@ class JevPlannerAgent:
         self.plan_failures = 0
         #: Whether a plan was in hand before play began.
         self.primed = False
+        #: Pre-play frames where Pac-Man's tile was not yet readable.
+        self.prime_no_tile = 0
+        #: Opening-plan requests made, capped at :data:`PRIME_ATTEMPTS`.
+        self.prime_attempts = 0
+
+        # --- the asynchronous planner ---------------------------------------
+        # The executor must never wait for a plan. A synchronous request stalled
+        # Pac-Man for the whole round trip: jev-planner's p95 was 248 ms against the
+        # code-only control's 4 ms, which is ~15 frames of coasting per replan. So a
+        # request runs on its own thread and the plan is swapped in whenever it
+        # lands; meanwhile routing continues on the plan already in hand.
+        self._lock = threading.Lock()
+        self._inflight = False
+        self._pending: tuple[Goal, int, tuple[bool, bool]] | None = None
+        #: Plans that landed and were adopted, and plans discarded as too old or as
+        #: answering a situation that had already changed.
+        self.plans_adopted = 0
+        self.plans_discarded = 0
+        #: Frames between requesting a plan and adopting it - the staleness the
+        #: executor absorbed rather than waited for.
+        self.plan_lag: list[int] = []
         #: How many plans of each kind were chosen. `energizer` and `hunt` being
         #: non-zero is this rung doing something no earlier agent did.
         self.goal_kinds: dict[str, int] = collections.Counter()
@@ -383,7 +460,7 @@ class JevPlannerAgent:
             # lives. Spend it choosing the opening plan, so the first junction of
             # the life does not stall waiting for one. The board here is the real
             # starting board, and nothing is moving, so the call is free.
-            self._prime(view)
+            self.prime(view)
             return Instruction.HOLD
 
         moves = view.legal_moves
@@ -391,64 +468,153 @@ class JevPlannerAgent:
             return Instruction.HOLD
 
         self.decisions += 1
+        self._adopt_pending(view)
         reason = self._replan_reason(view)
         if reason is not None:
-            self._replan(view, reason)
+            # With no plan in hand there is nothing to execute, so this one request
+            # is waited for. HOLD is not a neutral alternative: an instruction to
+            # hold drives Pac-Man into the nearest wall and keeps him there, which
+            # is how a stalled agent looked earlier in this project. Priming means
+            # this normally never happens during play.
+            self._request(view, reason, wait=self.goal is None)
         self._last_mode = self._mode(view)
 
         if self.goal is None:
             return Instruction.HOLD
         return self._route(view, moves, self.goal)
 
-    def _prime(self, view: GameView) -> None:
-        """Choose an opening plan before play starts, once, if the board is readable.
+    def prime(self, view: GameView) -> None:
+        """Choose an opening plan before play starts, so the first junction does not
+        stall waiting for one.
 
-        Only worth doing off a board that actually reflects the game about to be
-        played, so it waits for a dot set. During the attract demo the tilemap is
-        the demo's, but that board is the same fresh maze, and the plan is replaced
-        at the first real trigger anyway.
+        Called by the play loop on pre-play frames - the coin-and-start sequence -
+        because the runner only asks an agent to `decide` while `view.in_play`. That
+        is why this is a public hook and not a branch of `decide`: as a branch it
+        was unreachable and never ran in any game.
+
+        Dead time with nothing moving, so the call is free. During the attract demo
+        the tilemap is the demo's, but that board is the same fresh maze, and the
+        plan is replaced at the first real trigger anyway.
         """
         if self.goal is not None or self.primed:
             return
-        if not view.dots or view.tile is None:
+        if view.tile is None:
+            # Distances are measured from Pac-Man's tile, so there is nothing to
+            # plan from yet. Counted, because if it never becomes readable before
+            # play then priming needs a different trigger, not a different guard.
+            self.prime_no_tile += 1
             return
+        # The tilemap is only sampled once play has begun - `needs_field` in
+        # play.py is gated on `game.in_play` - so `view.dots` is always empty here
+        # and the old `if not view.dots: return` meant priming never once fired.
+        # Substituting the full maze is exact rather than approximate: before the
+        # first life starts, every dot is still on the board. This path runs once
+        # per agent, and after a death the goal persists, so it is never reached
+        # with a partly eaten board.
+        if not view.dots:
+            view = dataclasses.replace(
+                view,
+                dots=frozenset(maze.all_open_tiles()),
+                energizers=frozenset(maze.ENERGIZER_TILES),
+            )
         goals = self.candidates(view)
         if not goals:
             return
         self.replan_reasons["primed"] += 1
         self.plans += 1
+        self.prime_attempts += 1
         chosen = self._choose_or_keep(view, goals)
         if chosen is not None:
             self.goal = chosen
             self._goal_frame = view.frame
             self.primed = True
+        elif self.prime_attempts >= PRIME_ATTEMPTS:
+            # Stop trying. `primed` means "the opening plan was settled here", and a
+            # run of failures settles it as "not from priming" - the failures are
+            # already counted in `plan_failures`, and the blocking first decision
+            # covers the gap. Without this the hook retried on every one of the
+            # ~460 pre-play frames.
+            self.primed = True
         # Record the mode even on failure. Leaving it None makes the first playing
         # decision see a change from nothing and burn a second plan request.
         self._last_mode = self._mode(view)
 
-    def _replan(self, view: GameView, reason: str) -> None:
+    def _adopt_pending(self, view: GameView) -> None:
+        """Swap in a plan that arrived while the executor was working.
+
+        Discarded if it is older than :data:`PLAN_MAX_AGE_FRAMES`, or if the
+        frightened mode has changed since it was requested - a plan to hunt is not
+        useful once the window has closed.
+        """
+        with self._lock:
+            pending = self._pending
+            self._pending = None
+        if pending is None:
+            return
+        goal, frame, mode = pending
+        lag = view.frame - frame
+        if lag > PLAN_MAX_AGE_FRAMES or mode != self._mode(view):
+            self.plans_discarded += 1
+            return
+        self.goal = goal
+        self._goal_frame = view.frame
+        self.plans_adopted += 1
+        self.plan_lag.append(lag)
+
+    def _request(self, view: GameView, reason: str, wait: bool = False) -> None:
+        """Fire a plan request, by default without waiting for it.
+
+        Only ever one in flight: a second would race the first and, during a burst
+        of triggers, pile up requests for boards that no longer exist.
+        """
         goals = self.candidates(view)
         if not goals:
             return
+        with self._lock:
+            if self._inflight:
+                return
+            self._inflight = True
         self.replan_reasons[reason] += 1
         self.plans += 1
-        chosen = self._choose_or_keep(view, goals)
+        # The clock is reset at request time, not on arrival, so a slow reply does
+        # not immediately re-trigger `stale` and queue another request.
+        self._goal_frame = view.frame
+        frame, mode = view.frame, self._mode(view)
+
+        if wait or self.blocking:
+            self._work(view, goals, frame, mode)
+            self._adopt_pending(view)
+            return
+        threading.Thread(
+            target=self._work, args=(view, goals, frame, mode), daemon=True
+        ).start()
+
+    def _work(self, view: GameView, goals: list[Goal], frame: int,
+              mode: tuple[bool, bool]) -> None:
+        """Runs off the executor's thread. Must never raise into it."""
+        try:
+            chosen = self._choose(view, goals)
+        except Exception:
+            self.errors += 1
+            self.plan_failures += 1
+            chosen = None
+        finally:
+            with self._lock:
+                self._inflight = False
         if chosen is not None:
-            self.goal = chosen
-            self._goal_frame = view.frame
-        else:
-            # Keep executing the plan already in hand. Routing re-runs from the
-            # current tile every decision, so a held goal stays coherent; standing
-            # still or raising would both be strictly worse than carrying on.
-            self._goal_frame = view.frame
+            with self._lock:
+                self._pending = (chosen, frame, mode)
 
     def _choose_or_keep(self, view: GameView, goals: list[Goal]) -> Goal | None:
-        """Ask Jev, or return None to mean "carry on with the current plan".
+        """Ask for a plan, or return None meaning "carry on with the current one".
 
-        A failed plan request must not end the game. It used to re-raise, which the
-        runner turned into a substituted HOLD, and with no goal yet it would retry
-        and fail on every subsequent decision until the consecutive-failure limit
-        aborted the run. One lost packet should cost one plan, not the game.
+        A failed request must not end the game. It used to re-raise, which the runner
+        turned into a substituted HOLD, and with no goal yet it retried and failed on
+        every subsequent decision until the consecutive-failure limit aborted the
+        run. One lost packet should cost one plan, not the game.
+
+        Used by the priming path, which is synchronous on purpose: it runs before
+        play begins, so there is nothing to stall.
         """
         try:
             return self._choose(view, goals)
@@ -456,6 +622,38 @@ class JevPlannerAgent:
             self.errors += 1
             self.plan_failures += 1
             return None
+
+    def stats(self) -> dict:
+        """What the runner cannot see: how the planning loop actually behaved.
+
+        `plan_lag` is the figure this architecture is judged on. It is the staleness
+        the executor absorbed instead of waiting for - the cost of a slow model,
+        paid in plan freshness rather than in frames of lost control.
+        """
+        lag = sorted(self.plan_lag)
+        return {
+            "decisions": self.decisions,
+            "plans_requested": self.plans,
+            "plans_adopted": self.plans_adopted,
+            "plans_discarded": self.plans_discarded,
+            "plan_failures": self.plan_failures,
+            "errors": self.errors,
+            "primed": self.primed,
+            "prime_no_tile_frames": self.prime_no_tile,
+            "prime_attempts": self.prime_attempts,
+            "blocking": self.blocking,
+            "replan_reasons": dict(self.replan_reasons),
+            "goal_kinds": dict(self.goal_kinds),
+            "plan_lag_frames": {
+                "n": len(lag),
+                "p50": lag[len(lag) // 2] if lag else None,
+                "max": lag[-1] if lag else None,
+            },
+            "confidence_mean": (
+                sum(self.confidence) / len(self.confidence) if self.confidence else None
+            ),
+            "cost_usd": round(self.cost, 6),
+        }
 
     def _route(self, view: GameView, moves: list[Direction], goal: Goal):
         """`ghost-aware`'s scoring, aimed at the goal rather than the nearest dot.

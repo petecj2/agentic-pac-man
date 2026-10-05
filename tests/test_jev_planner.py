@@ -8,6 +8,8 @@ prior, when a replan fires, goal persistence, and that routing reaches the goal.
 from __future__ import annotations
 
 import json
+import threading
+import time
 
 import pytest
 
@@ -16,6 +18,8 @@ from agentic_pac_man.agents.base import Instruction, Trigger
 from agentic_pac_man.agents.ghost_aware import DANGER_OCCUPIED
 from agentic_pac_man.agents.jev_planner import (
     MAX_GOAL_FRAMES,
+    PLAN_MAX_AGE_FRAMES,
+    PRIME_ATTEMPTS,
     REGION_FLOOR,
     REGIONS,
     Goal,
@@ -321,13 +325,16 @@ def test_priming_happens_once_not_every_idle_frame():
     assert len(client.asked) == 1
 
 
-def test_priming_waits_for_a_readable_board():
-    """No dot set means the tilemap has not been sampled yet; planning off that
-    would be planning off nothing."""
+def test_priming_does_not_wait_for_a_dot_set_that_never_comes():
+    """This test used to assert the opposite, and passed for that reason - it
+    encoded my assumption that an empty dot set meant "not sampled yet, so plan off
+    nothing". The premise was right and the conclusion wrong: the tilemap is never
+    sampled before play, so waiting for it skipped priming in every game ever run.
+    The pre-play board is a known constant, so there is nothing to wait for."""
     a, client = agent()
     a.decide(make_view(mode=GameMode.ATTRACT, dots=[]))
-    assert client.asked == []
-    assert a.primed is False
+    assert client.asked, "waited for a dot set that cannot arrive before play"
+    assert a.primed is True
 
 
 def test_a_primed_plan_means_the_first_junction_asks_nothing():
@@ -493,3 +500,362 @@ def test_hunting_is_not_offered_once_the_flash_has_been_seen():
     a.decide(make_view(frightened=True, flashing=True))
     goals = a.candidates(make_view(frightened=True, flashing=False))
     assert not any(g.kind == "hunt" for g in goals)
+
+
+# -- the two loops running in parallel ---------------------------------------
+#
+# The executor must never wait for a plan. Blocking is what the first version did,
+# and it showed as a 248 ms p95 against the code-only control's 4 ms: ~15 frames of
+# Pac-Man coasting on stale input per replan. These tests pin the decoupling.
+#
+# The reason it is sound is specific to *goals*: a direction chosen twelve frames
+# ago is simply wrong, because Pac-Man has left the tile. "Clear the bottom-left" is
+# just as true twelve frames later.
+
+
+class SlowClient(StubClient):
+    """Blocks until released, so "did the executor wait?" becomes testable."""
+
+    def __init__(self, choice=None):
+        super().__init__(choice)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def ask(self, state, questions):
+        self.entered.set()
+        assert self.release.wait(5), "test did not release the client"
+        return super().ask(state, questions)
+
+
+def primed(choice=None, slow=False, **kw):
+    """An agent with a plan already in hand, as priming leaves it before play.
+
+    Without this, the first playing decision has nothing to execute and so waits
+    for its plan on purpose - which would mask exactly what these tests measure.
+    """
+    client = SlowClient(choice) if slow else StubClient(choice)
+    kw.setdefault("occupancy", {})
+    kw.setdefault("deaths", dict.fromkeys(REGIONS, 0))
+    a = JevPlannerAgent(client=client, **kw)
+    a.goal = Goal(kind="clear_region", name="clear_bot-l",
+                  targets=frozenset(t for t in ALL_DOTS if region_of(t) == "bot-l"),
+                  facts={})
+    a._goal_frame = 0
+    a._last_mode = (False, False)
+    return a, client
+
+
+def test_a_pending_plan_does_not_stall_the_executor():
+    """The whole point. The client is wedged inside `ask`, and `decide` still
+    returns a direction - computed from the plan already in hand."""
+    a, client = primed(slow=True)
+    view = make_view(frame=1000 + MAX_GOAL_FRAMES + 1, ghosts=())
+    out = a.decide(view)
+    assert client.entered.wait(5), "no request was made"
+    assert out.direction in view.legal_moves, "held or stalled instead of routing"
+    client.release.set()
+
+
+def test_the_executor_keeps_the_old_plan_while_a_request_is_outstanding():
+    a, client = primed(choice="clear_top-r", slow=True)
+    before = a.goal
+    a.decide(make_view(frame=1000 + MAX_GOAL_FRAMES + 1, ghosts=()))
+    assert client.entered.wait(5)
+    for frame in range(2000, 2060, 20):
+        a.decide(make_view(frame=frame, ghosts=()))
+        assert a.goal is before, "plan changed before the answer arrived"
+    client.release.set()
+
+
+def test_a_plan_is_adopted_on_a_later_decision():
+    a, client = primed(choice="clear_top-r", slow=True)
+    a.decide(make_view(frame=1241, ghosts=()))
+    assert client.entered.wait(5)
+    client.release.set()
+    for _ in range(50):
+        a.decide(make_view(frame=1245, ghosts=()))
+        if a.goal.name == "clear_top-r":
+            break
+        time.sleep(0.01)
+    assert a.goal.name == "clear_top-r"
+    assert a.plans_adopted == 1
+
+
+def test_only_one_request_is_ever_in_flight():
+    """A burst of triggers must not pile up requests for boards that no longer
+    exist - and `stale` fires on a timer, so a slow reply triggers it repeatedly."""
+    a, client = primed(slow=True)
+    a.decide(make_view(frame=1241, ghosts=()))
+    assert client.entered.wait(5)
+    for frame in range(1500, 3000, 100):
+        a.decide(make_view(frame=frame, ghosts=()))
+    assert a.plans == 1, f"{a.plans} requests queued up behind one reply"
+    client.release.set()
+
+
+def test_the_staleness_clock_resets_when_a_request_is_made():
+    """Not when the answer lands. Otherwise a slow reply re-triggers `stale` on the
+    very next decision and the agent spends the game asking."""
+    a, client = primed(slow=True)
+    a.decide(make_view(frame=1241, ghosts=()))
+    assert a._goal_frame == 1241
+    client.release.set()
+
+
+def test_a_plan_that_arrives_too_late_is_discarded():
+    """A goal survives staleness far better than a direction does, but a plan chosen
+    for a board two seconds gone is not describing this one."""
+    a, _ = primed()
+    goal = Goal(kind="clear_region", name="clear_top-r", targets=ALL_DOTS, facts={})
+    a._pending = (goal, 1000, (False, False))
+    a._adopt_pending(make_view(frame=1000 + PLAN_MAX_AGE_FRAMES + 1))
+    assert a.plans_discarded == 1
+    assert a.goal.name == "clear_bot-l", "the stale plan was adopted anyway"
+
+
+def test_a_plan_whose_mode_has_passed_is_discarded():
+    """A plan to hunt is worthless once the frightened window has closed, however
+    quickly it arrived."""
+    a, _ = primed()
+    goal = Goal(kind="hunt", name="hunt", targets=ALL_DOTS, facts={})
+    a._pending = (goal, 1000, (True, False))
+    a._adopt_pending(make_view(frame=1004, frightened=False))
+    assert a.plans_discarded == 1
+    assert a.goal.kind == "clear_region"
+
+
+def test_a_timely_plan_in_the_same_mode_is_adopted():
+    a, _ = primed()
+    goal = Goal(kind="clear_region", name="clear_top-r", targets=ALL_DOTS, facts={})
+    a._pending = (goal, 1000, (False, False))
+    a._adopt_pending(make_view(frame=1012))
+    assert a.goal is goal
+    assert a.plans_adopted == 1
+    assert a.plan_lag == [12]
+
+
+def test_lag_is_recorded_so_the_staleness_absorbed_can_be_measured():
+    a, _ = primed()
+    for frame, lag in ((1000, 6), (2000, 18)):
+        a._pending = (Goal(kind="clear_region", name="x", targets=ALL_DOTS,
+                           facts={}), frame, (False, False))
+        a._adopt_pending(make_view(frame=frame + lag))
+    assert a.plan_lag == [6, 18]
+
+
+def test_a_failure_on_the_plan_thread_does_not_reach_the_executor():
+    """An exception on a daemon thread would otherwise vanish, and a raise through
+    `decide` costs the game: the runner substitutes HOLD, which drives Pac-Man into
+    a wall."""
+    class Boom(StubClient):
+        def ask(self, state, questions):
+            raise RuntimeError("nope")
+
+    a, _ = primed()
+    a.client = Boom()
+    view = make_view(frame=1241, ghosts=())
+    out = a.decide(view)
+    for _ in range(100):
+        if a.plan_failures:
+            break
+        time.sleep(0.01)
+    assert a.plan_failures == 1
+    assert out.direction in view.legal_moves, "a lost plan cost a move"
+    assert a.goal.name == "clear_bot-l", "the plan in hand survived the failure"
+
+
+def test_a_failed_request_releases_the_in_flight_flag():
+    """Otherwise one lost packet wedges the planner for the rest of the game and the
+    agent silently degrades to whatever plan it last held."""
+    class Boom(StubClient):
+        def ask(self, state, questions):
+            raise RuntimeError("nope")
+
+    a, _ = primed()
+    a.client = Boom()
+    a.decide(make_view(frame=1241, ghosts=()))
+    for _ in range(100):
+        if not a._inflight:
+            break
+        time.sleep(0.01)
+    assert not a._inflight
+    a.decide(make_view(frame=2000, ghosts=()))
+    assert a.plans == 2, "the planner stopped asking after one failure"
+
+
+def test_the_first_plan_of_a_life_is_waited_for():
+    """The one exception to never blocking. With no plan there is nothing to
+    execute, and HOLD is not neutral - it steers into the nearest wall."""
+    a, _ = agent(choice="clear_bot-l")
+    assert a.goal is None
+    view = make_view(ghosts=())
+    out = a.decide(view)
+    assert a.goal is not None, "returned without a plan to execute"
+    assert out.direction in view.legal_moves
+
+
+def test_blocking_mode_is_available_for_comparison():
+    """Kept because blocking is what the first 3,810-point game did, so the two are
+    comparable rather than one replacing the other silently."""
+    a, client = primed(choice="clear_top-r", blocking=True)
+    a.decide(make_view(frame=1241, ghosts=()))
+    assert a.goal.name == "clear_top-r", "a blocking request did not take effect"
+
+
+def test_async_is_the_default():
+    a, _ = agent()
+    assert a.blocking is False
+
+
+def test_stats_reports_what_the_runner_cannot_see():
+    """The runner times `decide`, which is now deliberately fast and says nothing
+    about the planning loop. `plan_lag_frames` is the figure this architecture is
+    judged on."""
+    a, _ = primed()
+    a._pending = (Goal(kind="clear_region", name="x", targets=ALL_DOTS, facts={}),
+                  1000, (False, False))
+    a._adopt_pending(make_view(frame=1010))
+    out = a.stats()
+    assert out["plans_adopted"] == 1
+    assert out["plan_lag_frames"] == {"n": 1, "p50": 10, "max": 10}
+    assert out["blocking"] is False
+    json.dumps(out), "must survive the summary"
+
+
+def test_stats_survives_a_game_with_no_plans():
+    a, _ = agent()
+    assert a.stats()["plan_lag_frames"]["p50"] is None
+
+
+# -- priming, which silently never fired -------------------------------------
+
+
+def test_priming_works_before_the_tilemap_has_ever_been_sampled():
+    """The regression this guards: `needs_field` in play.py is gated on
+    `game.in_play`, so `view.dots` is *always* empty before the first life. The old
+    `if not view.dots: return` therefore skipped priming every single game, and
+    every game opened by blocking on a plan it was supposed to already have."""
+    a, client = agent(choice="clear_bot-l")
+    a.decide(make_view(mode=GameMode.ATTRACT, dots=()))
+    assert a.primed, "priming skipped itself"
+    assert a.goal is not None
+    assert client.asked, "no plan was requested before play"
+
+
+def test_priming_substitutes_the_full_maze_not_a_guess():
+    """Exact, not approximate: before the first life every dot is still there."""
+    a, client = agent()
+    a.decide(make_view(mode=GameMode.ATTRACT, dots=()))
+    state, _ = client.asked[0]
+    assert "board" in state
+
+
+def test_a_primed_agent_does_not_block_on_its_first_playing_decision():
+    """The point of priming. With a plan in hand the first junction routes rather
+    than waiting out a round trip."""
+    a, _ = agent(choice="clear_bot-l")
+    a.decide(make_view(mode=GameMode.ATTRACT, dots=()))
+    plans_before = a.plans
+    view = make_view(ghosts=())
+    out = a.decide(view)
+    assert out.direction in view.legal_moves
+    assert a.replan_reasons["no_goal"] == 0, "blocked for a plan it already had"
+    assert a.plans == plans_before
+
+
+def test_priming_still_needs_a_readable_tile():
+    """Distances are computed from Pac-Man's tile; without one there is nothing to
+    plan from, and the blocking first request covers it."""
+    a, client = agent()
+    a.decide(make_view(tile=None, mode=GameMode.ATTRACT, dots=()))
+    assert not a.primed
+    assert client.asked == []
+
+
+def test_the_play_loop_actually_calls_the_prime_hook():
+    """A source-level assertion, which is the only level available - play.py needs
+    a live MAME - and it is earned. Priming lived inside `decide` for this agent's
+    whole existence and never ran once, because the runner only asks an agent to
+    decide while `view.in_play`. The counters said `primed: false` in every game
+    and nothing failed. A guard that catches the hook being deleted is worth more
+    than no guard."""
+    import inspect
+
+    from agentic_pac_man import play as playmod
+
+    source = inspect.getsource(playmod)
+    assert 'getattr(agent, "prime", None)' in source
+    assert "if not game.in_play:" in source, "the hook must run before play"
+    assert 'getattr(agent, "stats", None)' in source, "counters must reach the summary"
+
+
+def test_prime_is_public_because_the_play_loop_calls_it():
+    assert callable(JevPlannerAgent.prime)
+    assert not hasattr(JevPlannerAgent, "_prime"), "renamed; play.py calls prime()"
+
+
+def test_priming_is_counted_as_its_own_replan_reason():
+    """So "did the opening plan come from Jev or from a blocking first decision?"
+    is answerable from the summary rather than by inference."""
+    a, _ = agent(choice="clear_bot-l")
+    a.prime(make_view(mode=GameMode.ATTRACT, dots=()))
+    assert a.replan_reasons["primed"] == 1
+    assert a.replan_reasons["no_goal"] == 0
+
+
+def test_a_failing_prime_does_not_retry_on_every_pre_play_frame():
+    """The play loop calls `prime` on every pre-play frame and there are ~460 of
+    them. The only guard was `self.primed`, which is set on *success*, so a failing
+    request would have fired hundreds of times during one coin-up. The existing
+    once-only test covered the success path only."""
+    class Boom(StubClient):
+        def ask(self, state, questions):
+            raise RuntimeError("nope")
+
+    a, _ = agent()
+    a.client = Boom()
+    for _ in range(50):
+        a.prime(make_view(mode=GameMode.ATTRACT, dots=()))
+    assert a.prime_attempts == PRIME_ATTEMPTS
+    assert a.plan_failures == PRIME_ATTEMPTS
+    assert a.primed, "still trying after the cap"
+
+
+def test_a_prime_that_fails_then_succeeds_still_primes():
+    """Pre-play is free time, so one lost packet should not cost the opening plan."""
+    class Flaky(StubClient):
+        def __init__(self):
+            super().__init__(choice="clear_bot-l")
+            self.n = 0
+
+        def ask(self, state, questions):
+            self.n += 1
+            if self.n == 1:
+                raise RuntimeError("lost")
+            return super().ask(state, questions)
+
+    a, _ = agent()
+    a.client = Flaky()
+    for _ in range(3):
+        a.prime(make_view(mode=GameMode.ATTRACT, dots=()))
+    assert a.primed
+    assert a.goal.name == "clear_bot-l"
+    assert a.prime_attempts == 2, "kept asking after it had a plan"
+
+
+def test_a_capped_out_prime_leaves_the_first_decision_to_block():
+    """`primed` then means "settled here, and not by priming" - the blocking first
+    decision is the fallback, so the game still opens with a plan."""
+    class Boom(StubClient):
+        def ask(self, state, questions):
+            raise RuntimeError("nope")
+
+    a, _ = agent()
+    a.client = Boom()
+    for _ in range(10):
+        a.prime(make_view(mode=GameMode.ATTRACT, dots=()))
+    a.client = StubClient(choice="clear_bot-l")
+    view = make_view(ghosts=())
+    out = a.decide(view)
+    assert a.goal is not None
+    assert out.direction in view.legal_moves

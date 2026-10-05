@@ -68,6 +68,11 @@ class GameResult:
     frames_in_play: int = 0
     frames_off_field: int = 0
     decision_tiles_seen: int = 0
+    #: Whatever the agent itself chose to report, via an optional `stats()` method.
+    #: Model-backed agents keep counters the runner knows nothing about - plan
+    #: adoption, discards, cost - and without this they were only ever readable by
+    #: poking at the object in a REPL.
+    agent_stats: dict = field(default_factory=dict)
     logs: list[str] = field(default_factory=list)
     error: str | None = None
 
@@ -92,6 +97,7 @@ class GameResult:
             "frames_in_play": self.frames_in_play,
             "frames_off_field": self.frames_off_field,
             "decision_tiles_seen": self.decision_tiles_seen,
+            "agent_stats": self.agent_stats,
             "logs": self.logs,
             "error": self.error,
         }
@@ -201,6 +207,21 @@ def play_game(
                     break
 
             view = view_of(state, heading=held, dots=dots, energizers=energizers)
+
+            # Optional pre-play hook. The runner only asks an agent to decide while
+            # `view.in_play`, so an agent that wants to prepare something before the
+            # first life - `jev-planner` fetches its opening plan - has no way to do
+            # it from `decide`. Cheap: nothing is moving, so there is nothing to
+            # stall, and the agent's own guard makes repeats a no-op.
+            if not game.in_play:
+                prepare = getattr(agent, "prime", None)
+                if callable(prepare):
+                    try:
+                        prepare(view)
+                    except Exception as exc:  # pragma: no cover - never fatal
+                        result.error = f"prime: {type(exc).__name__}: {exc}"
+                        break
+
             signals = game.observe(view)
 
             packet, stop, signalled_reason = _handle_signals(signals, view, recorder)
@@ -253,6 +274,14 @@ def play_game(
         result.runner_stats = runner.stats.to_json()
         recorder.finish(end_reason, last_frame, summary=game.to_json())
         result.recorder_stats = recorder.stats.to_json()
+        # Optional, and never allowed to break a finished game: a bad counter is
+        # worth less than the result it would discard.
+        reporter = getattr(agent, "stats", None)
+        if callable(reporter):
+            try:
+                result.agent_stats = dict(reporter())
+            except Exception as exc:  # pragma: no cover - diagnostics only
+                result.agent_stats = {"error": f"{type(exc).__name__}: {exc}"}
         result.logs = [f"lua [{log.level}] {log.msg}" for log in server.drain_logs()]
         try:
             server.send(protocol.quit_())

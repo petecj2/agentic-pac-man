@@ -75,6 +75,12 @@ class CodePlannerAgent(JevPlannerAgent):
                 raise AssertionError("code-planner must not call a model")
 
         kwargs.setdefault("client", _NoClient())
+        # Blocking on purpose. `jev-planner` runs its plan requests on a thread
+        # because a ~200 ms round trip would otherwise stall the executor; this
+        # one's "request" is local arithmetic in microseconds. Threading it would
+        # add a one-decision adoption lag to the control and nothing else, which
+        # is noise in the comparison rather than a fairer version of it.
+        kwargs.setdefault("blocking", True)
         super().__init__(seed=seed, name=name, **kwargs)
 
     def _choose(self, view: GameView, goals: list[Goal]) -> Goal:

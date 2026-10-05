@@ -170,3 +170,10 @@ def test_registered_and_runnable():
     spec = registry.get("code-planner")
     assert spec.runnable
     assert spec.tier == registry.get("jev-planner").tier, "same rung, as a control"
+
+
+def test_the_control_plans_synchronously():
+    """`jev-planner` threads its plan requests to hide a ~200 ms round trip. This
+    one's request is local arithmetic, so threading it would only add a one-decision
+    adoption lag to the control - noise in the comparison, not fairness."""
+    assert agent().blocking is True
