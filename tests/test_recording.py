@@ -250,3 +250,34 @@ def test_a_record_carries_the_runner_context(tmp_path):
     assert row["latency_s"] == 0.25
     assert row["violation"] == "illegal move LEFT"
     assert row["substituted"] is True
+
+
+# -- the agent's own account of a decision -----------------------------------
+
+
+def test_a_note_is_written_into_the_decision_record(tmp_path):
+    """Records held the move and its outcome but nothing about the intent, so a
+    planner's death could not be attributed to the plan that caused it."""
+    path = tmp_path / "n.jsonl"
+    rec = Recorder(path)
+    rec.decision(_view(frame=100), _step(), life=1,
+                 note={"goal": "clear_bot-left", "kind": "clear_region"})
+    rec.finish(EndReason.NEXT_DECISION, 120)
+    decision = next(r for r in _lines(path) if r.get("record") == "decision")
+    assert decision["agent"]["goal"] == "clear_bot-left"
+
+
+def test_no_note_leaves_the_record_shape_unchanged(tmp_path):
+    """Most agents have nothing to say, and an always-present null would widen
+    every record in every run for them."""
+    path = tmp_path / "n.jsonl"
+    rec = Recorder(path)
+    rec.decision(_view(frame=100), _step(), life=1)
+    rec.finish(EndReason.NEXT_DECISION, 120)
+    decision = next(r for r in _lines(path) if r.get("record") == "decision")
+    assert "agent" not in decision
+
+
+def test_the_note_is_optional_in_the_signature(tmp_path):
+    """Every existing caller passes three positional arguments."""
+    Recorder(tmp_path / "n.jsonl").decision(_view(frame=100), _step(), life=1)

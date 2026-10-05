@@ -1642,6 +1642,90 @@ So the remaining half of this fault is a routing question rather than a planning
 a `clear_region` route should probably treat an uneaten energizer as a tile to step
 around unless an `energizer` or `hunt` goal is live. That is not done.
 
+#### Energizers as collateral, and the no-reversal maze
+
+Fix 3 gave the planner the facts and changed nothing, because no `energizer` goal was
+choosing the pellets. Three attempts were needed, and the first two failed for
+reasons worth keeping.
+
+**Attempt 1 - toll the route.** `pathing.distance_field` gained an optional per-tile
+`toll`, which turns the multi-source BFS into a uniform-cost search. A toll is a
+price, not a veto: the maze has corridors with no alternative, and a goal that cannot
+be reached is worse than a pellet spent early. `ENERGIZER_TOLL = 20` for any uneaten
+energizer the current goal is not trying to eat - `clear_region` pays, while
+`energizer`, `hunt` and `escape` do not, since eating a pellet while running from a
+ghost is the opposite of wasting it.
+
+It did not work, and a fixture was why: the tests set `dots = all_open_tiles()`, which
+*includes* the energizer tiles, so every region goal legitimately targeted them and
+the toll could never apply. In the game they are disjoint - `vram.dots_remaining`
+matches `TILE_DOT`, `energizers_remaining` matches `TILE_ENERGIZER`. The second
+fixture in two commits to hide the behaviour under test, after the one that hard-coded
+`heading=RIGHT` and so dropped the reversal from `legal_moves`.
+
+**Attempt 2 - charge for momentum.** With the fixture corrected the toll applied and
+the pellet was *still* eaten at ~10 dots, under a `clear_bot-left` goal - which the
+new plan notes said outright. Raw `(26,24)` is not a chokepoint; nothing in the maze
+is reachable only through it. The mechanism is that **decisions only happen at
+junctions and corners, so entering a corridor commits to traversing it**. `(26,24)`
+is itself a corner, so the first decision taken on it is the one after it has been
+swallowed, and the junction before sees a perfectly good dot one step in that needs
+no crossing of the pellet. So `forced_run` walks forward from each candidate
+destination and the move is charged for anything it commits to crossing.
+
+Still not enough, and the reason is the most interesting thing here.
+
+**Attempt 3 - a junction is not a decision if there is only one way out.**
+`forced_run` was stopping at `maze.is_decision_point`, and the trace showed decision 6
+of a real game at raw `(24,24)` with `legal=['LEFT']` - **one legal move.** Pac-Man
+cannot reverse, so a tile the maze calls a junction can still offer no choice at all:
+entered from below, `(24,24)`'s only exit is towards the energizer corner two tiles
+on. The no-reversal rule makes the maze effectively a *directed* graph, while every
+distance field in this project is computed on the undirected tile graph. Dropping the
+`is_decision_point` test and walking while there is exactly one onward neighbour
+captures it.
+
+| | incidental windows | chosen windows | score |
+|---|---|---|---|
+| route toll only | 2 | 1 | 3,180 |
+| + momentum, stopping at junctions | 3 | 3 | 6,940 |
+| + walking through one-exit junctions | **0** | 1 | 2,310 |
+| same, again | **0** | 1 | 2,030 |
+| same, again | **0** | 1 | 2,030 |
+
+**It works, and it cost points.** Incidental consumption is gone - zero across three
+games, against two or three per game before. But total windows fell from four to six
+down to **one**, and a window is where the large numbers live: 200, 400, 800, 1,600
+against a dot's 10. The pellets that used to be wasted were at least being *used*.
+
+So the routing fix has exposed a planning deficiency it did not cause: the agent
+chooses an `energizer` goal about once a game, and now that nothing eats pellets by
+accident, that is how many windows it gets. The next move is to make the planner
+choose them deliberately and often, not to loosen the toll - though `ENERGIZER_TOLL`
+being too high for the detours it causes is untested either way, and three games at
+~2,100 against earlier games of 6,940 and 4,840 settles nothing about score.
+
+#### Capturing the plan, so a death can be attributed to it
+
+Decision records held the move and its outcome but **nothing about the intent**, which
+is why the opening fault had to be found by replaying `candidates()` offline against a
+synthetic board. `JevPlannerAgent.note()` now writes the active goal - name, kind,
+`held_frames`, the facts behind it, and whether a replacement plan was in flight -
+into every decision record, via an optional `note()` hook the play loop calls. Agents
+without one are unaffected and their records keep their old shape.
+
+`tools/analyse_plans.py` reads it back. The question it answers that nothing else
+could is **whether a frightened window was chosen or stumbled into**: a `hunt` goal
+can only exist while `frightened` is set, so a pellet was eaten moments before, and
+the goal running in the preceding decisions says which. Counting decisions taken
+standing on a pellet tile cannot measure this - momentum carries Pac-Man across a
+tile without any decision being taken on it, which is exactly how I first mismeasured
+it as "zero pellets eaten" in a game that had plainly hunted ghosts.
+
+It also reports which plans get Pac-Man killed and how long they had been held. In the
+first game analysed, all three deaths came under `clear_bot-right`, held 233, 145 and
+12 frames.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the

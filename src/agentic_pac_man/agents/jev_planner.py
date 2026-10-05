@@ -193,6 +193,52 @@ REGION_PULL = 0.5
 #: a longer reach rather than a stronger reaction.
 PLAN_DANGER_RADIUS = 8
 
+#: What crossing an uneaten energizer costs a route that is not trying to eat one.
+#:
+#: Two of the four energizers sit on raw row 24 - **Pac-Man's own starting row** - in
+#: the bottom corners, so the bottom sweep walked straight over them. They were being
+#: spent at 17-28 dots with inky and clyde still in the house, and no `energizer`
+#: goal ever chose them: energizers are not members of `view.dots`, so they were
+#: never targets, only collateral on the way to a region.
+#:
+#: A toll rather than a veto, because the maze has corridors with no alternative and
+#: a goal that cannot be reached is worse than a pellet spent early. At 20 the route
+#: goes around whenever the detour is shorter than twenty steps, which covers every
+#: corner in this maze, and pays up when it genuinely has no choice.
+ENERGIZER_TOLL = 20
+
+#: How far forward a forced run is followed. The maze's longest corridor between
+#: decision points is far shorter; the cap exists only so the tunnel wrap cannot
+#: loop forever.
+FORCED_RUN_LIMIT = 32
+
+
+def forced_run(origin: Tile, destination: Tile) -> list[Tile]:
+    """The tiles Pac-Man will cross before he next gets a say.
+
+    Decisions only happen at junctions and corners, so entering a corridor commits
+    to traversing it. That is why tolling the *route* was not enough to stop the
+    corner energizers being eaten: raw (26,24) is a corner, so the first decision
+    taken on it is the one after it has been swallowed, and the junction before it
+    sees a perfectly good dot one step in that could be reached without crossing the
+    pellet. Momentum did the rest.
+    """
+    run = [destination]
+    previous, current = origin, destination
+    while len(run) < FORCED_RUN_LIMIT:
+        # One onward neighbour means no choice, so keep walking. Deliberately not
+        # `maze.is_decision_point`: Pac-Man cannot reverse, so a tile the maze calls
+        # a junction can still offer exactly one legal move. Raw (24,24) is one -
+        # entered from below it has only LEFT, which commits to the energizer corner
+        # two tiles on. Stopping at every nominal decision point missed that, and
+        # the pellet kept going at ~10 dots.
+        onward = [t for t in maze.neighbours(current) if t != previous]
+        if len(onward) != 1:
+            break
+        previous, current = current, onward[0]
+        run.append(current)
+    return run
+
 
 def region_of(tile: Tile) -> str:
     col, row = tile
@@ -327,6 +373,9 @@ class JevPlannerAgent:
         self.prime_no_tile = 0
         #: Opening-plan requests made, capped at :data:`PRIME_ATTEMPTS`.
         self.prime_attempts = 0
+        #: Frame of the most recent decision, so `note()` can say how long the
+        #: current goal has been held.
+        self._last_frame = 0
 
         # --- the asynchronous planner ---------------------------------------
         # The executor must never wait for a plan. A synchronous request stalled
@@ -532,6 +581,7 @@ class JevPlannerAgent:
             return Instruction.HOLD
 
         self.decisions += 1
+        self._last_frame = view.frame
         self._adopt_pending(view)
         reason = self._replan_reason(view)
         if reason is not None:
@@ -687,6 +737,29 @@ class JevPlannerAgent:
             self.plan_failures += 1
             return None
 
+    def note(self) -> dict | None:
+        """The plan this decision was executing, for the decision record.
+
+        Called once per decision by the play loop, after `decide` has returned, so
+        it describes the goal that actually produced the move. Without it a record
+        holds the move and the outcome but nothing about the intent, and a death
+        cannot be attributed to the plan that caused it - the opening fault in this
+        agent had to be found by replaying `candidates()` offline against a fresh
+        board.
+
+        `held_frames` is the interesting column: a goal abandoned after four frames
+        and a goal carried for two hundred are different failures.
+        """
+        if self.goal is None:
+            return None
+        return {
+            "goal": self.goal.name,
+            "kind": self.goal.kind,
+            "held_frames": max(0, self._last_frame - self._goal_frame),
+            "facts": self.goal.facts,
+            "plan_in_flight": self._inflight,
+        }
+
     def stats(self) -> dict:
         """What the runner cannot see: how the planning loop actually behaved.
 
@@ -758,7 +831,10 @@ class JevPlannerAgent:
           left the choice to `legal_moves` order (:data:`REGION_PULL`);
         * the danger ramp reaches eight steps rather than four, at the same peak,
           because with a nearly flat goal term danger was the only discriminator
-          (:data:`PLAN_DANGER_RADIUS`).
+          (:data:`PLAN_DANGER_RADIUS`);
+        * a dot-clearing route pays a toll to cross an uneaten energizer, because
+          two of them sit on Pac-Man's starting row and were being eaten as
+          collateral rather than chosen (:data:`ENERGIZER_TOLL`).
 
         `DANGER_OCCUPIED` is still imported, so what standing on a killer costs has
         one definition.
@@ -770,14 +846,24 @@ class JevPlannerAgent:
             live = frozenset(g.tile for g in view.prey if g.on_playfield)
             targets = live or targets
 
-        field = pathing.distance_field(targets)
         killers = frozenset(g.tile for g in view.threats if g.on_playfield)
         threat = pathing.distance_field(killers) if killers else {}
+
+        # Dot-clearing routes pay to cross an uneaten energizer; the goals that
+        # exist to *use* one do not. `escape` is exempt as well - eating a pellet
+        # while running is the opposite of wasting it.
+        toll = None
+        if goal.kind == "clear_region":
+            saving = (view.energizers or frozenset()) - targets
+            if saving:
+                toll = {tile: ENERGIZER_TOLL for tile in saving}
+
+        field = pathing.distance_field(targets, toll)
 
         # Only `clear_region` needs the pull. The other three goals have a handful
         # of targets, or one, so distance-to-nearest already varies by direction.
         core = self.region_core(targets) if goal.kind == "clear_region" else None
-        pull = pathing.distance_field({core}) if core is not None else {}
+        pull = pathing.distance_field({core}, toll) if core is not None else {}
 
         scored: list[tuple[float, Direction]] = []
         for move in moves:
@@ -787,6 +873,14 @@ class JevPlannerAgent:
             cost: float = pathing.distance_to_nearest(field, destination)
             if cost == pathing.UNREACHABLE:
                 continue
+            if toll:
+                # Tolling the route is not enough on its own: a corridor is entered
+                # as a whole, so a pellet at its far end is eaten before any
+                # decision is taken on it. Charge for everything this move commits
+                # to crossing.
+                crossed = forced_run(view.tile, destination)
+                if any(tile in toll for tile in crossed):
+                    cost += ENERGIZER_TOLL
             if pull:
                 towards = pathing.distance_to_nearest(pull, destination)
                 if towards != pathing.UNREACHABLE:

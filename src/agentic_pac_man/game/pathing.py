@@ -9,12 +9,21 @@ change - which, since dots only ever disappear, is a few dozen times a game.
 The maze is unweighted and fully connected (294 tiles, verified), so BFS is exact
 and cheap. The tunnel wrap is handled by :func:`maze.neighbours`, so no caller has
 to know the maze is not a plain rectangle.
+
+:func:`distance_field` also takes an optional per-tile `toll`, which makes it a
+uniform-cost search rather than a BFS. That exists because some tiles are walkable
+but *unwanted* - an uneaten energizer the planner is saving for later, say. A toll
+cannot be expressed by removing the tile, because removal would make a corridor
+impassable and the maze has corridors with no alternative; and it cannot be expressed
+by penalising the chosen destination, because a tile mid-corridor is crossed without
+any decision being taken on it. Only the route's own cost can carry it.
 """
 
 from __future__ import annotations
 
+import heapq
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from . import maze
 
@@ -25,28 +34,63 @@ Tile = tuple[int, int]
 UNREACHABLE = -1
 
 
-def distance_field(targets: Iterable[Tile]) -> dict[Tile, int]:
+def distance_field(
+    targets: Iterable[Tile],
+    toll: Mapping[Tile, int] | None = None,
+) -> dict[Tile, int]:
     """Steps from each walkable tile to the nearest target.
 
     One multi-source BFS: every target starts at distance 0 and the frontier
     expands outward, so a single pass answers "how far to the closest one" for
     the entire maze.
-    """
-    field: dict[Tile, int] = {}
-    queue: deque[Tile] = deque()
-    for tile in targets:
-        if maze.is_open(*tile) and tile not in field:
-            field[tile] = 0
-            queue.append(tile)
 
-    while queue:
-        current = queue.popleft()
-        step = field[current] + 1
+    `toll` adds a cost for *crossing* a tile, which turns the search into a
+    uniform-cost one. A tile with a toll stays passable - the maze has corridors
+    with no alternative, so a veto could strand a goal - it just costs more, and the
+    route around it wins when the detour is cheaper than the toll. See the module
+    docstring for why a destination-only penalty cannot do this job.
+    """
+    if not toll:
+        field: dict[Tile, int] = {}
+        queue: deque[Tile] = deque()
+        for tile in targets:
+            if maze.is_open(*tile) and tile not in field:
+                field[tile] = 0
+                queue.append(tile)
+
+        while queue:
+            current = queue.popleft()
+            step = field[current] + 1
+            for neighbour in maze.neighbours(current):
+                if neighbour not in field:
+                    field[neighbour] = step
+                    queue.append(neighbour)
+        return field
+
+    # Tolled: equal step costs no longer mean the frontier is ordered by distance,
+    # so the queue has to be a priority queue. The field records the cost of
+    # reaching a target *from* each tile, with the toll of every tile crossed on
+    # the way - including the starting tile's own, so stepping onto a tolled tile
+    # is itself discouraged.
+    best: dict[Tile, int] = {}
+    heap: list[tuple[int, Tile]] = []
+    for tile in targets:
+        if maze.is_open(*tile):
+            cost = int(toll.get(tile, 0))
+            if tile not in best or cost < best[tile]:
+                best[tile] = cost
+                heapq.heappush(heap, (cost, tile))
+
+    while heap:
+        cost, current = heapq.heappop(heap)
+        if cost > best.get(current, cost):
+            continue
         for neighbour in maze.neighbours(current):
-            if neighbour not in field:
-                field[neighbour] = step
-                queue.append(neighbour)
-    return field
+            step = cost + 1 + int(toll.get(neighbour, 0))
+            if neighbour not in best or step < best[neighbour]:
+                best[neighbour] = step
+                heapq.heappush(heap, (step, neighbour))
+    return best
 
 
 def distance_to_nearest(field: dict[Tile, int], tile: Tile | None) -> int:

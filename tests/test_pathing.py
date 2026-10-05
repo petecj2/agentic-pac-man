@@ -91,3 +91,72 @@ def test_a_single_dot_is_reachable_from_everywhere():
     """Connectivity again, but through the pathing code rather than the grid."""
     field = pathing.distance_field({A_DOT})
     assert len(field) == len(OPEN)
+
+
+# -- tolled fields: walkable but unwanted tiles ------------------------------
+#
+# A `clear_region` plan used to walk straight over the energizers in the bottom
+# corners, spending them at 17-28 dots with two ghosts still in the house. They sit
+# on row 24, Pac-Man's own starting row, so the bottom sweep crosses them without
+# ever taking a decision on them - which is why a destination-only penalty cannot
+# fix it and the route's own cost has to carry the toll.
+
+
+def test_no_toll_is_the_same_field_as_before():
+    """The fast path must stay the fast path: every existing caller passes no toll
+    and must get identical numbers."""
+    targets = [(1, 4), (26, 24)]
+    assert pathing.distance_field(targets) == pathing.distance_field(targets, {})
+    assert pathing.distance_field(targets, None) == pathing.distance_field(targets)
+
+
+def test_a_toll_raises_the_cost_of_crossing_that_tile():
+    """Tolls every tile adjacent to the target, so there is no untolled way in. The
+    maze is full of loops, so tolling one tile on *a* shortest path proves nothing -
+    an equal-length alternative usually exists."""
+    target = (26, 24)
+    ring = {t: 50 for t in maze.neighbours(target)}
+    plain = pathing.distance_field([target])
+    tolled = pathing.distance_field([target], ring)
+    assert tolled[(15, 24)] == plain[(15, 24)] + 50
+
+
+def test_a_tolled_tile_stays_passable():
+    """A veto could strand a goal - the maze has corridors with no alternative - so
+    this is a price, not a wall."""
+    targets = [(26, 24)]
+    everywhere = {t: 100 for t in maze.all_open_tiles()}
+    tolled = pathing.distance_field(targets, everywhere)
+    assert tolled.get((15, 24), pathing.UNREACHABLE) != pathing.UNREACHABLE
+
+
+def test_the_route_goes_around_rather_than_paying_a_huge_toll():
+    """A toll is only worth having if the search will actually detour. Tolling one
+    of two ways round a loop must leave the cost near the detour's length, not near
+    the toll."""
+    target = (26, 24)
+    start = (15, 24)
+    plain = pathing.distance_field([target])[start]
+    # A tile on one shortest route, but not a bottleneck: the loop offers another.
+    route = pathing.path_to_nearest(start, [target])
+    on_route = route[len(route) // 2]
+    dear = pathing.distance_field([target], {on_route: 10_000})[start]
+    assert dear < 10_000, "paid the toll instead of going around"
+    assert dear >= plain, "a detour cannot be shorter than the shortest path"
+
+
+def test_a_toll_on_the_target_itself_is_counted():
+    """So that heading *to* an unwanted tile is discouraged too, not only crossing
+    one on the way somewhere else."""
+    assert pathing.distance_field([(26, 24)], {(26, 24): 7})[(26, 24)] == 7
+    assert pathing.distance_field([(26, 24)])[(26, 24)] == 0
+
+
+def test_tolled_distances_are_still_exact_where_no_toll_applies():
+    """A region of the maze away from every toll must measure the same as before,
+    or the search has stopped being a shortest-path search."""
+    targets = [(26, 24)]
+    plain = pathing.distance_field(targets)
+    tolled = pathing.distance_field(targets, {(1, 4): 500})
+    near = [t for t in maze.all_open_tiles() if plain.get(t, 99) < 5]
+    assert all(tolled[t] == plain[t] for t in near)

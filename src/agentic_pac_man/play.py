@@ -244,7 +244,21 @@ def play_game(
                     if step.changes_input:
                         held = step.direction or Direction.NONE
                         life = game.current_life
-                        recorder.decision(view, step, life.index if life else 0)
+                        # Optional: the agent's own account of why it chose this.
+                        # The records held the move and the outcome but nothing
+                        # about the intent, so a planner's deaths could not be
+                        # attributed to the plan that caused them without replaying
+                        # its candidate goals offline.
+                        note = None
+                        teller = getattr(agent, "note", None)
+                        if callable(teller):
+                            try:
+                                note = teller()
+                            except Exception:  # pragma: no cover - diagnostics only
+                                note = None
+                        recorder.decision(
+                            view, step, life.index if life else 0, note=note
+                        )
                         if life is not None:
                             life.decisions += 1
                         packet = protocol.action(held)

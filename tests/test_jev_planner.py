@@ -22,6 +22,8 @@ from agentic_pac_man.agents.ghost_aware import (
 )
 from agentic_pac_man.agents.llm_stateless import flip_tile
 from agentic_pac_man.agents.jev_planner import (
+    ENERGIZER_TOLL,
+    FORCED_RUN_LIMIT,
     MAX_GOAL_FRAMES,
     PLAN_DANGER_PEAK,
     PLAN_DANGER_RADIUS,
@@ -32,6 +34,7 @@ from agentic_pac_man.agents.jev_planner import (
     REGIONS,
     SCREEN_REGION,
     Goal,
+    forced_run,
     JevPlannerAgent,
     load_planner,
     phase_of,
@@ -43,7 +46,11 @@ from agentic_pac_man.game.maze import Direction
 from agentic_pac_man.game.memory_map import GameMode
 from agentic_pac_man.game.state import GameView
 
-ALL_DOTS = frozenset(maze.all_open_tiles())
+# Dots and energizers are *disjoint* in the game - `vram.dots_remaining` matches
+# TILE_DOT and `energizers_remaining` matches TILE_ENERGIZER - so a fixture that put
+# the energizer tiles in the dot set made every region goal legitimately target
+# them, and hid the energizer toll completely.
+ALL_DOTS = frozenset(maze.all_open_tiles()) - frozenset(maze.ENERGIZER_TILES)
 
 
 def make_view(tile=(9, 24), dots=None, frightened=False, flashing=False,
@@ -1081,3 +1088,202 @@ def test_the_question_prose_matches_the_flipped_labels():
     assert "bottom-right reads 3%" in blob, "3% is raw bot-l = screen bottom-right"
     assert "top-left 94%" in blob, "94% is raw top-r = screen top-left"
     assert "frame_of_reference" in doc["instructions"]
+
+
+# -- fix 3b: energizers are not collateral -----------------------------------
+#
+# Fix 3 gave the planner the facts and the pellets were still eaten at 17-28 dots,
+# because no `energizer` goal was choosing them: raw (26,24) and (1,24) sit on row
+# 24, Pac-Man's own starting row, so the bottom sweep crossed them. They are not
+# members of `view.dots`, so they were never targets - only collateral.
+
+
+def test_a_dot_clearing_route_tolls_the_energizers_it_is_not_eating():
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.kind == "clear_region")
+    assert not (goal.targets & view.energizers), "energizers are not dots"
+    toll = {t: ENERGIZER_TOLL for t in view.energizers}
+    plain = pathing.distance_field(goal.targets & view.dots)
+    tolled = pathing.distance_field(goal.targets & view.dots, toll)
+    for tile in view.energizers:
+        assert tolled[tile] == plain[tile] + ENERGIZER_TOLL
+
+
+def test_the_opening_sweep_no_longer_steps_onto_the_corner_pellet():
+    """raw (26,24) is one step from the opening sweep and appeared in the first
+    eight tiles of every game before this."""
+    a, _ = agent()
+    view = make_view(tile=(24, 24), ghosts=(), heading=Direction.LEFT)
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    assert (26, 24) in view.energizers
+    out = a._route(view, view.legal_moves, goal)
+    assert maze.step(view.tile, out.direction) != (26, 24)
+
+
+def test_an_energizer_goal_is_not_tolled_against_its_own_target():
+    """Obvious, and worth pinning: a toll that applied to the pellet being fetched
+    would make the energizer goal unreachable."""
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.kind == "energizer")
+    out = a._route(view, view.legal_moves, goal)
+    assert out.direction in view.legal_moves
+
+
+def test_hunting_and_escaping_are_not_tolled():
+    """Eating a pellet while running from a ghost is the opposite of wasting it, and
+    a hunt is already inside a window."""
+    view = make_view(tile=(15, 24), ghosts=(("blinky", (15, 21)),), frightened=True,
+                     heading=Direction.NONE)
+    a, _ = agent()
+    for goal in a.candidates(view):
+        if goal.kind in ("hunt", "escape"):
+            out = a._route(view, view.legal_moves, goal)
+            assert out.direction in view.legal_moves
+
+
+def test_the_toll_is_a_price_not_a_veto():
+    """The maze has corridors with no alternative, and a goal that cannot be reached
+    is worse than a pellet spent early."""
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.kind == "clear_region")
+    toll = {t: ENERGIZER_TOLL for t in view.energizers}
+    field = pathing.distance_field(goal.targets & view.dots, toll)
+    for tile in view.energizers:
+        assert field[tile] != pathing.UNREACHABLE
+
+
+def test_an_eaten_energizer_stops_being_tolled():
+    """`view.energizers` is what remains, so a spent pellet costs nothing to cross
+    and the sweep stops detouring round empty floor."""
+    view = make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    import dataclasses
+    after = dataclasses.replace(view, energizers=frozenset())
+    goal = next(g for g in a.candidates(after) if g.name == "clear_bot-left")
+    targets = goal.targets & after.dots
+    assert pathing.distance_field(targets, None) == pathing.distance_field(targets)
+
+
+# -- capturing the plan, so a death can be attributed to it ------------------
+
+
+def test_a_decision_note_names_the_goal_being_executed():
+    """The records held the move and the outcome but nothing about the intent, so
+    the opening fault had to be found by replaying `candidates()` offline."""
+    a, _ = agent(choice="clear_bot-left")
+    a.decide(make_view(ghosts=()))
+    note = a.note()
+    assert note["goal"] == "clear_bot-left"
+    assert note["kind"] == "clear_region"
+    assert note["facts"]["dots"] > 0, "the facts behind the choice, not just a name"
+    json.dumps(note), "must survive the jsonl"
+
+
+def test_the_note_says_how_long_the_goal_has_been_held():
+    """A goal abandoned after four frames and one carried for two hundred are
+    different failures."""
+    a, _ = agent(choice="clear_bot-left")
+    a.decide(make_view(frame=1000, ghosts=()))
+    a.decide(make_view(frame=1120, ghosts=()))
+    assert a.note()["held_frames"] == 120
+
+
+def test_the_note_reports_an_outstanding_plan_request():
+    """So a decision taken on a plan that was already being replaced is visible."""
+    a, client = primed(slow=True)
+    a.decide(make_view(frame=1000 + MAX_GOAL_FRAMES + 1, ghosts=()))
+    assert client.entered.wait(5)
+    assert a.note()["plan_in_flight"] is True
+    client.release.set()
+
+
+def test_there_is_no_note_before_a_plan_exists():
+    a, _ = agent()
+    assert a.note() is None
+
+
+def test_the_play_loop_records_the_note():
+    """Source-level, like the prime hook, because play.py needs a live MAME - and
+    earned for the same reason: a hook that silently never runs looks like working
+    code."""
+    import inspect
+
+    from agentic_pac_man import play as playmod
+
+    source = inspect.getsource(playmod)
+    assert 'getattr(agent, "note", None)' in source
+    assert "note=note" in source
+
+
+# -- momentum: a corridor is entered as a whole ------------------------------
+#
+# Tolling the route was not enough. The notes from a real game showed Pac-Man
+# standing on raw (26,24) after 11 dots while executing clear_bot-left, and that
+# tile is not a chokepoint - nothing in the maze is reachable only through it. The
+# mechanism is momentum: (26,24) is a corner, so the first decision taken on it is
+# the one after it has been eaten, and the junction before it sees a legitimate dot
+# one step in that needs no crossing of the pellet.
+
+
+def test_a_forced_run_stops_where_a_real_choice_appears():
+    """From (23,24), the tile (24,24) offers two onward moves, so the run ends
+    there - that is a genuine decision."""
+    assert forced_run((23, 24), (24, 24)) == [(24, 24)]
+    assert len([t for t in maze.neighbours((24, 24)) if t != (23, 24)]) == 2
+
+
+def test_a_forced_run_reports_the_whole_committed_corridor():
+    """Stepping to (25,24) is a decision to cross (26,24): there is no choice in
+    between, so no say in the matter."""
+    assert not maze.is_decision_point((25, 24))
+    assert forced_run((24, 24), (25, 24))[:2] == [(25, 24), (26, 24)]
+
+
+def test_a_forced_run_passes_through_a_junction_with_one_legal_exit():
+    """The reason the first fix did not work. Pac-Man cannot reverse, so a tile the
+    maze calls a junction can still offer exactly one legal move - raw (24,24)
+    entered from below offers only LEFT, which commits to the energizer corner two
+    tiles on. Stopping at every nominal decision point missed it, and the pellet
+    kept going at ~10 dots in a real game."""
+    assert maze.is_decision_point((24, 24)), "the maze does call it a junction"
+    run = forced_run((24, 27), (24, 26))
+    assert (24, 24) in run, "walked through the junction"
+    assert (26, 24) in run, "and saw the pellet beyond it"
+
+
+def test_both_approaches_to_the_corner_pellet_are_seen():
+    assert (26, 24) in forced_run((24, 24), (25, 24))
+    assert (26, 24) in forced_run((26, 22), (26, 23))
+
+
+def test_a_forced_run_cannot_loop_forever():
+    """The tunnel wrap makes the maze non-simply-connected, so the walk is capped."""
+    for origin in maze.all_open_tiles():
+        for dest in maze.neighbours(origin):
+            assert len(forced_run(origin, dest)) <= FORCED_RUN_LIMIT
+
+
+def test_entering_the_corridor_that_ends_in_a_pellet_is_charged():
+    """The fix. At (24,24) the move towards (25,24) commits to eating (26,24), and
+    must cost the toll even though (25,24) itself is an ordinary dot."""
+    view = make_view(tile=(24, 24), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    out = a._route(view, view.legal_moves, goal)
+    assert (26, 24) not in forced_run(view.tile, maze.step(view.tile, out.direction))
+
+
+def test_momentum_is_only_charged_for_energizers_being_saved():
+    """An eaten pellet is ordinary floor, so the sweep must stop detouring round
+    it - otherwise the toll would permanently distort the route."""
+    import dataclasses
+
+    view = make_view(tile=(24, 24), ghosts=(), heading=Direction.NONE)
+    spent = dataclasses.replace(view, energizers=frozenset())
+    a, _ = agent()
+    goal = next(g for g in a.candidates(spent) if g.name == "clear_bot-left")
+    out = a._route(spent, spent.legal_moves, goal)
+    assert out.direction in spent.legal_moves

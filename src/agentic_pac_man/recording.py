@@ -73,6 +73,14 @@ class OpenDecision:
     level_start: int | None
     dots_start: int | None
 
+    #: Whatever the agent wanted recorded alongside this decision, from its
+    #: optional `note()` hook. For a planner this is the goal it was executing,
+    #: which is the only way to attribute a death to a plan after the fact - the
+    #: records held the move and the outcome but nothing about the intent, so the
+    #: opening behaviour had to be reconstructed by replaying `candidates()`
+    #: offline.
+    note: dict | None = None
+
     # Accumulated while the segment plays out.
     frames: int = 0
     tiles_visited: set[tuple[int, int]] = field(default_factory=set)
@@ -129,6 +137,7 @@ class OpenDecision:
             "score_total": self.score_end,
             "lives_remaining": self.lives_start,
             "level": self.level_start,
+            **({"agent": self.note} if self.note else {}),
         }
 
 
@@ -173,8 +182,14 @@ class Recorder:
 
     # -- the two stages ----------------------------------------------------
 
-    def decision(self, view: GameView, step: Step, life: int) -> None:
-        """Open a record. Closes any previous one as resolved by this decision."""
+    def decision(
+        self, view: GameView, step: Step, life: int, note: dict | None = None
+    ) -> None:
+        """Open a record. Closes any previous one as resolved by this decision.
+
+        `note` is the agent's own account of why it chose this - see
+        :attr:`OpenDecision.note`.
+        """
         if self._open is not None:
             self.close(EndReason.NEXT_DECISION, view.frame)
         self._index += 1
@@ -195,6 +210,7 @@ class Recorder:
             lives_start=view.lives,
             level_start=view.level,
             dots_start=view.dots_left,
+            note=note,
         )
         self._open.score_end = view.score or 0
         self._open.dots_end = view.dots_left
