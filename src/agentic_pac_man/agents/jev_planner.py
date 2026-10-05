@@ -79,7 +79,20 @@ REGION_FLOOR = 4
 
 #: Ask again after this many frames even if nothing has changed, so a goal that
 #: cannot be reached cannot wedge the agent for a whole life.
+#:
+#: This is the dominant trigger, not the game events: replaying the triggers against
+#: 100 recorded games gives 15.2 `stale` replans against 6.0 for mode changes, ~22 a
+#: game in total, or about a quarter of all junction decisions. Raising it makes the
+#: agent more committed and cheaper; lowering it makes it more reactive.
 MAX_GOAL_FRAMES = 240
+
+#: Seconds for one plan request, and how many extra attempts. Deliberately tight.
+#: `JevClient`'s 20 s default was set for a 179 ms call and would, with its three
+#: retries, spend up to 80 s on one lost packet - under `realtime` that is ~4,800
+#: frames, the whole game, with Pac-Man coasting on his last direction. Measured
+#: plan calls run 180-800 ms, so 2 s is already generous.
+PLAN_TIMEOUT_S = 2.0
+PLAN_RETRIES = 1
 
 
 def region_of(tile: Tile) -> str:
@@ -170,7 +183,9 @@ class JevPlannerAgent:
         self.doc = planner if planner is not None else load_planner()
         self.occupancy = occupancy if occupancy is not None else load_occupancy()
         self.deaths = deaths if deaths is not None else _deaths_by_region()
-        self.client = client if client is not None else JevClient()
+        self.client = client if client is not None else JevClient(
+            timeout=PLAN_TIMEOUT_S, retries=PLAN_RETRIES
+        )
         self.model = self.client.model
 
         #: The commitment currently being executed.
@@ -187,6 +202,12 @@ class JevPlannerAgent:
         self.cost = 0.0
         #: Why each replan happened, so the trigger set can be judged.
         self.replan_reasons: dict[str, int] = collections.Counter()
+        #: Plan requests that failed and were absorbed by carrying on with the
+        #: existing plan. Not fatal, but a run with many of them is not measuring
+        #: what it thinks it is.
+        self.plan_failures = 0
+        #: Whether a plan was in hand before play began.
+        self.primed = False
         #: How many plans of each kind were chosen. `energizer` and `hunt` being
         #: non-zero is this rung doing something no earlier agent did.
         self.goal_kinds: dict[str, int] = collections.Counter()
@@ -328,7 +349,13 @@ class JevPlannerAgent:
 
     def decide(self, view: GameView):
         if view.tile is None or view.mode is not GameMode.PLAYING:
+            # Not playing yet - the coin-and-start sequence, or the gap between
+            # lives. Spend it choosing the opening plan, so the first junction of
+            # the life does not stall waiting for one. The board here is the real
+            # starting board, and nothing is moving, so the call is free.
+            self._prime(view)
             return Instruction.HOLD
+
         moves = view.legal_moves
         if not moves:
             return Instruction.HOLD
@@ -336,21 +363,69 @@ class JevPlannerAgent:
         self.decisions += 1
         reason = self._replan_reason(view)
         if reason is not None:
-            goals = self.candidates(view)
-            if goals:
-                self.replan_reasons[reason] += 1
-                self.plans += 1
-                try:
-                    self.goal = self._choose(view, goals)
-                except Exception:
-                    self.errors += 1
-                    raise
-                self._goal_frame = view.frame
+            self._replan(view, reason)
         self._last_mode = (view.frightened, view.frightened_flashing)
 
         if self.goal is None:
             return Instruction.HOLD
         return self._route(view, moves, self.goal)
+
+    def _prime(self, view: GameView) -> None:
+        """Choose an opening plan before play starts, once, if the board is readable.
+
+        Only worth doing off a board that actually reflects the game about to be
+        played, so it waits for a dot set. During the attract demo the tilemap is
+        the demo's, but that board is the same fresh maze, and the plan is replaced
+        at the first real trigger anyway.
+        """
+        if self.goal is not None or self.primed:
+            return
+        if not view.dots or view.tile is None:
+            return
+        goals = self.candidates(view)
+        if not goals:
+            return
+        self.replan_reasons["primed"] += 1
+        self.plans += 1
+        chosen = self._choose_or_keep(view, goals)
+        if chosen is not None:
+            self.goal = chosen
+            self._goal_frame = view.frame
+            self.primed = True
+        # Record the mode even on failure. Leaving it None makes the first playing
+        # decision see a change from nothing and burn a second plan request.
+        self._last_mode = (view.frightened, view.frightened_flashing)
+
+    def _replan(self, view: GameView, reason: str) -> None:
+        goals = self.candidates(view)
+        if not goals:
+            return
+        self.replan_reasons[reason] += 1
+        self.plans += 1
+        chosen = self._choose_or_keep(view, goals)
+        if chosen is not None:
+            self.goal = chosen
+            self._goal_frame = view.frame
+        else:
+            # Keep executing the plan already in hand. Routing re-runs from the
+            # current tile every decision, so a held goal stays coherent; standing
+            # still or raising would both be strictly worse than carrying on.
+            self._goal_frame = view.frame
+
+    def _choose_or_keep(self, view: GameView, goals: list[Goal]) -> Goal | None:
+        """Ask Jev, or return None to mean "carry on with the current plan".
+
+        A failed plan request must not end the game. It used to re-raise, which the
+        runner turned into a substituted HOLD, and with no goal yet it would retry
+        and fail on every subsequent decision until the consecutive-failure limit
+        aborted the run. One lost packet should cost one plan, not the game.
+        """
+        try:
+            return self._choose(view, goals)
+        except Exception:
+            self.errors += 1
+            self.plan_failures += 1
+            return None
 
     def _route(self, view: GameView, moves: list[Direction], goal: Goal):
         """`ghost-aware`'s scoring, aimed at the goal rather than the nearest dot.

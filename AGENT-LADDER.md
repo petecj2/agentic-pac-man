@@ -1293,9 +1293,31 @@ Four goal kinds are offered, each only when it exists: clear a region (above a
 flashing, or escape when a killer is on the field.
 
 **Deliberation becomes affordable because it is no longer per junction.** A goal is
-held until achieved, invalidated by a mode change, or stale after 240 frames - so a
-game spends roughly ten plans across a hundred junctions. That is also the dithering
-fix, structurally: there is nothing to re-decide.
+held until achieved, invalidated by a mode change, or stale after 240 frames. Replaying
+those triggers against the 100 recorded games gives **22 replans per game** (range
+12-44), which is about a quarter of all junction decisions - and `stale` dominates at
+15.2 against 6.0 for mode changes, so the timer does most of the consulting rather than
+the game. A shorter LLM-length game sees `stale` fire ~6 times instead, so expect
+10-15. (An earlier version of this section said "roughly ten plans"; that was measured
+on nothing.)
+
+It is also the dithering fix, structurally: between replans there is nothing to
+re-decide.
+
+**The opening plan is chosen before play begins.** The coin-and-start sequence is dead
+time with the real starting board on screen and nothing moving, so the first plan is
+requested there. That keeps Jev the only thing choosing goals - a code-chosen default
+would have been simpler but would have put a fixed rule inside the agent, confounding
+the control the next section asks for.
+
+**A lost plan request costs one plan, not the game.** The request times out at 2 s with
+one retry, and a failure is absorbed by carrying on with the plan already in hand -
+routing re-runs from the current tile every decision, so a held goal stays coherent.
+Both were defects: `JevClient`'s 20 s default with three retries could spend **80
+seconds** on one lost packet, around 4,800 frames under `realtime`, and a failure used
+to re-raise - which the runner turned into a substituted HOLD, and with no goal yet
+would retry and fail on every subsequent decision until the consecutive-failure limit
+aborted the run.
 
 **The previous Jev rungs had it backwards.** They asked Jev to *estimate distances
 off an ASCII grid* - perception, on quantities we read exactly from RAM and compute

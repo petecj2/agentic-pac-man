@@ -303,23 +303,89 @@ def test_confidence_and_cost_are_recorded():
     assert a.confidence and a.cost > 0
 
 
-def test_no_request_outside_play():
+def test_the_opening_plan_is_chosen_before_play_starts():
+    """The coin-and-start sequence is dead time with the real starting board on
+    screen, so the plan is chosen there and the first junction does not stall."""
     a, client = agent()
     assert a.decide(make_view(mode=GameMode.ATTRACT)) is Instruction.HOLD
+    assert a.primed is True
+    assert a.goal is not None
+    assert a.replan_reasons["primed"] == 1
+    assert len(client.asked) == 1
+
+
+def test_priming_happens_once_not_every_idle_frame():
+    a, client = agent()
+    for _ in range(6):
+        a.decide(make_view(mode=GameMode.ATTRACT))
+    assert len(client.asked) == 1
+
+
+def test_priming_waits_for_a_readable_board():
+    """No dot set means the tilemap has not been sampled yet; planning off that
+    would be planning off nothing."""
+    a, client = agent()
+    a.decide(make_view(mode=GameMode.ATTRACT, dots=[]))
     assert client.asked == []
+    assert a.primed is False
 
 
-def test_errors_are_counted_and_re_raised():
-    class Boom:
-        model = "stub"
-        def ask(self, state, questions):
-            raise RuntimeError("nope")
+def test_a_primed_plan_means_the_first_junction_asks_nothing():
+    a, client = agent()
+    a.decide(make_view(mode=GameMode.ATTRACT))
+    a.decide(make_view())
+    assert len(client.asked) == 1, "the plan was already in hand"
+    assert a.decisions == 1
 
+
+class Boom:
+    model = "stub"
+    def ask(self, state, questions):
+        raise RuntimeError("nope")
+
+
+def test_a_failed_plan_request_does_not_end_the_game():
+    """It used to re-raise, which the runner turned into a substituted HOLD - and
+    with no goal yet it would retry and fail on every decision until the
+    consecutive-failure limit aborted the run. One lost packet should cost one plan."""
     a = JevPlannerAgent(client=Boom(), occupancy={},
                         deaths=dict.fromkeys(REGIONS, 0))
-    with pytest.raises(RuntimeError):
-        a.decide(make_view())
-    assert a.errors == 1
+    out = a.decide(make_view())            # no exception
+    assert out is Instruction.HOLD, "nothing to execute yet, so hold"
+    assert a.errors == 1 and a.plan_failures == 1
+
+
+def test_a_failed_replan_keeps_executing_the_existing_plan():
+    """The guarantee that matters: routing re-runs from the current tile every
+    decision, so a held goal stays coherent even when a plan request is lost."""
+    a, client = agent(choice="clear_bot-l")
+    a.decide(make_view())
+    held = a.goal
+    assert held is not None
+    a.client = Boom()
+    out = a.decide(make_view(frightened=True))   # mode change -> replan -> fails
+    assert a.plan_failures == 1
+    assert a.goal is held, "the plan survived the failure"
+    assert out.direction in make_view().legal_moves, "and is still being executed"
+
+
+def test_a_failure_resets_the_staleness_clock():
+    """Otherwise a failing plan request would be retried on every single decision."""
+    a, client = agent()
+    a.decide(make_view(frame=1000))
+    a.client = Boom()
+    a.decide(make_view(frame=1000 + MAX_GOAL_FRAMES + 1))
+    before = a.plan_failures
+    a.decide(make_view(frame=1000 + MAX_GOAL_FRAMES + 2))
+    assert a.plan_failures == before, "should not retry immediately"
+
+
+def test_the_plan_timeout_is_tight_enough_for_realtime():
+    """JevClient's 20 s default with three retries is up to 80 s on one lost packet
+    - about 4,800 frames under realtime, the whole game."""
+    from agentic_pac_man.agents.jev_planner import PLAN_RETRIES, PLAN_TIMEOUT_S
+    worst_case_s = PLAN_TIMEOUT_S * (PLAN_RETRIES + 1)
+    assert worst_case_s <= 5.0, f"{worst_case_s}s is too long to stall a game"
 
 
 # -- the shipped question ----------------------------------------------------
@@ -380,3 +446,13 @@ def test_registered_and_runnable():
 
 def test_it_sits_above_the_reactive_rungs():
     assert registry.get("jev-planner").tier > registry.get("jev-board").tier
+
+
+def test_priming_records_the_mode_so_no_phantom_replan_fires():
+    """Leaving _last_mode as None made the first playing decision see a change from
+    nothing and spend a second plan request on it - once per game, every game."""
+    a, client = agent()
+    a.decide(make_view(mode=GameMode.ATTRACT))
+    assert a._last_mode == (False, False)
+    a.decide(make_view())
+    assert a.replan_reasons.get("mode_changed", 0) == 0
