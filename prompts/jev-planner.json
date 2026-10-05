@@ -33,11 +33,11 @@
     "escape": {
       "what": "Break away from the ghosts: head for the tunnel row where ghosts move slowly, preferring the stretches that still have dots ({dots_on_the_way} of them on the way).",
       "when": "A lethal ghost is close ({ghost_distance} steps) and {ghosts_threatening} are near or closing on him, and no region or energizer is worth the risk right now. Surviving a few seconds costs little and dying costs a third of the game.",
-      "not_for": "When nothing is actually near or gaining. Running from nothing eats no dots and wins nothing. This goal ends by itself once the nearest ghost is {clear_at} steps away, which is deliberately well beyond the distance that makes it worth choosing - otherwise it completes the instant it starts and the plan churns without Pac-Man going anywhere."
+      "not_for": "When nothing is actually close, or nothing is near or closing. Running from nothing eats no dots and wins nothing, and this goal ends by itself once the nearest ghost is {clear_at} steps away - so it is a way out of trouble, not a place to live."
     },
     "finish_level": {
       "what": "Stop working quadrant by quadrant and clear whatever is left of the board: {dots} dots, nearest {distance} steps away, lying in {where_they_are}. {energizers_left} energizers also still uneaten.",
-      "when": "The dots left are too few or too scattered for a quadrant to be a sensible unit of work, and the thing worth having is the *next level* - a cleared board restarts with a full one. This goal has no quadrant floor, so it is the only plan that will chase the last stragglers instead of writing them off; a quadrant goal abandons a region once it is nearly empty.",
+      "when": "The dots left are too few or too scattered for a quadrant to be a sensible unit of work, and the thing worth having is the *next level* - a cleared board restarts with a full one. Pick this when finishing is actually in reach.",
       "not_for": "Early, with most of the board still up and quadrants that are worth committing to - sweeping a region is tidier than chasing single dots across the maze. Also not when the route is suicidal: it passes within {route_danger} steps of a live ghost and crosses {route_crosses}."
     }
   }
