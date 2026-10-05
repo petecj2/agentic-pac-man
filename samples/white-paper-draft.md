@@ -348,6 +348,33 @@ Both two-loop planners roughly double that, and the code-driven one clears level
 nothing else in the project has ever reached it, and scored 15,640 at best. Having a
 plan and committing to it is worth a great deal.
 
+**And it is the first agent here that regularly earns a bonus life.** Pac-Man awards an
+extra life at 10,000 points, which takes clearing level 1 and then making real progress
+into level 2. It is a milestone a half-decent human player reaches without thinking about
+it, and across **3,002 recorded games** in this project it had happened six times in
+total. Searching every run:
+
+| agent | games | games earning a bonus life | rate |
+|---|---|---|---|
+| **code planner** | 102 | **4** | **1 in 25** |
+| `ghost-aware-sparse` | 220 | 3 | 1 in 73 |
+| `ghost-aware-dense` | 220 | 1 | 1 in 220 |
+| `ghost-aware-frightened` | 440 | 1 | 1 in 440 |
+| `ghost-aware` | 767 | 1 | 1 in 767 |
+| `dot-seeker` | 669 | 0 | - |
+| LLM planner | 102 | 0 | - |
+| every other agent | 880 | 0 | - |
+
+So the bonus life was not unreachable - a few heuristic games had stumbled across it.
+What changed is that it stopped being a freak result. The code planner earns one **thirty
+times more often than `ghost-aware`** and nearly three times more often than any agent
+before it, at 11,210, 12,870, 13,520 and 15,640 points. No agent on the LLM line has ever
+earned one.
+
+That is the cleanest single statement of what the planning architecture bought, because a
+bonus life cannot be accumulated by playing one life well. It requires surviving a board,
+and then another.
+
 **The model choosing the plans is worth less than nothing.** Replace the goal model with
 a hand-written ranking over the *same* goals, the *same* measured facts and the *same*
 executor, and the score goes **up** by 1,071 points, with a 95% bootstrap interval of

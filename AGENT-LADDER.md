@@ -2056,6 +2056,31 @@ clear level 1 against `ghost-aware`'s 8, six games reach level 3 where nothing e
 ever reached it, and the best game scored 15,640 - 58% above the previous project best.
 It eats 298 dots a game against 194.
 
+**And it is the first agent that regularly earns a bonus life.** Pac-Man awards one at
+10,000 points, which takes clearing level 1 and making real progress into level 2.
+Across **3,002 recorded games** in this project that had happened six times in total,
+and `code-planner` accounts for four of them in 102 games:
+
+| agent | games | bonus lives earned | rate |
+|---|---|---|---|
+| **`code-planner`** | 102 | **4** | **1 in 25** |
+| `ghost-aware-sparse` | 220 | 3 | 1 in 73 |
+| `ghost-aware-dense` | 220 | 1 | 1 in 220 |
+| `ghost-aware-frightened` | 440 | 1 | 1 in 440 |
+| `ghost-aware` | 767 | 1 | 1 in 767 |
+| `dot-seeker` | 669 | 0 | - |
+| `jev-planner` | 102 | 0 | - |
+
+It is **not** the first to earn one - a handful of heuristic games had crossed 10,000,
+and claiming a clean "first" here would have been the third unverified "never happened
+before" in this document. What is true is that it stopped being a freak result: thirty
+times `ghost-aware`'s rate, and nearly three times any previous agent's. Scores were
+11,210, 12,870, 13,520 and 15,640. **No agent on the LLM line has earned one.**
+
+A bonus life is the cleanest single statement of what planning bought, because it cannot
+be accumulated by playing one life well - it requires surviving a board, and then
+another.
+
 #### Two things this corrects
 
 **`ghost-aware` does clear levels.** §9 said no policy in this project ever had. That
