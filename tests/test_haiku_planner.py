@@ -349,3 +349,37 @@ def test_registry_creates_one_without_touching_the_network(monkeypatch):
 def test_all_three_planners_coexist():
     for name in ("jev-planner", "code-planner", "haiku-planner"):
         assert registry.get(name).runnable
+
+
+# -- the two rungs must be told the same things ------------------------------
+
+
+def test_both_rungs_read_the_same_substance():
+    """The confound this prevents: the domain knowledge, weighing order and worked
+    choices were written for haiku-planner, to clear Anthropic's 4,096-token
+    cache-prefix floor. Left in that module they would have given one model 1,754
+    tokens of strategy the other never saw - and these two rungs exist only to
+    compare models, so that would have made the comparison worthless."""
+    doc = load_planner()
+    for key in ("the_game", "weighing_the_facts", "worked_choices"):
+        assert key in doc["instructions"], f"{key} must live in the shared document"
+    system = build_system(doc)
+    for key in doc["instructions"]:
+        assert doc["instructions"][key] in system, f"haiku drops {key}"
+
+
+def test_the_haiku_module_defines_no_strategy_of_its_own():
+    """Only mechanics may be local: the board legend (Jev gets glyphs explained inside
+    its criteria) and how to make a tool call (Jev's answer shape is structural)."""
+    import agentic_pac_man.agents.haiku_planner as mod
+
+    local = {
+        name for name, value in vars(mod).items()
+        if name.isupper() and isinstance(value, str) and len(value) > 400
+    }
+    assert local <= {"LEGEND", "ANSWER"}, f"strategy living outside the shared doc: {local}"
+
+
+def test_the_shared_document_says_why_it_is_shared():
+    doc = load_planner()
+    assert "haiku-planner" in doc.get("_shared_note", "")

@@ -121,47 +121,6 @@ def all_goal_names() -> list[str]:
     ]
     return sorted(names) + ["finish_level", "hunt", "escape"]
 
-#: Stable Pac-Man domain knowledge. This is in the *system* block for two reasons:
-#: it never changes, and the cached prefix has to clear 4,096 tokens on its own - see
-#: :data:`CACHE_MINIMUM_TOKENS`. It is also the kind of context a typed-decision model
-#: receives implicitly through its criteria and a text model does not.
-GAME = """\
-Scoring. A dot is 10 and an energizer 50. Eating frightened ghosts within one window
-pays 200, then 400, then 800, then 1,600 - so a single window worked properly is worth
-3,000, which is more than every dot in the bottom half of the board. Fruit is 100 at
-level 1. A bonus life arrives at 10,000 points, which needs the first board cleared and
-real progress into the second.
-
-Clearing the board. Eating the last dot restarts the maze full, with all four
-energizers back. That is worth more than any plan on the current board, and it is the
-only way the game goes on indefinitely. Nothing else resets.
-
-The ghost house. Ghosts do not all start on the playfield. At level 1 blinky and pinky
-leave almost immediately, inky leaves after about 30 dots are eaten and clyde after
-about 60. A ghost in the house cannot be eaten and cannot chase, so it is absent from
-`ghost_distance` entirely - a board with two ghosts caged looks identical to an empty
-one unless you read `ghosts_housed`.
-
-Frightened windows shrink. At level 1 an energizer frightens the ghosts for about six
-seconds; by level 5 it is barely two, and later levels have none at all. `flashing`
-means the window is ending and the ghosts are about to be lethal again - a ghost that
-stops being edible beside Pac-Man kills him, so a flashing ghost is a threat, not a
-target.
-
-Ghosts speed up with the level and never slow down, except in the side tunnels, where
-they move at reduced speed and Pac-Man does not. That makes the tunnel row the one
-place on the board where Pac-Man is reliably faster than his pursuers, which is why
-`escape` aims there.
-
-Ghosts follow. Occupancy figures measured from past games describe where ghosts were
-under a policy that avoided them; the moment Pac-Man commits to a region, ghosts come
-to it. `ghosts_if_committed` is the honest number and should be read as a floor rather
-than a forecast.
-
-Pac-Man cannot reverse. A direction can only be changed at a junction or a corner, so
-entering a corridor commits to traversing it. A plan that looks safe at its entrance
-can be fatal if a ghost is behind, because there is no turning round.\
-"""
 
 LEGEND = """\
 The `board` field is the maze as 32 lines of 28 characters, in the same
@@ -190,94 +149,7 @@ Do not write any prose outside the tool call.\
 """
 
 
-#: Worked goal choices. These are not filler to clear the cache floor, though they do
-#: clear it: the measured precedent in this project is that adding four worked
-#: examples to a Haiku prompt made it both cheaper and faster *and* improved play,
-#: because it crossed the 4,096-token caching threshold at the same time. Each one
-#: below encodes a conclusion that cost a ten-game run to find.
-WORKED_EXAMPLES = """\
-### 1. The opening board, nothing loose yet
 
-`ghosts_loose: 0`, `ghosts_housed: 4`, and the quadrant Pac-Man is standing in holds
-a quarter of the dots at distance 0. **Choose that quadrant.** Do not take an
-energizer: `ghost_distance: -1` means no lethal ghost is on the playfield at all,
-which is the *least* urgent moment to spend one of four, and a pellet eaten while
-ghosts are still in the house turns one ghost edible instead of four.
-
-### 2. A quadrant that is busy but holds most of the board
-
-`clear_top-left` reads `share_of_remaining_dots: 55%` with `ghosts_if_committed:
-70%`, while the bottom quadrant Pac-Man is in has 12% of the dots left at 15%
-occupancy. **Choose the top quadrant.** Refusing a busy half of the board is locally
-correct and loses the level: those dots have to be eaten eventually, and eating them
-with three lives and an unspent energizer in hand is cheaper than eating them last.
-Measured, an agent that always took the safe quadrant chose the top two for 1.7% of
-its decisions and never once finished a board.
-
-### 3. Something is closing and a pellet is near
-
-`ghosts_threatening: ["blinky", "pinky"]`, nearest lethal ghost 4 steps, an energizer
-7 steps away with `ghosts_loose: 4`, `ghosts_housed: 0`. **Take the energizer.** This
-is the move that converts a threat worth minus one life into 200, 400, 800 and 1,600
-points. Escaping instead keeps the life and scores nothing.
-
-### 4. Frightened, with one ghost catchable and one not
-
-`frightened: true`, `flashing: false`, `prey_distances: [5, 21]`, window opened 90
-frames ago. **Hunt.** A ghost at 5 steps is reachable well inside the window; the one
-at 21 is not, and chasing it would spend the whole window for nothing. If `flashing`
-were true, do not hunt at all - a ghost that stops being edible beside Pac-Man kills
-him.
-
-### 5. The last scattered dots
-
-38 dots left, spread 11/10/9/8 across the four quadrants, so no quadrant clears the
-4-dot floor as a sensible unit of work. **Choose `finish_level`.** It is the only plan
-with no quadrant floor, so it is the only one that will chase stragglers instead of
-writing them off, and a cleared board restarts full - which is worth more than any
-single plan on this one.
-
-### 6. Cornered with nothing to convert
-
-`ghosts_threatening: ["blinky"]` at 2 steps, every energizer more than 20 steps away,
-and the nearest dots lie the same way blinky is coming from. **Choose `escape`.** It
-heads for the tunnel row where ghosts move slowly and Pac-Man does not, and it ends by
-itself once the gap reopens. Dots keep; a life does not. But do not choose it when
-nothing is near or gaining - running from nothing scores nothing, and it was the least
-productive plan in every game measured.
-
-### 7. A long way to a pellet across a busy half
-
-An energizer 26 steps away whose `route_danger` is 2 and whose `route_crosses` includes
-the quadrant where most deaths happen. **Do not choose it.** `distance` describes the
-destination and `route_danger` describes the journey; eight deaths in thirty happened
-in transit to a far pellet. Judge the trip.\
-"""
-
-#: How the facts relate to each other. Stated once, because the same mistakes recur:
-#: reading a destination as if it were a journey, reading -1 as "very close", and
-#: treating an occupancy prior as a forecast rather than a floor.
-WEIGHING = """\
-Roughly in order of how much they decide:
-
-1. **Is anything about to kill him?** `ghosts_threatening` lists ghosts that are near
-   *or* gaining - both halves matter, because a ghost holding station three steps
-   behind is as dangerous as one closing. An empty list means nothing is hunting him,
-   however many ghosts are on the board.
-2. **Is there a window open or purchasable?** An open window is worth more than any
-   corridor of dots. A purchasable one is worth it only when ghosts are loose and
-   something is threatening.
-3. **Where is the food, as a share of what is left?** `share_of_remaining_dots` is the
-   counterweight to occupancy. A quadrant with most of the board in it has to be
-   entered at some point.
-4. **How dangerous is getting there?** `distance` is the destination;
-   `route_danger` and `route_crosses` are the journey. A value of -1 for any ghost
-   distance means no lethal ghost is on the playfield - the safest case, not the
-   nearest.
-5. **Is the plan worth several seconds?** A goal is held until it is achieved or stops
-   making sense, so prefer something worth committing to over the best next step.
-   Changing plans every junction wastes the travelling already done.\
-"""
 
 
 def build_system(doc: dict) -> str:
@@ -303,9 +175,6 @@ def build_system(doc: dict) -> str:
         parts.append(f"\n### {kind}")
         for field, text in template.items():
             parts.append(f"- **{field}**: {text}")
-    parts += ["", "## the game", GAME]
-    parts += ["", "## weighing the facts", WEIGHING]
-    parts += ["", "## worked choices", WORKED_EXAMPLES]
     parts += ["", "## the board", LEGEND, "", "## answering", ANSWER]
     return "\n".join(parts)
 
