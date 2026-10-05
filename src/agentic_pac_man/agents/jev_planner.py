@@ -212,6 +212,44 @@ ENERGIZER_TOLL = 20
 #: loop forever.
 FORCED_RUN_LIMIT = 32
 
+#: Dots remaining at or below which `finish_level` is offered as a plan.
+#:
+#: Measured over ten games: no game ever reached level 2, the best stopped ten dots
+#: short, and `achieved` fired **seven times across all ten games** - goals almost
+#: never completed, they timed out. There was no goal that meant "clear the board",
+#: so the last scattered dots belonged to nobody: a region under `REGION_FLOOR` is
+#: neither offered nor pursued, and with all four under it `candidates()` returned
+#: nothing at all.
+#:
+#: Gated rather than always offered, because an ungated "eat every remaining dot"
+#: is just `dot-seeker` and would dissolve the regional structure that made the
+#: planner work. It is also offered whenever no region qualifies, which is the hole
+#: that let Pac-Man patrol a quadrant he had already cleared.
+FINISH_DOTS = 60
+
+#: A killer that is closing gets its danger multiplied by this.
+#:
+#: The ramp was a function of distance alone, so a ghost five steps away and
+#: receding scored exactly like one five steps away closing head-on in the same
+#: corridor - where the gap shuts at two tiles a step. Twenty of thirty deaths over
+#: ten games ate no dots at all in their final segment, and those segments ran
+#: 112-198 frames: Pac-Man was travelling a long way into trouble, not grabbing one
+#: dot too many.
+PLAN_DANGER_CLOSING = 1.75
+
+#: `escape` is achieved once the nearest killer is at least this far off.
+#:
+#: It used to be achievable only by timing out, and it eats nothing by construction
+#: - its targets are the tunnel row. Over ten games it took 215 decisions (14.8%),
+#: killed Pac-Man five times, and **two games ended in sustained escape** with 31
+#: and 41 dots still on the board. Breaking contact is a means, not a destination.
+ESCAPE_CLEAR = 8
+
+
+def _percent_of(part: int, whole: int) -> str:
+    """Formatted the same way as the occupancy figures, so the two compare."""
+    return "unknown" if not whole else f"{part / whole:.0%}"
+
 
 def forced_run(origin: Tile, destination: Tile) -> list[Tile]:
     """The tiles Pac-Man will cross before he next gets a say.
@@ -256,7 +294,7 @@ def load_planner(path: Path = PLANNER_FILE) -> dict:
     for field in ("instructions", "criteria_templates"):
         if not doc.get(field):
             raise ValueError(f"{path} is missing {field}")
-    for kind in ("clear_region", "energizer", "hunt", "escape"):
+    for kind in ("clear_region", "finish_level", "energizer", "hunt", "escape"):
         if kind not in doc["criteria_templates"]:
             raise ValueError(f"{path} has no template for {kind!r}")
     return doc
@@ -288,13 +326,33 @@ class Goal:
         """
         if self.kind == "clear_region":
             dots = view.dots or frozenset()
+            # Below the floor the region stops being worth crossing the maze for.
+            # That is only safe because `finish_level` owns the remnant; without it
+            # these dots belonged to nobody and Pac-Man patrolled cleared ground.
             return len(self.targets & dots) < REGION_FLOOR
+        if self.kind == "finish_level":
+            return not (view.dots or frozenset())
         if self.kind == "energizer":
             return not (self.targets & (view.energizers or frozenset()))
         if self.kind == "hunt":
             flash = view.frightened_flashing if flashing is None else flashing
             return not view.frightened or flash
-        return False  # escape is never "achieved"; it times out or is replaced
+        if self.kind == "escape":
+            # Breaking contact is a means, not a destination. It used to be
+            # achievable only by timing out, and over ten games two games *ended*
+            # in sustained escape with 31 and 41 dots still on the board.
+            killers = frozenset(
+                g.tile for g in view.threats if g.on_playfield
+            )
+            if not killers:
+                return True
+            if view.tile is None:
+                return False
+            gap = pathing.distance_to_nearest(
+                pathing.distance_field(killers), view.tile
+            )
+            return gap == pathing.UNREACHABLE or gap >= ESCAPE_CLEAR
+        return False
 
 
 def _deaths_by_region() -> dict[str, int]:
@@ -376,6 +434,15 @@ class JevPlannerAgent:
         #: Frame of the most recent decision, so `note()` can say how long the
         #: current goal has been held.
         self._last_frame = 0
+        #: Gap to each live killer at the previous decision, and which of them are
+        #: closing now. See :meth:`_track_ghosts`.
+        self._gaps: dict[str, int] = {}
+        self._closing: frozenset[str] = frozenset()
+        #: Frame the current frightened window opened, or None.
+        self._window_opened: int | None = None
+        #: Decisions where at least one killer was closing. Zero would mean the
+        #: tracker never fired and the new danger term is dead weight.
+        self.closing_seen = 0
 
         # --- the asynchronous planner ---------------------------------------
         # The executor must never wait for a plan. A synchronous request stalled
@@ -412,6 +479,12 @@ class JevPlannerAgent:
         phase = phase_of(view.dots_left)
         goals: list[Goal] = []
 
+        killers = frozenset(g.tile for g in view.threats if g.on_playfield)
+        nearest_killer = self._distance(view, killers) if killers else -1
+        threat = pathing.distance_field(killers) if killers else {}
+        housed = self._housed(view)
+        closing = sorted(self._closing)
+
         by_region: dict[str, set[Tile]] = {r: set() for r in REGIONS}
         for tile in dots:
             by_region[region_of(tile)].add(tile)
@@ -419,34 +492,62 @@ class JevPlannerAgent:
         for region, tiles in by_region.items():
             if len(tiles) < REGION_FLOOR:
                 continue
-            distance = self._distance(view, tiles)
+            risk, crossed = self._route_risk(view, frozenset(tiles), threat)
             goals.append(Goal(
                 # Named for the screen, looked up by the raw key. See SCREEN_REGION.
                 name=f"clear_{SCREEN_REGION[region]}", kind="clear_region",
                 targets=frozenset(tiles),
                 facts={
                     "region": SCREEN_REGION[region], "dots": len(tiles),
-                    "distance": distance,
+                    # The fact the occupancy prior had no counterweight. Over ten
+                    # games the two top regions were the plan for 13 of 775
+                    # region decisions - 1.7% - because they read 46-65% occupied
+                    # against the bottom's 3-13%. They also hold 110 of the 239
+                    # dots. Nothing told the planner that, so it avoided its way
+                    # out of ever finishing a board.
+                    "share_of_remaining_dots": _percent_of(len(tiles), len(dots)),
+                    "distance": self._distance(view, tiles),
+                    "route_danger": risk,
+                    "route_crosses": crossed,
                     "ghosts_now": self._occupancy_now(phase, region),
                     "ghosts_if_committed": self._occupancy_committed(phase, region),
                     "deaths": self.deaths.get(region, 0),
                 },
             ))
 
-        killers = frozenset(g.tile for g in view.threats if g.on_playfield)
-        nearest_killer = self._distance(view, killers) if killers else -1
-        housed = self._housed(view)
+        # Something has to own the whole board, or the last scattered dots belong
+        # to nobody. Offered late, and whenever no region clears the floor.
+        if dots and (len(dots) <= FINISH_DOTS or not goals):
+            risk, crossed = self._route_risk(view, dots, threat)
+            spread = {
+                SCREEN_REGION[region]: len(tiles)
+                for region, tiles in sorted(by_region.items()) if tiles
+            }
+            goals.append(Goal(
+                name="finish_level", kind="finish_level", targets=frozenset(dots),
+                facts={"dots": len(dots), "distance": self._distance(view, dots),
+                       "where_they_are": spread, "route_danger": risk,
+                       "route_crosses": crossed,
+                       "energizers_left": len(energizers)},
+            ))
 
         for tile in sorted(energizers):
             # Named and reported in the screen-aligned frame, like the regions and
             # like everything else the model is shown - `flip_tile` is imported
             # rather than restated so the flip has one definition.
             shown = flip_tile(tile)
+            risk, crossed = self._route_risk(view, frozenset({tile}), threat)
             goals.append(Goal(
                 name=f"energizer_{shown[0]}_{shown[1]}", kind="energizer",
                 targets=frozenset({tile}),
                 facts={"tile": shown, "distance": self._distance(view, {tile}),
                        "ghost_distance": nearest_killer,
+                       # Eight of thirty deaths over ten games happened under an
+                       # energizer goal, several in the top corners, with pellets
+                       # chosen from as far as 29 steps away. The facts described
+                       # the destination and said nothing about the journey.
+                       "route_danger": risk,
+                       "route_crosses": crossed,
                        # The fault this fixes: `ghost_distance` only counts ghosts
                        # on the playfield, so a board with two ghosts still in the
                        # house was indistinguishable from an empty one - and read
@@ -455,26 +556,131 @@ class JevPlannerAgent:
                        # clyde not leaving until 60, and bought one ghost each.
                        "ghosts_housed": len(housed),
                        "housed": sorted(g.name for g in housed),
-                       "ghosts_loose": len(killers)},
+                       "ghosts_loose": len(killers),
+                       "ghosts_closing": closing},
             ))
 
         prey = frozenset(g.tile for g in view.prey if g.on_playfield)
         if view.frightened and not flashing and prey:
+            # Seven of twenty-six windows over ten games scored no ghost points at
+            # all, and windows are 39% of everything scored. There is no frightened
+            # timer in RAM, so the window's age is tracked here instead - without
+            # it nothing distinguished a ghost that could be caught from one that
+            # could not.
+            reach = sorted(self._distance(view, {t}) for t in prey)
             goals.append(Goal(
                 name="hunt", kind="hunt", targets=prey,
-                facts={"distance": self._distance(view, prey)},
+                facts={"distance": self._distance(view, prey),
+                       "prey_distances": reach,
+                       "edible_ghosts": len(prey),
+                       "window_age_frames": self._window_age(view),
+                       "flashing": bool(view.frightened_flashing)},
             ))
 
         if killers:
-            # Open ground plus the tunnel row, which ghosts traverse slowly.
+            # The tunnel row, which ghosts traverse slowly - but preferring the
+            # stretches of it that still have dots, so breaking contact is not
+            # automatically a pause in scoring.
             tunnel = frozenset(
                 t for t in maze.all_open_tiles() if t[1] == maze.TUNNEL_ROW
             )
+            feeding = frozenset(tunnel & dots)
             goals.append(Goal(
-                name="escape", kind="escape", targets=tunnel,
-                facts={"ghost_distance": nearest_killer},
+                name="escape", kind="escape", targets=feeding or tunnel,
+                facts={"ghost_distance": nearest_killer,
+                       "ghosts_closing": closing,
+                       "dots_on_the_way": len(feeding),
+                       "clear_at": ESCAPE_CLEAR},
             ))
         return goals
+
+    @staticmethod
+    def _ramp(field: dict, destination: Tile) -> float:
+        """ghost-aware's penalty, at its original peak one step out, stretched to
+        eight steps. One definition, used for both the all-killers field and the
+        closing-killers field."""
+        danger = pathing.distance_to_nearest(field, destination)
+        if danger == pathing.UNREACHABLE or danger >= PLAN_DANGER_RADIUS:
+            return 0.0
+        return PLAN_DANGER_PEAK * (
+            (PLAN_DANGER_RADIUS - danger) / (PLAN_DANGER_RADIUS - 1)
+        )
+
+    def _route_risk(
+        self, view: GameView, targets: frozenset[Tile], threat: dict
+    ) -> tuple[int, list[str]]:
+        """How dangerous getting there is, and which halves of the board it crosses.
+
+        Every goal's facts described its *destination*. Eight of thirty deaths over
+        ten games happened while travelling to an energizer, several of them in the
+        top corners with pellets chosen from up to 29 steps away, because fetching a
+        pellet across the 65%-occupied top scored exactly like one five steps away
+        in the safe bottom.
+
+        Returns the smallest gap to a live killer anywhere on the shortest path -
+        `-1` when no killer is on the playfield - and the screen regions the path
+        passes through.
+        """
+        if view.tile is None or not targets:
+            return -1, []
+        route = pathing.path_to_nearest(view.tile, targets)
+        if not route:
+            return -1, []
+        crossed = sorted({SCREEN_REGION[region_of(t)] for t in route})
+        if not threat:
+            return -1, crossed
+        gaps = [
+            pathing.distance_to_nearest(threat, tile)
+            for tile in route
+            if pathing.distance_to_nearest(threat, tile) != pathing.UNREACHABLE
+        ]
+        return (min(gaps) if gaps else -1), crossed
+
+    def _window_age(self, view: GameView) -> int:
+        """Frames since the frightened window opened, or -1 outside one.
+
+        There is no frightened timer at any verified address, so this is tracked
+        rather than read. It is an age, not a remaining time, because the window's
+        length varies by level and guessing the length would be inventing a number.
+        `flashing` remains the exact signal for "the window is ending".
+        """
+        if not view.frightened or self._window_opened is None:
+            return -1
+        return max(0, view.frame - self._window_opened)
+
+    def _track_ghosts(self, view: GameView) -> None:
+        """Work out which killers are closing, by comparing gaps between decisions.
+
+        The danger ramp was a function of distance alone, so a ghost five steps off
+        and receding scored like one five steps off closing head-on - where the gap
+        shuts at two tiles a step. "Closing" is the gap *shrinking*, which accounts
+        for Pac-Man's own movement as well as the ghost's.
+        """
+        if view.frightened:
+            # Nothing edible is a threat, and the window resets the comparison.
+            if self._window_opened is None:
+                self._window_opened = view.frame
+            self._gaps, self._closing = {}, frozenset()
+            return
+        self._window_opened = None
+        if view.tile is None:
+            return
+        reach = pathing.distance_field({view.tile})
+        gaps: dict[str, int] = {}
+        closing: set[str] = set()
+        for ghost in view.threats:
+            if not ghost.on_playfield:
+                continue
+            gap = pathing.distance_to_nearest(reach, ghost.tile)
+            if gap == pathing.UNREACHABLE:
+                continue
+            gaps[ghost.name] = gap
+            previous = self._gaps.get(ghost.name)
+            if previous is not None and gap < previous:
+                closing.add(ghost.name)
+        self._gaps, self._closing = gaps, frozenset(closing)
+        if closing:
+            self.closing_seen += 1
 
     def _distance(self, view: GameView, targets) -> int:
         if not targets or view.tile is None:
@@ -582,6 +788,9 @@ class JevPlannerAgent:
 
         self.decisions += 1
         self._last_frame = view.frame
+        # Once per decision, on this thread: `candidates` and `_route` only read
+        # the result, so nothing here races the planner thread.
+        self._track_ghosts(view)
         self._adopt_pending(view)
         reason = self._replan_reason(view)
         if reason is not None:
@@ -758,6 +967,15 @@ class JevPlannerAgent:
             "held_frames": max(0, self._last_frame - self._goal_frame),
             "facts": self.goal.facts,
             "plan_in_flight": self._inflight,
+            # Ghost positions, gaps and which are closing. Without these, whether a
+            # death happened under pursuit or into a ghost that was not even
+            # hunting could not be told apart after the fact - which is exactly the
+            # question the ten-game run could not answer.
+            "ghosts": [
+                {"name": name, "gap": gap, "closing": name in self._closing}
+                for name, gap in sorted(self._gaps.items())
+            ],
+            "window_age_frames": self._window_opened,
         }
 
     def stats(self) -> dict:
@@ -781,6 +999,7 @@ class JevPlannerAgent:
             "blocking": self.blocking,
             "replan_reasons": dict(self.replan_reasons),
             "goal_kinds": dict(self.goal_kinds),
+            "closing_seen": self.closing_seen,
             "plan_lag_frames": {
                 "n": len(lag),
                 "p50": lag[len(lag) // 2] if lag else None,
@@ -839,21 +1058,35 @@ class JevPlannerAgent:
         `DANGER_OCCUPIED` is still imported, so what standing on a killer costs has
         one definition.
         """
+        dots = view.dots or frozenset()
         targets = goal.targets
-        if goal.kind == "clear_region":
-            targets = frozenset(targets & (view.dots or frozenset())) or targets
+        if goal.kind in ("clear_region", "finish_level"):
+            # Falling back to the *original* targets aimed at tiles that had
+            # already been eaten, so a cleared region sent Pac-Man to bare floor.
+            # Any remaining dot is a better answer than a remembered one.
+            targets = frozenset(targets & dots) or dots or targets
         elif goal.kind == "hunt":
             live = frozenset(g.tile for g in view.prey if g.on_playfield)
             targets = live or targets
 
         killers = frozenset(g.tile for g in view.threats if g.on_playfield)
         threat = pathing.distance_field(killers) if killers else {}
+        # A closing killer earns a heavier penalty at the same distance: the gap to
+        # one is shutting, and to a receding ghost it is not.
+        chasing = frozenset(
+            g.tile for g in view.threats
+            if g.on_playfield and g.name in self._closing
+        )
+        pursuit = pathing.distance_field(chasing) if chasing else {}
 
         # Dot-clearing routes pay to cross an uneaten energizer; the goals that
         # exist to *use* one do not. `escape` is exempt as well - eating a pellet
         # while running is the opposite of wasting it.
         toll = None
         if goal.kind == "clear_region":
+            # Not `finish_level`: energizers are not dots, so they are never its
+            # targets, and tolling them would leave four pellets uneaten and the
+            # level permanently unfinished - the opposite of the point.
             saving = (view.energizers or frozenset()) - targets
             if saving:
                 toll = {tile: ENERGIZER_TOLL for tile in saving}
@@ -889,12 +1122,15 @@ class JevPlannerAgent:
                 danger = pathing.distance_to_nearest(threat, destination)
                 if danger == 0:
                     cost += DANGER_OCCUPIED
-                elif danger != pathing.UNREACHABLE and danger < PLAN_DANGER_RADIUS:
-                    # Same peak as ghost-aware one step out, stretched over eight.
-                    cost += PLAN_DANGER_PEAK * (
-                        (PLAN_DANGER_RADIUS - danger)
-                        / (PLAN_DANGER_RADIUS - 1)
-                    )
+                else:
+                    cost += self._ramp(threat, destination)
+                    if pursuit:
+                        # Charged on top, so a ghost that is both near and closing
+                        # is worse than either alone, and a receding one is
+                        # unchanged from before.
+                        cost += (PLAN_DANGER_CLOSING - 1.0) * self._ramp(
+                            pursuit, destination
+                        )
             scored.append((cost, move))
 
         if not scored:

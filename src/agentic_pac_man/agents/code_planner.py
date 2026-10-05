@@ -60,6 +60,36 @@ ENERGIZER_URGENCY = 8.0
 #: ghosts housed is worth half of one with none.
 HOUSED_GHOST_DISCOUNT = 0.25
 
+#: How much of a goal's value survives a route that runs close to a live ghost.
+#:
+#: Eight of thirty deaths over ten games happened in transit, mostly to a far
+#: energizer across a busy half of the board. The control has to weigh the journey
+#: for the same reason the treatment does.
+ROUTE_RISK_RADIUS = 6
+
+#: Weight on `share_of_remaining_dots` when ranking regions, against the occupancy
+#: discount. The treatment is given the fact and asked to judge; the control needs
+#: an explicit coefficient, and this one is deliberately large enough to stop it
+#: refusing a busy quadrant that holds most of what is left.
+SHARE_WEIGHT = 3.0
+
+#: Value of clearing the board, which restarts it full. Above every region's
+#: density so that `finish_level`, when offered at all, wins.
+FINISH_VALUE = 400.0
+
+
+def _route_factor(facts: dict) -> float:
+    """How much of a goal's value survives the trip to it.
+
+    `route_danger` is the closest the shortest path comes to a live ghost, and -1
+    means no killer is on the playfield at all - which is the safest case, not the
+    most dangerous, so it must not be read as "zero steps away".
+    """
+    risk = facts.get("route_danger", -1)
+    if risk is None or risk < 0 or risk >= ROUTE_RISK_RADIUS:
+        return 1.0
+    return max(0.1, risk / ROUTE_RISK_RADIUS)
+
 
 def _percent(value: str) -> float:
     """Parse the "34%" facts back to a fraction; unknown priors count as neutral."""
@@ -117,7 +147,17 @@ class CodePlannerAgent(JevPlannerAgent):
             pressure = facts.get("ghost_distance", -1)
             if pressure < 0 or pressure > ESCAPE_RADIUS:
                 return -1.0
+            # Only worth it if something is actually hunting him. Escape used to be
+            # a sink: 215 decisions over ten games, five deaths, and two games that
+            # ended in it with dots still on the board.
+            if not facts.get("ghosts_closing"):
+                return -1.0
             return 500.0 - pressure
+
+        if goal.kind == "finish_level":
+            # A cleared board restarts full, so finishing outranks any single
+            # quadrant on it. Offered only when it is plausibly in reach.
+            return FINISH_VALUE - max(facts.get("distance", 0), 0)
 
         if goal.kind == "energizer":
             distance = facts.get("distance", -1)
@@ -132,13 +172,21 @@ class CodePlannerAgent(JevPlannerAgent):
             # window thrown away.
             housed = int(facts.get("ghosts_housed", 0))
             share = max(0.0, 1.0 - HOUSED_GHOST_DISCOUNT * housed)
-            return ENERGIZER_URGENCY * urgency * share - distance
+            value = ENERGIZER_URGENCY * urgency * share - distance
+            return value * _route_factor(facts)
 
         # clear_region: dots per step, penalised by what the region becomes once
         # committed to. The occupancy prior is a floor, not a forecast - see
-        # jev_planner's _occupancy_committed - so this is a mild discount, not a veto.
+        # jev_planner's _occupancy_committed - so this is a mild discount, not a
+        # veto, and it is now weighed against how much of the board is in there.
         dots = float(facts.get("dots", 0))
         distance = float(facts.get("distance", 0))
         committed = _percent(facts.get("ghosts_if_committed", "50%"))
+        share = _percent(facts.get("share_of_remaining_dots", "25%"))
         density = dots / (distance + 1.0)
-        return density * (1.0 - OCCUPANCY_PENALTY * committed * 0.5)
+        occupancy = 1.0 - OCCUPANCY_PENALTY * committed * 0.5
+        # A quadrant holding most of what is left has to be entered eventually, and
+        # the prior alone made the two top ones the plan 1.7% of the time while they
+        # held 110 of 239 dots.
+        value = density * occupancy * (1.0 + SHARE_WEIGHT * share)
+        return value * _route_factor(facts)

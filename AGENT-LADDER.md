@@ -1726,6 +1726,133 @@ It also reports which plans get Pac-Man killed and how long they had been held. 
 first game analysed, all three deaths came under `clear_bot-right`, held 233, 145 and
 12 frames.
 
+#### Ten games, and the finding that reframed the agent
+
+Ten games at human speed, seeds 1337-1346, for 2.5 cents: **3,690 / 1,270 / 4,780 /
+5,080 / 3,970 / 2,720 / 3,410 / 2,830 / 5,640 / 6,130.** Mean 3,952, median 3,830,
+stdev 1,486. **No game reached level 2**; the best ate 229 of 243 consumables, ten
+dots short.
+
+One number explains most of the rest:
+
+> **The top half of the board was the plan for 13 of 775 `clear_region` decisions -
+> 1.7% - and it holds 110 of the 239 dots.** Twenty-one of thirty deaths happened up
+> there.
+
+Pac-Man is in the top constantly, but always under `escape`, `hunt` or `energizer` -
+never *on purpose*. Nearly half the board was reachable only by accident, which is
+why no board ever finished.
+
+The cause is the ghost-occupancy prior working exactly as designed. The top regions
+present as 46-65% occupied with 53-76 recorded deaths; the bottom as 3-13%. Jev
+correctly refuses the top every time, and nothing on the other side of the scale ever
+said what refusing it costs. **The prior describes where the ghosts are, not where the
+points are** - and it was measured from `ghost-aware`, which never cleared a level
+either. The measurement that made the planner work is also what stopped it finishing.
+
+What else the records said, with the plan notes now attached to every decision:
+
+- **Median longest barren run: 22 consecutive decisions eating nothing**, and 44-75%
+  of all playing frames ate nothing. One game spent 37 straight decisions under
+  `hunt`, another 39 under `escape`.
+- **`achieved` fired seven times across ten games** against `stale`'s 101. Goals
+  essentially never completed; they timed out.
+- **Twenty of thirty deaths ate zero dots in their final segment**, and those
+  segments ran 112-198 frames. Not greed - travel.
+- **Eight of thirty deaths happened under an `energizer` goal**, several in the top
+  corners, with pellets chosen from up to 29 steps away.
+- **Seven of twenty-six frightened windows scored no ghost points at all**, while
+  windows are 39% of everything scored (15,450 of 39,520).
+- `escape` took 215 decisions (14.8%), killed Pac-Man five times, and **two games
+  ended in sustained escape** with 31 and 41 dots still on the board.
+- Mid-game confidence ran 0.45-0.63, well below the 0.79-0.85 the opening board gets.
+
+#### Eight changes
+
+| # | change | what it answers |
+|---|---|---|
+| 1 | **`finish_level` goal** - every remaining dot, no floor, offered below `FINISH_DOTS = 60` *or* whenever no region clears the floor | nothing owned the board; the remnant belonged to nobody |
+| 2 | **`share_of_remaining_dots`** on every region, in the same `%` units as the occupancy figures | the prior had no counterweight |
+| 3 | **the `REGION_FLOOR` hole and the `or targets` fallback** - a cleared region now routes to real remaining dots, not remembered ones | 22-decision barren runs; patrolling cleared ground |
+| 4 | **`route_danger` and `route_crosses`** on region, energizer and finish goals - the closest the shortest path comes to a live ghost, and which halves it crosses | eight deaths in transit; every fact described the destination |
+| 5 | **`ghosts_closing`** - which killers' gap to Pac-Man actually shrank since the last decision, plus `PLAN_DANGER_CLOSING` weighting them in the router | the ramp was distance alone; a receding ghost scored like one closing head-on |
+| 6 | **ghost gaps and pursuit in `note()`** | whether a death was under pursuit could not be told apart afterwards |
+| 7 | **`escape` is achieved at `ESCAPE_CLEAR = 8` steps**, and prefers tunnel stretches that still hold dots | a sink: 215 decisions, five deaths, two games ended inside it |
+| 8 | **`window_age_frames`, `prey_distances`, `edible_ghosts`** on `hunt` | seven windows scored nothing; nothing said whether a ghost was catchable |
+
+Three of these needed care rather than code:
+
+**`finish_level` must not toll the energizers.** They are not dots, so they are never
+its targets - and tolling them would leave four pellets uneaten and the level
+permanently unfinished, which is precisely the opposite of the goal's purpose.
+
+**The window's age is tracked, not read.** There is no frightened timer at any
+verified address, so `_window_age` counts frames since `frightened` went true. It is
+deliberately an *age* and not a remaining time: the window shortens with the level,
+and converting one to the other would be inventing a number and presenting it as
+measured.
+
+**`route_danger` of -1 means no killer is on the playfield**, which is the *safest*
+case. Read as "zero steps away" it would invert the fact completely, so both the
+question and `code-planner`'s `_route_factor` say so explicitly.
+
+`code-planner` received the same facts - `SHARE_WEIGHT`, `FINISH_VALUE`,
+`ROUTE_RISK_RADIUS`, a closing requirement on escape - because a control that cannot
+see what the treatment sees is not a control.
+
+#### The same ten seeds again
+
+Seeds 1337-1346, identical conditions: **1,760 / 5,780 / 3,540 / 2,790 / 2,790 /
+5,780 / 2,110 / 2,790 / 9,700 / 3,670.**
+
+**A level got cleared.** Three of the ten games reached level 2, where none of ten
+had before, and game 9 ate **441 dots** - nearly two full boards - for **9,700**,
+58% above the project's previous best of 6,130.
+
+**The score did not measurably change.** Mean 3,952 to 4,071, which is +3%, while the
+standard deviation went 1,486 to 2,406 - a standard error of about 760 on ten games.
+A 119-point difference is noise. The **median fell**, 3,830 to 3,165. What changed is
+the shape of the distribution: a much higher ceiling, a slightly worse floor, and a
+capability that was previously absent.
+
+Every behaviour the eight changes targeted moved the intended way:
+
+| | before | after |
+|---|---|---|
+| games reaching level 2 | **0/10** | **3/10** |
+| top half chosen as a plan | 13 decisions (1.7%) | **125 (13.5%)** |
+| `achieved` replans (goals completed) | 7 | **38** |
+| `escape` decisions | 215 (14.8%) | **69 (4.4%)** |
+| deaths under `escape` | 5 | 2 |
+| frightened windows scoring nothing | 7 of 26 | **1 of 26** |
+| deaths in transit to a pellet | 8 | 5 |
+| median longest barren run | 22 decisions | 19 |
+| best score / most dots | 6,130 / 229 | **9,700 / 441** |
+
+What it cost: confidence fell from 0.55 to **0.46** - more live options make for harder
+choices, and it is further below TypeSafe's 0.6 floor than before. Plan calls rose
+with the extra `achieved` triggers, so cost went $0.025 to $0.041 for ten games.
+`decide()` p95 went from ~5 ms to 11.8 ms, since `candidates()` now runs a
+`path_to_nearest` per goal for `route_danger`; turn acceptance stayed at **100% in all
+ten games**, so none of that reached the controls.
+
+#### The new dominant failure, and it announces itself
+
+Games 4, 5 and 8 scored **exactly 2,790** on three different seeds, with near-identical
+per-life splits of 900 / 1,640 / 250. The frame counts differ (3,322 / 3,159 / 3,202)
+so these are not the same game - they are three different games converging on the same
+failure. All three spent their **final twenty decisions entirely under
+`clear_bot-right`**, and ended with 60, 71 and 69 dots still on the board.
+`clear_bot-right` now accounts for **12 of 26 attributed deaths**, the single largest
+cause.
+
+So the agent has traded one over-commitment for another: it no longer refuses the top
+half, but it now over-commits to the screen bottom-right and dies there. `stale` at
+240 frames is still the dominant replan trigger (110 against `achieved`'s 38), which
+means a bad plan gets four seconds of Pac-Man's life before anything reconsiders it.
+That is the next thing to look at, and three identical scores is an unusually clean
+signal to start from.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the

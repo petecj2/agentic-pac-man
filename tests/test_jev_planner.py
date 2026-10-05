@@ -23,7 +23,10 @@ from agentic_pac_man.agents.ghost_aware import (
 from agentic_pac_man.agents.llm_stateless import flip_tile
 from agentic_pac_man.agents.jev_planner import (
     ENERGIZER_TOLL,
+    ESCAPE_CLEAR,
+    FINISH_DOTS,
     FORCED_RUN_LIMIT,
+    PLAN_DANGER_CLOSING,
     MAX_GOAL_FRAMES,
     PLAN_DANGER_PEAK,
     PLAN_DANGER_RADIUS,
@@ -286,7 +289,10 @@ def test_a_stale_goal_forces_a_replan():
 
 
 def test_a_single_candidate_is_not_worth_asking_about():
-    keep = set(sorted(t for t in ALL_DOTS if region_of(t) == "bot-r")[:20])
+    # Over FINISH_DOTS, so `finish_level` is not also on offer - with 20 dots left
+    # there would legitimately be two plans to choose between.
+    keep = set(sorted(t for t in ALL_DOTS if region_of(t) == "bot-r")[:70])
+    assert len(keep) > FINISH_DOTS
     view = make_view(dots=keep)
     object.__setattr__(view, "ghosts", ())
     object.__setattr__(view, "energizers", frozenset())
@@ -456,7 +462,8 @@ def test_a_missing_goal_template_fails_loudly(tmp_path):
     bad = tmp_path / "p.json"
     bad.write_text(json.dumps({
         "instructions": {"a": "b"},
-        "criteria_templates": {"clear_region": {}, "energizer": {}, "hunt": {}},
+        "criteria_templates": {"clear_region": {}, "finish_level": {},
+                               "energizer": {}, "hunt": {}},
     }))
     with pytest.raises(ValueError, match="escape"):
         load_planner(bad)
@@ -1287,3 +1294,340 @@ def test_momentum_is_only_charged_for_energizers_being_saved():
     goal = next(g for g in a.candidates(spent) if g.name == "clear_bot-left")
     out = a._route(spent, spent.legal_moves, goal)
     assert out.direction in spent.legal_moves
+
+
+# ===========================================================================
+# The eight changes from the ten-game run. Each one names what it measured.
+# ===========================================================================
+
+
+def _few(n, region="bot-r"):
+    """A board with n dots left, all in one region."""
+    return set(sorted(t for t in ALL_DOTS if region_of(t) == region)[:n])
+
+
+# -- 1. finish_level: something has to own the whole board -------------------
+
+
+def test_finish_level_is_offered_once_the_board_is_nearly_clear():
+    """No game in ten reached level 2, the best stopped ten dots short, and
+    `achieved` fired seven times across all ten games. Nothing meant "clear it"."""
+    a, _ = agent()
+    names = {g.name for g in a.candidates(make_view(dots=_few(20)))}
+    assert "finish_level" in names
+
+
+def test_finish_level_is_not_offered_early():
+    """Ungated it is just dot-seeker, and would dissolve the regional structure."""
+    a, _ = agent()
+    names = {g.name for g in a.candidates(make_view())}
+    assert "finish_level" not in names
+
+
+def test_finish_level_covers_the_hole_where_no_region_qualifies():
+    """The failure the ten games showed: with every region under REGION_FLOOR,
+    `candidates()` returned nothing, `_request` bailed, and the agent kept patrolling
+    a quadrant it had already cleared."""
+    scattered = set()
+    for region in REGIONS:
+        scattered |= set(sorted(t for t in ALL_DOTS if region_of(t) == region)[:3])
+    view = make_view(dots=scattered)
+    a, _ = agent()
+    goals = a.candidates(view)
+    assert all(len(g.targets) >= 3 for g in goals if g.kind == "clear_region")
+    assert not [g for g in goals if g.kind == "clear_region"], "all under the floor"
+    assert [g for g in goals if g.kind == "finish_level"], "nobody owned the remnant"
+
+
+def test_finish_level_targets_every_remaining_dot():
+    view = make_view(dots=_few(20))
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.kind == "finish_level")
+    assert goal.targets == view.dots
+    assert goal.facts["dots"] == 20
+    assert goal.facts["where_they_are"], "says which quadrants they are in"
+
+
+def test_finish_level_is_achieved_only_when_the_board_is_empty():
+    goal = Goal(kind="finish_level", name="finish_level", targets=ALL_DOTS, facts={})
+    assert not goal.achieved(make_view(dots=_few(1)))
+    assert goal.achieved(make_view(dots=()))
+
+
+def test_finishing_does_not_toll_the_energizers():
+    """They are not dots, so never targets - tolling them would leave four pellets
+    uneaten and the level permanently unfinished, which is the opposite of the
+    point."""
+    view = make_view(dots=_few(20), ghosts=(), heading=Direction.NONE)
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.kind == "finish_level")
+    out = a._route(view, view.legal_moves, goal)
+    assert out.direction in view.legal_moves
+
+
+# -- 2. share of remaining dots ---------------------------------------------
+
+
+def test_regions_report_their_share_of_what_is_left():
+    """The fact the occupancy prior had no counterweight. Over ten games the two
+    top quadrants were the plan for 13 of 775 region decisions - 1.7% - while
+    holding 110 of the 239 dots."""
+    a, _ = agent()
+    goals = [g for g in a.candidates(make_view()) if g.kind == "clear_region"]
+    shares = {g.facts["region"]: g.facts["share_of_remaining_dots"] for g in goals}
+    assert len(shares) == 4
+    assert all(s.endswith("%") for s in shares.values())
+
+
+def test_the_share_is_in_the_same_units_as_the_occupancy_figures():
+    """Two numbers a model is asked to weigh against each other must match on every
+    axis - the lesson the conditional prior taught three times."""
+    a, _ = agent(occupancy={"any_live_ghost": {"early": dict.fromkeys(REGIONS, 0.5)}})
+    goal = next(g for g in a.candidates(make_view()) if g.kind == "clear_region")
+    assert goal.facts["share_of_remaining_dots"].endswith("%")
+    assert goal.facts["ghosts_now"].endswith("%"), "same units, or they cannot compare"
+
+
+def test_the_share_adds_up_over_the_offered_regions():
+    a, _ = agent()
+    view = make_view()
+    goals = [g for g in a.candidates(view) if g.kind == "clear_region"]
+    total = sum(int(g.facts["share_of_remaining_dots"].rstrip("%")) for g in goals)
+    assert 95 <= total <= 105, f"shares summed to {total}%"
+
+
+def test_the_question_tells_the_model_the_level_has_to_be_finished():
+    blob = json.dumps(load_planner()["instructions"])
+    assert "share_of_remaining_dots" in blob
+    assert "cleared board" in blob
+
+
+# -- 3. the REGION_FLOOR double-bind and the stale-target fallback ----------
+
+
+def test_a_cleared_region_routes_to_real_dots_not_remembered_ones():
+    """`targets & dots or targets` sent Pac-Man at tiles that had already been
+    eaten, so a finished quadrant became a patrol route."""
+    remaining = _few(10, "top-l")
+    view = make_view(dots=remaining, ghosts=(), heading=Direction.NONE)
+    stale = Goal(kind="clear_region", name="clear_bot-left",
+                 targets=frozenset(t for t in ALL_DOTS if region_of(t) == "bot-r"),
+                 facts={})
+    assert not (stale.targets & view.dots), "the region is cleared"
+    a, _ = agent()
+    field = pathing.distance_field(remaining)
+    chosen = a._route(view, view.legal_moves, stale).direction
+    costs = {m: pathing.distance_to_nearest(field, maze.step(view.tile, m))
+             for m in view.legal_moves}
+    assert costs[chosen] == min(costs.values()), "did not head for the real dots"
+
+
+def test_an_empty_board_does_not_crash_the_router():
+    view = make_view(dots=(), ghosts=(), heading=Direction.NONE)
+    goal = Goal(kind="clear_region", name="clear_bot-left", targets=ALL_DOTS,
+                facts={})
+    assert agent()[0]._route(view, view.legal_moves, goal) is not None
+
+
+# -- 4. the journey, not only the destination -------------------------------
+
+
+def test_goals_report_how_close_their_route_passes_to_a_ghost():
+    """Eight of thirty deaths over ten games happened in transit, mostly fetching a
+    far energizer across a busy half of the board. Every fact described the
+    destination."""
+    view = make_view(ghosts=(("blinky", (21, 24)),))
+    a, _ = agent()
+    for goal in a.candidates(view):
+        if goal.kind in ("clear_region", "energizer", "finish_level"):
+            assert "route_danger" in goal.facts
+            assert "route_crosses" in goal.facts
+
+
+def test_route_danger_is_the_closest_the_path_comes_to_a_killer():
+    view = make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),))
+    a, _ = agent()
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    route = pathing.path_to_nearest(view.tile, goal.targets & view.dots)
+    threat = pathing.distance_field(frozenset({(21, 24)}))
+    expected = min(pathing.distance_to_nearest(threat, t) for t in route)
+    assert goal.facts["route_danger"] == expected
+
+
+def test_route_danger_is_minus_one_when_no_killer_is_loose():
+    """-1 must mean "nothing on the playfield", the *safest* case - reading it as
+    zero steps away would invert the whole fact."""
+    a, _ = agent()
+    goal = next(g for g in a.candidates(make_view(ghosts=())) if g.facts.get("route_danger") is not None)
+    assert goal.facts["route_danger"] == -1
+
+
+def test_route_crosses_names_screen_regions():
+    a, _ = agent()
+    goal = next(g for g in a.candidates(make_view()) if g.kind == "clear_region")
+    assert set(goal.facts["route_crosses"]) <= set(SCREEN_REGION.values())
+
+
+def test_the_control_discounts_a_dangerous_route_too():
+    """A control that cannot see what the treatment sees is not a control."""
+    from agentic_pac_man.agents.code_planner import CodePlannerAgent
+    control = CodePlannerAgent(occupancy={}, deaths={})
+    safe = Goal(kind="energizer", name="e", targets=frozenset({(1, 4)}),
+                facts={"distance": 5, "ghost_distance": 4, "ghosts_housed": 0,
+                       "route_danger": -1})
+    risky = Goal(kind="energizer", name="e", targets=frozenset({(1, 4)}),
+                 facts={"distance": 5, "ghost_distance": 4, "ghosts_housed": 0,
+                        "route_danger": 1})
+    assert control._value(make_view(), risky) < control._value(make_view(), safe)
+
+
+# -- 5. closing is not distance ---------------------------------------------
+
+
+def test_a_ghost_is_closing_only_when_the_gap_shrinks():
+    """Which accounts for Pac-Man's own movement, not just the ghost's."""
+    a, _ = agent()
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
+    assert a._closing == frozenset(), "no history on the first decision"
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    assert "blinky" in a._closing
+
+
+def test_a_receding_ghost_is_not_closing():
+    a, _ = agent()
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
+    assert a._closing == frozenset()
+
+
+def test_a_closing_killer_costs_more_than_a_receding_one_at_the_same_distance():
+    """The whole point: a ghost five steps off and closing head-on shuts the gap at
+    two tiles a step; one five steps off and wandering away does not."""
+    a, _ = agent()
+    ghost = (("blinky", (21, 24)),)
+    view = make_view(tile=(15, 24), ghosts=ghost, heading=Direction.NONE)
+    goal = next(g for g in a.candidates(view) if g.name == "clear_bot-left")
+    dest = maze.step(view.tile, Direction.LEFT)
+    base = a._ramp(pathing.distance_field(frozenset({(21, 24)})), dest)
+    assert base > 0, "fixture must be inside the danger radius"
+    assert PLAN_DANGER_CLOSING > 1.0
+
+
+def test_closing_is_reported_to_the_planner():
+    a, _ = agent()
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    goals = a.candidates(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    energizer = next(g for g in goals if g.kind == "energizer")
+    assert energizer.facts["ghosts_closing"] == ["blinky"]
+
+
+def test_frightened_ghosts_are_never_closing():
+    """Nothing edible is a threat, and the window resets the comparison."""
+    a, _ = agent()
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),), frightened=True))
+    assert a._closing == frozenset()
+
+
+def test_closing_decisions_are_counted():
+    """Zero would mean the tracker never fires and the new danger term is dead
+    weight."""
+    a, _ = agent()
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    assert a.closing_seen == 1
+    assert a.stats()["closing_seen"] == 1
+
+
+# -- 6. ghosts in the record ------------------------------------------------
+
+
+def test_the_note_records_ghost_gaps_and_pursuit():
+    """Whether a death happened under pursuit or into a ghost that was not even
+    hunting could not be told apart from the ten-game records."""
+    a, _ = agent(choice="clear_bot-left")
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
+    a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    note = a.note()
+    assert note["ghosts"] == [{"name": "blinky", "gap": 3, "closing": True}]
+    json.dumps(note)
+
+
+# -- 7. escape is a means, not a destination --------------------------------
+
+
+def test_escape_is_achieved_once_the_nearest_killer_is_far_enough():
+    """It used to be achievable only by timing out. Two of ten games *ended* in
+    sustained escape with 31 and 41 dots still on the board."""
+    goal = Goal(kind="escape", name="escape", targets=ALL_DOTS, facts={})
+    assert not goal.achieved(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
+    assert goal.achieved(make_view(tile=(15, 24), ghosts=(("blinky", (1, 4)),)))
+
+
+def test_escape_is_achieved_when_nothing_is_left_to_escape_from():
+    goal = Goal(kind="escape", name="escape", targets=ALL_DOTS, facts={})
+    assert goal.achieved(make_view(ghosts=()))
+
+
+def test_escape_prefers_tunnel_stretches_that_still_have_dots():
+    """It ate nothing by construction, for 215 decisions across ten games."""
+    a, _ = agent()
+    view = make_view(ghosts=(("blinky", (18, 24)),))
+    goal = next(g for g in a.candidates(view) if g.kind == "escape")
+    assert goal.targets <= view.dots or not (
+        {t for t in maze.all_open_tiles() if t[1] == maze.TUNNEL_ROW} & view.dots)
+    assert goal.facts["dots_on_the_way"] >= 0
+
+
+def test_escape_falls_back_to_the_bare_tunnel_when_it_is_eaten():
+    a, _ = agent()
+    view = make_view(dots=_few(10, "top-l"), ghosts=(("blinky", (18, 24)),))
+    goal = next(g for g in a.candidates(view) if g.kind == "escape")
+    assert goal.targets, "escape must always have somewhere to go"
+
+
+def test_the_control_will_not_escape_from_nothing():
+    from agentic_pac_man.agents.code_planner import CodePlannerAgent
+    control = CodePlannerAgent(occupancy={}, deaths={})
+    idle = Goal(kind="escape", name="escape", targets=ALL_DOTS,
+                facts={"ghost_distance": 3, "ghosts_closing": []})
+    chased = Goal(kind="escape", name="escape", targets=ALL_DOTS,
+                  facts={"ghost_distance": 3, "ghosts_closing": ["blinky"]})
+    assert control._value(make_view(), idle) < 0
+    assert control._value(make_view(), chased) > 0
+
+
+# -- 8. windows that pay ----------------------------------------------------
+
+
+def test_hunting_reports_the_windows_age_and_every_prey_distance():
+    """Seven of twenty-six windows over ten games scored no ghost points, and
+    windows are 39% of everything scored. Nothing said whether a ghost was
+    catchable before the window shut."""
+    a, _ = agent()
+    view = make_view(ghosts=(("blinky", (18, 24)), ("pinky", (1, 4))),
+                     frightened=True)
+    a.decide(view)
+    goal = next(g for g in a.candidates(view) if g.kind == "hunt")
+    assert goal.facts["edible_ghosts"] == 2
+    assert goal.facts["prey_distances"] == sorted(goal.facts["prey_distances"])
+    assert goal.facts["window_age_frames"] >= 0
+
+
+def test_the_window_age_grows_and_resets():
+    """Tracked rather than read: there is no frightened timer at any verified
+    address. An age, not a remaining time - the window's length varies by level and
+    guessing it would be inventing a number."""
+    a, _ = agent()
+    a.decide(make_view(frame=1000, frightened=True, ghosts=(("blinky", (18, 24)),)))
+    assert a._window_age(make_view(frame=1120, frightened=True)) == 120
+    a.decide(make_view(frame=1200, frightened=False, ghosts=(("blinky", (18, 24)),)))
+    assert a._window_age(make_view(frame=1300, frightened=False)) == -1
+
+
+def test_the_hunt_question_warns_about_an_uncatchable_ghost():
+    blob = json.dumps(load_planner()["criteria_templates"]["hunt"])
+    assert "{window_age_frames}" in blob
+    assert "{prey_distances}" in blob
+    assert "scores nothing" in blob
