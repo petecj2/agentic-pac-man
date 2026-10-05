@@ -321,21 +321,50 @@ that does not instrument the harness as carefully as the model is measuring thei
 
 ## Results
 
-| family | agent | games | mean | best | cleared level 1 |
-|---|---|---|---|---|---|
-| heuristic | `random-intersection` | 220 | 1,886 | 4,130 | - |
-| heuristic | `dot-seeker` | 220 | 3,401 | 7,140 | - |
-| heuristic | `ghost-aware` | 100 | 3,757 | 9,910 | 8% |
-| local LLM, stateless | various | - | no better than heuristics | - | 0 |
-| paid LLM, stateless | Haiku 4.5 | 1 | 2,000 | 2,000 | 0 |
-| typed-decision, stateless | one broad question | 1 | 1,420 | 1,420 | 0 |
-| typed-decision, decomposed | per-direction scores | 1 | 760-950 | 950 | 0 |
-| two-loop, **model** chooses goals | goal model + code executor | 100 | 4,499 | 9,480 | 27% |
-| two-loop, **code** chooses goals | hand-written ranking + same executor | 100 | **5,100** | **15,640** | **51%** |
+**Matched conditions: 100 games per arm, identical seeds 1337-1436, human speed, no
+pausing.** This is the only internally consistent comparison in the project and the
+format every result from here on should use.
 
-The last two rows are the same agent, differing by one function: who picks the goal.
-Identical seeds, 100 games each, and the paired 95% bootstrap interval on the difference
-is **+601 [-54, +1,264] in favour of the code** - ahead, but not resolved at this sample
+| agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus lives | cost |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `code-planner` | 100 | **5,100** | 4,825 | 2,905 | **15,640** | **51%** | **6** | **298** | **4** | $0 |
+| `jev-planner` (enriched) | 100 | 4,499 | 4,265 | 1,670 | 9,480 | 27% | 0 | 237 | 0 | $0.73 |
+| `jev-planner` (thin prompt) | 100 | 4,029 | 3,945 | 1,680 | 8,140 | 16% | 0 | 214 | 0 | $0.49 |
+| `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 9,910 | 8% | 0 | 194 | 0 | $0 |
+
+The columns matter in different ways. **Mean and median** move together here but are
+hostage to a standard deviation of 1,400-2,900, so a difference under about 1,000 points
+is not resolvable at n=100. **Cleared L1, reached L3 and bonus lives are categorical** -
+either a run did it or it did not - and they separate these agents far more cleanly than
+the mean does. **Dots per game** is the honest measure of board coverage, since score can
+be inflated by one good frightened window.
+
+*Everything below this line is single games or lockstep runs, and is orientation only -
+not comparable with the table above.*
+
+| agent | n | mean | best | cleared L1 | conditions |
+|---|---|---|---|---|---|
+| `dot-seeker` | 220 | 3,329 | 8,650 | **35%** | lockstep, no latency penalty |
+| `ghost-aware-sparse` | 220 | 4,262 | 12,490 | 14% | lockstep, trigger variant |
+| `random-intersection` | 220 | 1,868 | 4,800 | 0% | lockstep |
+| `random-walk` | 220 | 772 | 2,080 | 0% | lockstep |
+| Haiku 4.5, reactive | 1 | 2,000 | 2,000 | 0% | human speed, per-decision calls |
+| typed model, one broad question | 1 | 1,420 | 1,420 | 0% | human speed |
+| typed model, per-direction scores | 1 | 760-950 | 950 | 0% | human speed |
+| local models, reactive | - | no better than heuristics | - | 0% | over 11 s per decision |
+
+**One caveat the second table forces, and it corrects an earlier draft of this paper.**
+`dot-seeker` - the simplest useful heuristic, which walks to the nearest dot and nothing
+else - cleared level 1 in **77 of 220 games.** So "the heuristics cannot finish a board"
+is false, and the 51%-against-8% comparison above holds only against `ghost-aware`. It
+makes sense in hindsight: a pure dot-maximiser clears boards and dies doing it, which is
+why its mean is the lowest of the competent agents and its clear rate the second
+highest. `dot-seeker` has never been run under the matched conditions, which is a gap
+worth closing rather than arguing around.
+
+The first two rows of the matched table are the same agent, differing by one function:
+who picks the goal. The paired 95% bootstrap interval on that difference is **+601 [-54,
++1,264] in favour of the code** - ahead, but not resolved at this sample
 size. An earlier version of this table had the model arm at 4,029 and the gap at
 **+1,071 [+448, +1,702], distinguishable**; those hundred games had been played on a
 prompt missing 1,754 tokens of context the comparison later gave to a second model, and
