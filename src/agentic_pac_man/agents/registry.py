@@ -99,6 +99,7 @@ def _register_builtins() -> None:
     from .jev import JevAgent
     from .jev_composite import JevCompositeAgent
     from .jev_offense import JevOffenseAgent
+    from .code_planner import CodePlannerAgent
     from .jev_planner import JevPlannerAgent
     from .llm_stateless import (
         BOARD_PROMPT,
@@ -407,6 +408,22 @@ def _register_builtins() -> None:
             strict_moves=False,
         ),
         lambda seed: JevPlannerAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="code-planner",
+            tier=6,
+            summary=(
+                "The control for jev-planner: identical goals, facts, triggers and "
+                "routing, with the model replaced by a fixed rule. Separates "
+                "'planning helps' from 'a model choosing plans helps', which a "
+                "jev-planner score cannot do alone."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed),
     )
     register(
         AgentSpec(

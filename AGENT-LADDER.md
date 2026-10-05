@@ -1397,17 +1397,37 @@ a mode change and bought a plan request. Latched now, which should cut the call 
 and stop the agent re-deciding its whole strategy several times a second during a
 frightened window.
 
-#### What is deliberately not yet built: the control
+#### `code-planner`: the control
 
-The routing and the danger penalty are `ghost-aware`'s, so a good score is partly
-`ghost-aware`'s. The claim on offer is narrow - **whether a model choosing tactical
-goals beats a reactive policy with the same execution** - and separating it from
-"planning helps at all" needs a **code-only planner**: the same goals and routing,
-chosen by a fixed rule instead of by Jev. That does not exist yet, and without it a
-planner scoring 5,000 would be unattributable. Given this project's history with
-hybrids - the examples prompt quietly carrying `ghost-aware`'s moves, the composite
-weights nearly doing the same - the control should arrive before any score is
-believed.
+`jev-planner`'s 3,810 is unattributable on its own, because the routing and the
+danger penalty are `ghost-aware`'s. `code-planner` is **the same agent with the model
+removed and nothing else changed** - it subclasses `jev-planner` and overrides exactly
+one method, so the candidate goals, the exact facts, the replan triggers, the latched
+flash and the routing are inherited rather than reimplemented. A test asserts the
+override surface is only `_choose`, `_value` and `__init__`, because a control that
+diverges anywhere else is not a control.
+
+The rule is a deliberate attempt at a *good* one - a control that loses because it is
+stupid proves nothing - and uses the same facts Jev is shown, in the priority order
+the planner's question describes: hunt whenever edible ghosts are catchable, escape
+when a killer is within 6 steps, take an energizer in proportion to how close trouble
+is, otherwise clear a region by dots-per-step discounted by its committed occupancy.
+Its client raises if called, so a stray request fails loudly instead of quietly
+reaching the network.
+
+What a result would mean:
+
+- **`jev-planner` beats it** - the model's goal choices are worth something.
+- **They tie** - the gain was planning and commitment, not the model. Still a real
+  finding, just a different one.
+- **`code-planner` wins** - Jev's choices are actively worse than arithmetic, which
+  the confidence figures would not make surprising: the plan call in the 3,810 game
+  came back at 0.28, well under the 0.6 floor at which TypeSafe's own guidance says
+  not to act automatically.
+
+Neither has been run enough to say. At roughly a cent a game for `jev-planner` and
+nothing at all for `code-planner`, this is the one comparison in the project where the
+sample size the variance demands is genuinely affordable.
 
 #### Inspecting what the model actually receives
 

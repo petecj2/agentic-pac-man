@@ -135,15 +135,20 @@ class Goal:
     targets: frozenset[Tile]
     facts: dict
 
-    def achieved(self, view: GameView) -> bool:
-        """Whether this goal has stopped being a thing to pursue."""
+    def achieved(self, view: GameView, flashing: bool | None = None) -> bool:
+        """Whether this goal has stopped being a thing to pursue.
+
+        ``flashing`` is passed in latched rather than read from the view, so a
+        hunting goal is not abandoned and resumed on every flicker.
+        """
         if self.kind == "clear_region":
             dots = view.dots or frozenset()
             return len(self.targets & dots) < REGION_FLOOR
         if self.kind == "energizer":
             return not (self.targets & (view.energizers or frozenset()))
         if self.kind == "hunt":
-            return not view.frightened or view.frightened_flashing
+            flash = view.frightened_flashing if flashing is None else flashing
+            return not view.frightened or flash
         return False  # escape is never "achieved"; it times out or is replaced
 
 
@@ -192,6 +197,12 @@ class JevPlannerAgent:
         self.goal: Goal | None = None
         self._goal_frame = 0
         self._last_mode: tuple[bool, bool] | None = None
+        #: Latched flash. `frightened_flashing` is instantaneous and oscillates
+        #: roughly every 14 frames (see `game/ghosts.py`), so using it raw made
+        #: every flicker a mode change and bought a plan request: the first game
+        #: showed bursts of five calls in 25 frames, 18 of its 23 calls in one life.
+        #: `ghost-aware-frightened` latches it for the same reason.
+        self._flashed = False
 
         #: Decisions made (every junction), versus plans chosen (rarely). The gap is
         #: the point: deliberation is affordable because it is not per junction.
@@ -215,7 +226,13 @@ class JevPlannerAgent:
     # -- building the candidate goals -------------------------------------
 
     def candidates(self, view: GameView) -> list[Goal]:
-        """Every goal worth offering, each with exact facts attached."""
+        """Every goal worth offering, each with exact facts attached.
+
+        Updates the flash latch itself rather than relying on a caller having done
+        so - `_flashed` would otherwise be stale for anyone calling this directly,
+        and a hunting goal would be offered during a flash.
+        """
+        _frightened, flashing = self._mode(view)
         dots = view.dots or frozenset()
         energizers = view.energizers or frozenset()
         phase = phase_of(view.dots_left)
@@ -252,7 +269,7 @@ class JevPlannerAgent:
             ))
 
         prey = frozenset(g.tile for g in view.prey if g.on_playfield)
-        if view.frightened and not view.frightened_flashing and prey:
+        if view.frightened and not flashing and prey:
             goals.append(Goal(
                 name="hunt", kind="hunt", targets=prey,
                 facts={"distance": self._distance(view, prey)},
@@ -313,13 +330,26 @@ class JevPlannerAgent:
             "criteria": criteria,
         }
 
+    def _mode(self, view: GameView) -> tuple[bool, bool]:
+        """Frightened state, with the flash latched so it cannot chatter.
+
+        Once a flash is seen the window counts as ending until frightened mode
+        itself clears - which also covers eating every ghost, where the window ends
+        early and never flashes at all.
+        """
+        if not view.frightened:
+            self._flashed = False
+        elif view.frightened_flashing:
+            self._flashed = True
+        return (view.frightened, self._flashed)
+
     def _replan_reason(self, view: GameView) -> str | None:
-        mode = (view.frightened, view.frightened_flashing)
+        mode = self._mode(view)
         if self.goal is None:
             return "no_goal"
         if mode != self._last_mode:
             return "mode_changed"
-        if self.goal.achieved(view):
+        if self.goal.achieved(view, flashing=mode[1]):
             return "achieved"
         if view.frame - self._goal_frame > MAX_GOAL_FRAMES:
             return "stale"
@@ -364,7 +394,7 @@ class JevPlannerAgent:
         reason = self._replan_reason(view)
         if reason is not None:
             self._replan(view, reason)
-        self._last_mode = (view.frightened, view.frightened_flashing)
+        self._last_mode = self._mode(view)
 
         if self.goal is None:
             return Instruction.HOLD
@@ -394,7 +424,7 @@ class JevPlannerAgent:
             self.primed = True
         # Record the mode even on failure. Leaving it None makes the first playing
         # decision see a change from nothing and burn a second plan request.
-        self._last_mode = (view.frightened, view.frightened_flashing)
+        self._last_mode = self._mode(view)
 
     def _replan(self, view: GameView, reason: str) -> None:
         goals = self.candidates(view)

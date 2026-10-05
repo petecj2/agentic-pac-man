@@ -1,0 +1,124 @@
+"""`code-planner`: the control for `jev-planner`.
+
+`jev-planner` scored 3,810 on its first game, roughly double the best previous
+LLM-driven run. But its routing and danger penalty are `ghost-aware`'s, so some
+unknown share of that is `ghost-aware` being good at Pac-Man rather than Jev being
+good at choosing plans. Without a control, 3,810 is unattributable - and this project
+has twice nearly let a hybrid blur exactly that, with the examples prompt quietly
+carrying `ghost-aware`'s moves and the composite weights encoding its ordering.
+
+So this agent is `jev-planner` **with the model removed and nothing else changed.**
+It subclasses it, inherits the candidate construction, the exact facts, the replan
+triggers, the latched flash and the routing, and overrides only the one method that
+chooses between goals. The two differ by a single function by construction, which is
+the only way to make the comparison mean anything.
+
+The rule
+--------
+A deliberate attempt at a *good* fixed rule rather than a strawman - a control that
+loses because it is stupid proves nothing. It uses the same facts Jev is shown and
+follows the priority order the planner's own question describes:
+
+1. **Hunt** whenever edible ghosts are catchable. 200-1600 points against a dot's 10.
+2. **Escape** when a killer is close and nothing else is urgent.
+3. **Energizer** in proportion to how close the nearest killer is - the judgement
+   `ghost-aware` explicitly declines to make, filed under "deliberately left out".
+4. **Clear a region**, by dots per step, penalised by the measured occupancy that
+   region reaches once committed.
+
+What a result would mean
+------------------------
+If `jev-planner` beats this, the model's goal choices are worth something. If they
+tie, the gain was planning and commitment, not the model - which would still be a
+real finding, just a different one. If this *wins*, Jev's choices are actively worse
+than arithmetic, which the confidence figures (0.28 on the plan call) would not make
+surprising.
+"""
+
+from __future__ import annotations
+
+from ..game.state import GameView
+from .jev_planner import Goal, JevPlannerAgent
+
+#: Steps within which a killer makes escaping worth considering. Matches
+#: `ghost-aware`'s DANGER_RADIUS in spirit but applies to whole plans, not tiles,
+#: so it is looser - a plan commits for seconds, not for one move.
+ESCAPE_RADIUS = 6
+
+#: Weights for the region rule. Dots per step is the base; the committed-occupancy
+#: penalty is what makes this rule use the measured priors rather than ignore them.
+#: Untuned - chosen to express the ordering, not fitted to any score.
+OCCUPANCY_PENALTY = 2.0
+ENERGIZER_URGENCY = 8.0
+
+
+def _percent(value: str) -> float:
+    """Parse the "34%" facts back to a fraction; unknown priors count as neutral."""
+    if not isinstance(value, str) or not value.endswith("%"):
+        return 0.5
+    try:
+        return float(value[:-1]) / 100.0
+    except ValueError:
+        return 0.5
+
+
+class CodePlannerAgent(JevPlannerAgent):
+    """`jev-planner` with the goal choice made by a rule instead of a model."""
+
+    def __init__(self, seed: int = 1337, name: str = "code-planner", **kwargs) -> None:
+        # A null client, so construction needs no API key and a stray call would
+        # fail loudly rather than quietly reaching the network.
+        class _NoClient:
+            model = "none"
+
+            def ask(self, state, questions):  # pragma: no cover - must never run
+                raise AssertionError("code-planner must not call a model")
+
+        kwargs.setdefault("client", _NoClient())
+        super().__init__(seed=seed, name=name, **kwargs)
+
+    def _choose(self, view: GameView, goals: list[Goal]) -> Goal:
+        """Rank by the priority the planner's question describes."""
+        best: tuple[float, Goal] | None = None
+        for goal in goals:
+            value = self._value(view, goal)
+            if best is None or value > best[0]:
+                best = (value, goal)
+        chosen = best[1] if best else goals[0]
+        self.goal_kinds[chosen.kind] += 1
+        # No confidence to record, but keeping the list aligned with `plans` means
+        # the two agents' records stay comparable.
+        self.confidence.append(1.0)
+        return chosen
+
+    def _value(self, view: GameView, goal: Goal) -> float:
+        facts = goal.facts
+        if goal.kind == "hunt":
+            distance = facts.get("distance", -1)
+            # Always worth it while reachable; nearer is better.
+            return 1000.0 - max(distance, 0) if distance >= 0 else -1.0
+
+        if goal.kind == "escape":
+            pressure = facts.get("ghost_distance", -1)
+            if pressure < 0 or pressure > ESCAPE_RADIUS:
+                return -1.0
+            return 500.0 - pressure
+
+        if goal.kind == "energizer":
+            distance = facts.get("distance", -1)
+            ghost = facts.get("ghost_distance", -1)
+            if distance < 0:
+                return -1.0
+            # Valuable in proportion to how close trouble is, and discounted by how
+            # far the energizer is. A pellet eaten while safe is 50 points wasted.
+            urgency = 0.0 if ghost < 0 else max(0.0, ESCAPE_RADIUS * 2 - ghost)
+            return ENERGIZER_URGENCY * urgency - distance
+
+        # clear_region: dots per step, penalised by what the region becomes once
+        # committed to. The occupancy prior is a floor, not a forecast - see
+        # jev_planner's _occupancy_committed - so this is a mild discount, not a veto.
+        dots = float(facts.get("dots", 0))
+        distance = float(facts.get("distance", 0))
+        committed = _percent(facts.get("ghosts_if_committed", "50%"))
+        density = dots / (distance + 1.0)
+        return density * (1.0 - OCCUPANCY_PENALTY * committed * 0.5)

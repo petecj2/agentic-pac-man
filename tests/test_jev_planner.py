@@ -456,3 +456,40 @@ def test_priming_records_the_mode_so_no_phantom_replan_fires():
     assert a._last_mode == (False, False)
     a.decide(make_view())
     assert a.replan_reasons.get("mode_changed", 0) == 0
+
+
+# -- the latched flash -------------------------------------------------------
+
+
+def test_the_flash_is_latched_so_it_cannot_chatter():
+    """frightened_flashing oscillates about every 14 frames (game/ghosts.py). Used
+    raw it made every flicker a mode change and bought a plan request - the first
+    game showed five calls in 25 frames and 18 of its 23 calls in one life."""
+    a, client = agent()
+    a.decide(make_view(mode=GameMode.ATTRACT))      # prime
+    calls = len(client.asked)
+    a.decide(make_view(frightened=True, flashing=False))   # window opens: 1 replan
+    opened = len(client.asked)
+    assert opened == calls + 1
+    # the flash flickering on and off must not buy any further plans
+    for flashing in (True, False, True, False, True):
+        a.decide(make_view(frightened=True, flashing=flashing))
+    assert len(client.asked) == opened + 1, (
+        "one replan when the flash first appears, none for the chatter"
+    )
+
+
+def test_the_latch_clears_when_the_window_ends():
+    a, _ = agent()
+    a.decide(make_view(frightened=True, flashing=True))
+    assert a._flashed is True
+    a.decide(make_view(frightened=False))
+    assert a._flashed is False
+
+
+def test_hunting_is_not_offered_once_the_flash_has_been_seen():
+    """Even on a frame where the raw flag reads false again."""
+    a, _ = agent()
+    a.decide(make_view(frightened=True, flashing=True))
+    goals = a.candidates(make_view(frightened=True, flashing=False))
+    assert not any(g.kind == "hunt" for g in goals)
