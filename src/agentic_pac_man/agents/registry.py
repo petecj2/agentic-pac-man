@@ -100,6 +100,7 @@ def _register_builtins() -> None:
     from .jev_composite import JevCompositeAgent
     from .jev_offense import JevOffenseAgent
     from .code_planner import CodePlannerAgent
+    from .haiku_planner import HaikuPlannerAgent
     from .jev_planner import JevPlannerAgent
     from .llm_stateless import (
         BOARD_PROMPT,
@@ -408,6 +409,23 @@ def _register_builtins() -> None:
             strict_moves=False,
         ),
         lambda seed: JevPlannerAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="haiku-planner",
+            tier=6,
+            summary=(
+                "The two-loop planner with Haiku 4.5 choosing the goals instead of "
+                "Jev. Over 100 games the code-only control beat jev-planner by "
+                "+1,071 points, which cannot distinguish 'Jev chose badly' from "
+                "'goal selection on this board is arithmetic'. This is the second "
+                "data point: a text model in the Goal Loop, everything else shared."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: HaikuPlannerAgent(seed=seed),
     )
     register(
         AgentSpec(

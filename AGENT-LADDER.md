@@ -2122,6 +2122,80 @@ the true ~1,071 gap was invisible. **Four consecutive ten-game runs supported a
 conclusion that 100 games reverses**, which is the most useful methodological result in
 this document.
 
+#### `haiku-planner`: a second model in the Goal Loop
+
+The 300-game result cannot separate two explanations: **Jev specifically** chose badly,
+or **goal selection on this board is simply arithmetic** and any model loses to it. This
+rung is the second data point - the same agent with Haiku 4.5 choosing goals, so
+`jev-planner` stands for typed-decision models and this stands for ordinary text models.
+A test enforces that only `_choose` is overridden (plus `stats`, which is instrumentation
+and cannot change a move), so everything else is shared by inheritance.
+
+Three bring-up findings, two of which sharpen lessons already in this document.
+
+**The 4,096-token cache floor applies to the cached *prefix*, not the request.** This was
+written up as "Anthropic declines to cache a prompt below 4,096 tokens", which is true
+and insufficient. The first working version sent **7,321 input tokens and cached
+nothing**, because the system block alone measured ~3,300. Padding the *request* does
+nothing; the cacheable block itself has to clear the floor. Measured precisely at 3.82
+chars per token for this prose, so the system block is now 16,932 chars = **4,436
+tokens**, 340 over.
+
+What went in to get there was deliberately not filler, following the precedent that four
+worked examples once made a Haiku prompt cheaper, faster *and* better at the same time:
+stable Pac-Man domain knowledge (the scoring table, ghost-house exit timings, the
+frightened window shrinking by level, tunnel slowdown, the no-reversal rule), seven
+worked goal choices each encoding a conclusion that cost a ten-game run to find, and a
+section on how the facts relate to one another.
+
+**Anthropic's cache prefix is tools, then system, then messages - so a varying tool
+schema invalidates the system block behind it.** The first schema built its `goal` enum
+from the goals *currently on offer*, which changes with the board. Measured: two calls
+sharing the same eight goals cached, and every call with nine did not, at about a second
+each. The enum is now the **full universe of eleven goal names**, which is stable, and
+the offered subset is named in the user message instead.
+
+**The enum is advisory, not enforced.** Haiku returned `clear_bot_left` for the enum
+value `clear_bot-left` and the API accepted it - one answer in five on the first probe.
+Left alone that measures the model's string formatting rather than its judgement, which
+is the one thing this comparison exists to isolate, so separators and case are normalised
+before matching and anything still unresolved is counted in `unmatched_answers` rather
+than guessed at. It has been zero since.
+
+#### Three bring-up games
+
+Functional checks, not a score - three games never is in this project.
+
+| | game 1 | game 2 | game 3 |
+|---|---|---|---|
+| score | 2,990 | 4,320 | 2,930 |
+| plans requested | 15 | 24 | 14 |
+| cache reads / uncached | 14/0 | 23/0 | 14/0 |
+| unmatched answers | 0 | 0 | 0 |
+| plan failures / errors | 0/0 | 0/0 | 0/0 |
+| `plan_lag` p50 / max | 41 / 63 | 38 / 98 | 42 / 76 |
+| `decide()` p95 | 11.0 ms | 8.9 ms | 9.2 ms |
+| real turns accepted | 100% | 100% | 100% |
+| cost | $0.065 | $0.087 | $0.060 |
+
+**The architecture absorbs the slower model, which was the thing in doubt.** Haiku's plan
+calls run ~900 ms against Jev's ~200, so `plan_lag` is **38-42 frames instead of 20** -
+comfortably inside the 150-frame staleness guard, and `decide()` stays near 10 ms with
+100% of turns accepted in all three games. The cost of a slower model really is paid in
+plan freshness rather than in frames of lost control.
+
+Two things to watch when this is measured properly:
+
+- **Haiku reports confidence of 0.76 where Jev reported 0.45.** Jev's figure turned out
+  to be accurate - it was right that arithmetic would beat it. Haiku's is self-reported
+  and there is no reason to think it is calibrated, so the interesting question is
+  whether high confidence predicts anything at all.
+- **A slower model makes fewer plans**: 14-24 a game against Jev's ~24-33, because only
+  one request is in flight and triggers firing during one are skipped. Commitment has
+  helped everywhere else in this project, so that may not be a cost.
+
+At roughly **$0.075 a game**, 100 games is about **$7.50**.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the
