@@ -1288,9 +1288,48 @@ concrete evidence a plan has something to win rather than just something to try.
 | **Jev** | the judgement arithmetic cannot settle: given those numbers, which plan is worth committing to |
 | **code** | execution - `ghost-aware`'s BFS routing and danger penalty, aimed at the goal |
 
-Four goal kinds are offered, each only when it exists: clear a region (above a
-4-dot floor), take one of the four energizers, hunt while ghosts are edible and not
-flashing, or escape when a killer is on the field.
+#### The four goals
+
+Every goal carries **exact facts**, computed in code and never asked of the model.
+Jev sees the facts and the names; it does not estimate any of them. Goals are offered
+only when they exist, so the option set changes shape as the board does.
+
+**1. `clear_<region>` - eat the dots in one quadrant.** The maze is split in four on
+`row < 16` and `col < 14`, offered once a region holds at least `REGION_FLOOR = 4`
+dots so a nearly-finished quadrant stops being a plan. Facts: `dots` remaining,
+breadth-first `distance` to the nearest of them, `ghosts_now`, `ghosts_if_committed`
+and the `deaths` attributed to that region across the 100 recorded games. This is the
+only goal that encodes the ghost-occupancy work, and the only one that is really a
+*plan* rather than a reaction.
+
+Shown for the opening board, which is where the facts are most legible:
+
+| goal | dots | distance | ghosts now | if committed | deaths |
+|---|---|---|---|---|---|
+| `clear_top-l` | 74 | 15 | 34% | 82% | 43 |
+| `clear_top-r` | 74 | 12 | **94%** | 78% | **63** |
+| `clear_bot-l` | 73 | 2 | **3%** | 10% | 57 |
+| `clear_bot-r` | 73 | 0 | 13% | 15% | 60 |
+
+**2. `energizer_<col>_<row>` - take a specific power pellet.** One goal per uneaten
+energizer, four at the start. Facts: its `tile`, the `distance` to it, and
+`ghost_distance`, the distance to the nearest *lethal* ghost on the playfield. The
+judgement being asked for is the one `ghost-aware` explicitly declines to make - its
+docstring files energizer timing under "deliberately left out" - namely that a pellet
+is a weapon when ghosts are closing and 50 wasted points when they are not.
+
+**3. `hunt` - chase the edible ghosts.** Offered only while `frightened` is set and
+the flash latch is clear, with the live edible ghosts as targets. Facts: `distance` to
+the nearest. Worth 200/400/800/1,600 for successive ghosts in one window, against 10
+for a dot, which is why the scoring section of the question states those numbers.
+
+**4. `escape` - break contact.** Offered whenever any lethal ghost is on the
+playfield. Its targets are every open tile on the tunnel row, which ghosts traverse at
+reduced speed, so "escape" means *reach the ground where you are faster than they
+are* rather than simply "move away". Facts: `ghost_distance`.
+
+`hunt` and `escape` are reactions with a goal's interface; `clear_region` and
+`energizer` are the two that genuinely commit to something.
 
 **Deliberation becomes affordable because it is no longer per junction.** A goal is
 held until achieved, invalidated by a mode change, or stale after 240 frames. Replaying
@@ -1457,6 +1496,76 @@ raises at invoke. Both times the test was the reason the bug survived.
 Agent-reported counters now reach `summary.json` through an optional `stats()` method,
 which is how `primed: false` became visible at all. Before that, plan adoption,
 discards and lag were only readable by poking at the object in a REPL.
+
+#### Four faults found by watching it play
+
+Observed live, then traced. Each one was invisible in the summary statistics - the
+scores were 2,820-4,840 throughout and nothing errored.
+
+**1. `clear_region` barely steers, and the tie goes to UP.** Watched behaviour: almost
+every game opened left-then-up and lost life 1 to Pinky. The plan is not at fault -
+asked for the opening board six times, Jev returns `clear_bot-r` every time at
+**0.72-0.75 confidence**, the highest recorded anywhere in this project, and the
+bottom is exactly where it should start. The *routing* is at fault:
+
+```
+goal clear_bot-r, Pac-Man at raw (15,24), 73 target dots
+  UP     -> raw(15,23)  cost=0
+  LEFT   -> raw(16,24)  cost=0
+  RIGHT  -> raw(14,24)  cost=0
+chosen: UP
+```
+
+`_route` scores a move by breadth-first distance to the *nearest remaining target*.
+Standing inside the region being cleared - the normal case for this goal - every
+neighbouring tile holds a dot, so every move costs 0 and the goal exerts **no
+gradient whatsoever**. The tie then falls through to `next(m for c, m in scored if c
+== best)`, i.e. the first entry of `view.legal_moves`, which is `UP`. Pac-Man walks
+out of the safe bottom toward the ghost house because of list order.
+
+This is measurable in the opening moves. The four games where priming was broken
+opened `UP LEFT DOWN RIGHT DOWN...` into rows 24-27-30 and life 1 was worth
+1,770-2,650 over 918-1,447 frames. The two games where priming worked opened `UP LEFT
+LEFT UP UP` to raw (21,15) - which is `top-r`, the 94%-occupied quadrant with 63
+recorded deaths - and threw life 1 away for **160 points in ~250 frames**, to Pinky,
+both times. **Fixing priming made the opening worse**, because it handed a correct
+plan to a router that could not express it.
+
+**2. Ghosts are ignored until three steps away.** Same root cause. The danger penalty
+only engages inside `DANGER_RADIUS = 4`, and those constants were tuned for
+`ghost-aware`, where the dot term is a real board-wide gradient and danger is a
+*modifier* on it. Here the goal term is flat 0 inside the region, so danger is the
+**only** discriminator - and outside three steps there is no discriminator at all.
+Roughly half a second of warning at Pac-Man's speed.
+
+**3. Energizers are spent before the house empties.** At level 1 inky leaves at 30
+dots and clyde at 60, so all four ghosts are loose only after 60. Ghost-eat events
+(+200 and up, which require a pellet shortly before) land at **40, 47, 47 and 55
+dots** across four games, and usually buy exactly one ghost - the signature of a
+wasted window. The `energizer` goal's only threat fact is `ghost_distance`, the
+distance to the nearest ghost *on the playfield*; a ghost in the house is simply
+absent from it, so a board with two ghosts still housed looks identical to a safe
+one. At prime time it is `-1` for "no ghosts at all", which reads as maximum safety
+rather than "the level has not started". Nothing anywhere tells the planner how many
+ghosts are still in the house, although `samples/ghost-occupancy.json` measured it:
+clyde is housed 74% of the time and inky 50%.
+
+**4. The region names are mirrored against the board Jev sees.** `region_of` splits on
+raw `col < 14` for "l", but the board is rendered to the model as `FLIP_COLUMN -
+column` because of the cabinet's 90° rotation. So every region named `-l` is the
+screen's **right** half, and the question's own prose - "the bottom-left reads 3% now
+and 10% committed", "at least one ghost is in the top-right 94% of the time" - labels
+the opposite half of the picture Jev is looking at. The attached numbers are all
+computed in raw coordinates and are internally consistent, so this corrupts the
+*label*, not the facts; but Jev sees both the board and the name, and this is the
+third time this project has been bitten by that rotation after `maze.STEPS` and the
+model-facing tile coordinates. The vertical axis is unaffected - rows are not
+flipped - so it does not explain fault 1.
+
+Faults 1 and 2 are one defect wearing two hats: **a `clear_region` goal needs a cost
+that still has a slope once you are inside the region.** Distance to the nearest dot
+cannot provide one. Dots remaining in the direction of travel, or distance to the
+region's uncleared centre of mass, both would.
 
 #### `code-planner`: the control
 
