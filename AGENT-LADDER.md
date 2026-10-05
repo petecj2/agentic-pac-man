@@ -1350,6 +1350,53 @@ and 15% committed against 82% and 78% for the top halves**. The bottom stays rou
 three times safer even after the ghosts follow, so "clear the bottom first" holds up
 under the conditional rather than being an artefact of nobody going there.
 
+#### First game: 3,810
+
+One game, seed 20001, real time at human speed:
+
+| agent | score | decisions | p50 | real turns | dots | tiles | frames |
+|---|---|---|---|---|---|---|---|
+| jev-board flat | 1,420 | 74 | 179 ms | 81% | −167 | 38 | 1,458 |
+| jev-board structured | 1,680 | 66 | 183 ms | 76% | 130 | 35 | 1,416 |
+| jev-composite | 760 | 101 | 175 ms | 56% | 74 | 29 | 1,333 |
+| jev-offense | 950 | 96 | 184 ms | 57% | 82 | 39 | 1,440 |
+| haiku board-examples | 2,000 | 66 | 558 ms | 47% | 113 | 50 | 992 |
+| **jev-planner** | **3,810** | 103 | **1 ms** | **89%** | **174** | **65** | **2,101** |
+
+Several things moved together, which is what makes it more than a lucky seed.
+`decide()` has a **1 ms median** - most junctions are pure breadth-first search with
+no network call, and only the p95 of 248 ms shows the replans. **89% of real turns
+accepted**, against 47-81% before: latency has stopped costing turns. It survived
+**2,101 playing frames** against Haiku's 992, ate **174 dots** against a previous best
+of 130, and visited **65 distinct decision tiles** - the measurable signature of
+covering the board rather than orbiting a corner. Life one alone scored 2,440, more
+than any complete game by any other LLM agent.
+
+It lands between `dot-seeker` (3,401) and `ghost-aware` (4,316), though those are
+220-game lockstep means against one realtime game, so that is orientation and not a
+ranking.
+
+**Jev was consulted 24 times** - 23 at junctions plus the priming call - on 22% of
+decisions, for 5.2 s of a 42 s game. That matches the 22 predicted from replaying the
+triggers offline.
+
+**All three deaths were Pinky**, at (21,15), (14,12) and (15,6): all in the top half,
+two of them beside the ghost house. So it dies where the occupancy data says it is
+most dangerous, which suggests plans are sending it north before the safe south is
+cleared.
+
+#### A replan storm, and a bug this project already fixed once
+
+The plan calls arrive in bursts - frames 818, 830, 841, 842, 843, 855, then 1095,
+1108, 1109, 1110, 1118 - some on consecutive frames, and life 1 took 18 of the 23.
+
+`frightened_flashing` is instantaneous and **oscillates roughly every 14 frames**;
+`ghosts.py` says so, and `ghost-aware-frightened` latches it for exactly this reason.
+The planner used the raw flag as part of its mode signal, so every flicker counted as
+a mode change and bought a plan request. Latched now, which should cut the call count
+and stop the agent re-deciding its whole strategy several times a second during a
+frightened window.
+
 #### What is deliberately not yet built: the control
 
 The routing and the danger penalty are `ghost-aware`'s, so a good score is partly
