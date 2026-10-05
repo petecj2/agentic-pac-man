@@ -1940,6 +1940,82 @@ and windows scoring nothing went back from 1 of 26 to 6 of 29 with incidental pe
 up from 5 to 8. The energizer goals remain the most lethal per decision in the agent
 (`energizer_26_4` at 5.1 per 100).
 
+#### Escape hysteresis, and a harness that measured the wrong thing
+
+Two changes. One worked, one was a mistake with an instructive cause, and together
+they cost nearly a thousand points.
+
+**`escape` got hysteresis, and it worked.** `ESCAPE_TRIGGER = 6` to be worth
+choosing, `ESCAPE_CLEAR = 12` to count as having got away, and it is no longer
+offered merely because a killer exists somewhere on the board. The churn is gone:
+
+| escape | before | after |
+|---|---|---|
+| median hold | **0 frames** | 48 frames |
+| dots per decision | 0.48 | **0.79** |
+| share of all dots eaten there | 5.3% | **8.1%** |
+| frames spent in it | 12.3% | 12.1% |
+| deaths / per 100 decisions | 5 / 2.0 | 7 / **3.4** |
+
+So it stopped being satisfied the instant it was chosen, and became markedly more
+productive without taking more time. It did get more lethal, which is the cost of
+persisting in it rather than abandoning it immediately.
+
+**`finish_level`: I measured it with no ghosts on the board.** Asked where it got
+confused, I built an offline harness and tested three hypotheses against a greedy
+nearest-dot tour on random and clustered remnants: a centre-of-mass pull at weights
+from 0.15 to 2.0, committing to the local clump, and a two-step tour lookahead. All
+three changed nothing. Allowed to reverse, the router matched the greedy tour to
+within 0-6%, so the entire 34-70% overhead was the no-reversal rule - the game's, not
+the agent's. On that basis I removed the `dense_core` pull as a measured no-op that
+cost a breadth-first search per decision.
+
+**The harness had no ghosts in it, and that is precisely the variable that mattered.**
+With a flat goal gradient - and distance-to-nearest-dot *is* flat inside a dot field -
+the danger term is the only thing left to decide a move. The pull's real job was
+breaking ties the danger penalty would otherwise dominate, which a board with no
+ghosts on it cannot show. In the game:
+
+| `finish_level` dots per decision | with pull | without |
+|---|---|---|
+| | 0.57 | **0.07** |
+
+An eightfold collapse, invisible to the measurement I trusted. This is the same
+mistake as the benchmark early in this project that timed one identical payload
+repeatedly and measured prompt caching instead of work: an isolated measurement of a
+thing whose whole function is interaction.
+
+**Raising `FINISH_DOTS` from 60 to 100 did nothing** - usage went 1.8% to 1.7% of
+decisions - so the goal's scarcity was never about availability.
+
+#### Four runs of the same ten seeds
+
+| | baseline | eight changes | four fixes | escape + finish |
+|---|---|---|---|---|
+| mean | 3,952 | 4,071 | **4,277** | 3,354 |
+| median | 3,830 | 3,165 | **4,345** | 3,270 |
+| stdev | 1,486 | 2,406 | 1,718 | **623** |
+| games reaching level 2 | 0/10 | 3/10 | **3/10** | **0/10** |
+| best score | 6,130 | 9,700 | 6,790 | 4,530 |
+| dots eaten, all games | - | - | **2,311** | 1,994 |
+| `achieved` replans | 7 | 38 | **116** | 25 |
+
+A clear regression: mean down 923, median down 1,075, **the level clears gone**, and
+14% fewer dots eaten across 14% fewer surviving frames. The striking number is the
+variance collapsing to **623** - the agent became very consistent and distinctly
+worse, which is the signature of a systematic block rather than bad luck.
+
+Escape is not the cause: it occupies the same share of frames as before and eats more
+there. The `finish_level` collapse is real but only 1.7% of decisions, too small to
+carry a 923-point drop on its own. **One ten-game run cannot attribute the rest**, and
+at the earlier stdev of 1,718 the standard error is ~540, so this is roughly 1.7
+standard errors - large, but not isolated to a cause.
+
+The next step is a correction rather than a new idea: restore the `finish_level` pull,
+since the reasoning that removed it was measured wrong, and bring `ESCAPE_CLEAR` down
+from 12 towards 9 so escape keeps its hysteresis without persisting through a quarter
+of a life.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the

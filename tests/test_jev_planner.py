@@ -27,6 +27,7 @@ from agentic_pac_man.agents.jev_planner import (
     COMMIT_GAP,
     COMMIT_WEIGHT,
     ESCAPE_CLEAR,
+    ESCAPE_TRIGGER,
     FINISH_DOTS,
     FORCED_RUN_LIMIT,
     HOLDING_GAP,
@@ -172,12 +173,41 @@ def test_hunting_is_offered_only_while_edible_and_not_flashing():
         make_view(ghosts=ghosts, frightened=True, flashing=True)))
 
 
-def test_escape_is_offered_only_when_a_killer_is_on_the_field():
+def test_escape_is_offered_only_when_a_killer_is_near_or_gaining():
+    """It used to be offered whenever *any* killer was on the playfield, which made
+    it a candidate with a ghost thirty steps away. With an achieve threshold barely
+    above HOLDING_GAP that churned: 254 decisions over ten games with a median hold
+    of zero frames - chosen, found already satisfied, replanned, chosen again."""
     a, _ = agent()
-    assert any(g.kind == "escape" for g in a.candidates(make_view()))
-    view = make_view()
-    object.__setattr__(view, "ghosts", ())
-    assert not any(g.kind == "escape" for g in a.candidates(view))
+    near = make_view(tile=(15, 24), ghosts=(("blinky", _tile_at_gap((15, 24), 4)),))
+    assert any(g.kind == "escape" for g in a.candidates(near))
+
+    far = make_view(tile=(15, 24), ghosts=(("blinky", _tile_at_gap((15, 24), 20)),))
+    assert not any(g.kind == "escape" for g in a.candidates(far)), \
+        "a ghost twenty steps away is not something to flee"
+
+    none = make_view(tile=(15, 24))
+    object.__setattr__(none, "ghosts", ())
+    assert not any(g.kind == "escape" for g in a.candidates(none))
+
+
+def test_the_escape_thresholds_have_real_hysteresis():
+    """Wanting to run and having got away must not nearly coincide, or the goal is
+    satisfied the moment it is chosen."""
+    assert ESCAPE_CLEAR > ESCAPE_TRIGGER
+    assert ESCAPE_CLEAR - ESCAPE_TRIGGER >= 4, "about a second of play apart"
+    assert ESCAPE_TRIGGER >= HOLDING_GAP, "anything worth fearing is worth fleeing"
+
+
+def test_a_goal_chosen_at_the_trigger_is_not_instantly_achieved():
+    """The churn, stated as a property: at the gap that makes escape worth choosing,
+    it must not already be complete."""
+    goal = Goal(kind="escape", name="escape", targets=ALL_DOTS, facts={})
+    at_trigger = make_view(
+        tile=(15, 24),
+        ghosts=(("blinky", _tile_at_gap((15, 24), ESCAPE_TRIGGER)),),
+    )
+    assert not goal.achieved(at_trigger)
 
 
 # -- the conditional prior, which is the model's real input ------------------
@@ -294,15 +324,14 @@ def test_a_stale_goal_forces_a_replan():
 
 
 def test_a_single_candidate_is_not_worth_asking_about():
-    # Over FINISH_DOTS, so `finish_level` is not also on offer - with 20 dots left
-    # there would legitimately be two plans to choose between.
-    keep = set(sorted(t for t in ALL_DOTS if region_of(t) == "bot-r")[:70])
-    assert len(keep) > FINISH_DOTS
-    view = make_view(dots=keep)
-    object.__setattr__(view, "ghosts", ())
-    object.__setattr__(view, "energizers", frozenset())
+    """Asserted against `_choose` directly rather than by building a board, because
+    with `FINISH_DOTS` at 100 a single candidate is no longer reachable: any board
+    with over 100 dots spans at least two quadrants - the fullest holds 72 - so there
+    are always at least two region goals, and under 100 the mop-up goal joins them."""
     a, client = agent()
-    a.decide(view)
+    only = Goal(kind="clear_region", name="clear_bot-left", targets=ALL_DOTS,
+                facts={"dots": 50})
+    assert a._choose(make_view(), [only]) is only
     assert client.asked == [], "one option needs no judgement"
 
 
@@ -1581,7 +1610,7 @@ def test_escape_is_achieved_when_nothing_is_left_to_escape_from():
 def test_escape_prefers_tunnel_stretches_that_still_have_dots():
     """It ate nothing by construction, for 215 decisions across ten games."""
     a, _ = agent()
-    view = make_view(ghosts=(("blinky", (18, 24)),))
+    view = make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),))
     goal = next(g for g in a.candidates(view) if g.kind == "escape")
     assert goal.targets <= view.dots or not (
         {t for t in maze.all_open_tiles() if t[1] == maze.TUNNEL_ROW} & view.dots)
@@ -1590,7 +1619,8 @@ def test_escape_prefers_tunnel_stretches_that_still_have_dots():
 
 def test_escape_falls_back_to_the_bare_tunnel_when_it_is_eaten():
     a, _ = agent()
-    view = make_view(dots=_few(10, "top-l"), ghosts=(("blinky", (18, 24)),))
+    view = make_view(tile=(15, 24), dots=_few(10, "top-l"),
+                     ghosts=(("blinky", (18, 24)),))
     goal = next(g for g in a.candidates(view) if g.kind == "escape")
     assert goal.targets, "escape must always have somewhere to go"
 
@@ -1793,45 +1823,57 @@ def test_the_commitment_charge_needs_a_ghost_within_range():
 # -- 4. finish_level needs a gradient too ----------------------------------
 
 
-def test_finish_level_pulls_towards_the_fullest_quadrant():
-    """It had the exact flat-gradient fault `clear_region` had: targets spanning the
-    board mean distance-to-nearest is ~0 everywhere. Measured at 0.26 dots per
-    decision, four times worse than any other goal - it found the board, not the
-    dots."""
-    a, _ = agent()
-    scattered = set(sorted(t for t in ALL_DOTS if region_of(t) == "top-l")[:18])
-    scattered |= set(sorted(t for t in ALL_DOTS if region_of(t) == "bot-r")[:4])
-    core = a.dense_core(frozenset(scattered))
-    assert region_of(core) == "top-l", "pulled towards the sparse quadrant"
 
 
-def test_the_dense_core_is_a_real_remaining_dot():
-    a, _ = agent()
-    dots = frozenset(_few(30))
-    assert a.dense_core(dots) in dots
 
 
-def test_an_empty_board_has_no_dense_core():
-    assert agent()[0].dense_core(frozenset()) is None
 
 
-def test_the_dense_core_differs_from_the_plain_centroid_when_it_matters():
-    """`region_core` of a board-wide set lands near the middle of the maze, by the
-    ghost house, in no particular cluster."""
-    a, _ = agent()
-    lopsided = set(sorted(t for t in ALL_DOTS if region_of(t) == "top-l")[:30])
-    lopsided |= set(sorted(t for t in ALL_DOTS if region_of(t) == "bot-r")[:2])
-    dots = frozenset(lopsided)
-    assert region_of(a.dense_core(dots)) == "top-l"
+# -- finish_level: what the measurement actually said ------------------------
+#
+# Three hypotheses about its routing were tested offline against a greedy
+# nearest-dot tour, on random and clustered remnants of 12, 30 and 60 dots. All
+# three changed nothing: a centre-of-mass pull at any weight from 0.15 to 2.0
+# (above 1.0 it is actively worse), committing to the local clump, and a two-step
+# tour lookahead. The reason there was nothing to win: allowed to reverse, the
+# router matches the greedy tour to within 0-6%. The entire 34-70% overhead is the
+# no-reversal rule, which belongs to the game.
 
 
-def test_finish_level_routes_with_a_gradient():
+def test_finish_level_has_no_pull_and_that_is_deliberate():
+    """A pull here was measured as a no-op that cost a breadth-first search per
+    decision. If someone adds one back, it needs new measurements, not intuition."""
     view = make_view(dots=_few(24), ghosts=(), heading=Direction.NONE)
     a, _ = agent()
     goal = next(g for g in a.candidates(view) if g.kind == "finish_level")
-    core = a.dense_core(goal.targets)
-    pull = pathing.distance_field({core})
+    targets = frozenset(goal.targets & view.dots)
+    field = pathing.distance_field(targets)
     chosen = a._route(view, view.legal_moves, goal).direction
-    towards = {m: pathing.distance_to_nearest(pull, maze.step(view.tile, m))
-               for m in view.legal_moves}
-    assert towards[chosen] == min(towards.values())
+    costs = {m: pathing.distance_to_nearest(field, maze.step(view.tile, m))
+             for m in view.legal_moves}
+    assert costs[chosen] == min(costs.values()), "nearest dot, nothing else"
+
+
+def test_finish_level_still_clears_a_scattered_remnant():
+    """The property that matters, and the one the offline harness confirmed on every
+    board it was given: it does not get lost, it is only slow."""
+    a, _ = agent()
+    dots = set(sorted(ALL_DOTS)[::17][:14])
+    tile, heading, steps = (15, 24), Direction.NONE, 0
+    while dots and steps < 2000:
+        view = make_view(tile=tile, dots=dots, ghosts=(), heading=heading)
+        goal = next(g for g in a.candidates(view) if g.kind == "finish_level")
+        out = a._route(view, view.legal_moves, goal)
+        nxt = maze.step(tile, out.direction)
+        assert nxt is not None
+        tile, heading = nxt, out.direction
+        dots.discard(tile)
+        steps += 1
+    assert not dots, f"{len(dots)} dots never found in {steps} steps"
+
+
+def test_the_mop_up_threshold_covers_when_deaths_actually_happen():
+    """Measured over ten games: the median death is with 61 dots left, quartiles 38
+    and 119. At 60 the goal only existed from the median downward, so half the
+    endgame ran without it."""
+    assert FINISH_DOTS >= 100

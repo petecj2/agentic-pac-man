@@ -225,7 +225,12 @@ FORCED_RUN_LIMIT = 32
 #: is just `dot-seeker` and would dissolve the regional structure that made the
 #: planner work. It is also offered whenever no region qualifies, which is the hole
 #: that let Pac-Man patrol a quadrant he had already cleared.
-FINISH_DOTS = 60
+#:
+#: Raised from 60 after measuring when deaths actually happen: the median death is
+#: with **61 dots left** and the quartiles are 38 and 119, so a threshold of 60 made
+#: the mop-up goal available only at the median - half of the endgame ran without it
+#: existing at all.
+FINISH_DOTS = 100
 
 #: A killer that is closing gets its danger multiplied by this.
 #:
@@ -266,13 +271,22 @@ COMMIT_FREE = 2
 #: not for ghosts.
 COMMIT_WEIGHT = 3.0
 
-#: `escape` is achieved once the nearest killer is at least this far off.
+#: The gap at which running away becomes an option at all.
 #:
-#: It used to be achievable only by timing out, and it eats nothing by construction
-#: - its targets are the tunnel row. Over ten games it took 215 decisions (14.8%),
-#: killed Pac-Man five times, and **two games ended in sustained escape** with 31
-#: and 41 dots still on the board. Breaking contact is a means, not a destination.
-ESCAPE_CLEAR = 8
+#: `escape` used to be offered whenever *any* killer was on the playfield, which
+#: made it a candidate with a ghost thirty steps away. Combined with an achieve
+#: threshold of 8 - barely above `HOLDING_GAP` - it churned: 254 decisions over ten
+#: games with a **median hold of zero frames**, chosen and then found already
+#: satisfied on the very next decision, replanned, chosen again. It was also the
+#: least productive goal with any volume, at 0.48 dots per decision.
+ESCAPE_TRIGGER = 6
+
+#: ...and the gap at which Pac-Man counts as having got away.
+#:
+#: Deliberately well above :data:`ESCAPE_TRIGGER`. The two thresholds need
+#: hysteresis or wanting to run and having escaped nearly coincide, which is exactly
+#: what produced the churn. Six steps of separation is about a second of play.
+ESCAPE_CLEAR = 12
 
 
 def _percent_of(part: int, whole: int) -> str:
@@ -611,7 +625,11 @@ class JevPlannerAgent:
                        "flashing": bool(view.frightened_flashing)},
             ))
 
-        if killers:
+        # Only when something is actually near or gaining. Offering it whenever any
+        # killer existed anywhere is what let it churn.
+        if killers and (
+            threatening or (0 <= nearest_killer <= ESCAPE_TRIGGER)
+        ):
             # The tunnel row, which ghosts traverse slowly - but preferring the
             # stretches of it that still have dots, so breaking contact is not
             # automatically a pause in scoring.
@@ -1079,23 +1097,6 @@ class JevPlannerAgent:
                 if g.tile is not None and not g.on_playfield]
 
     @staticmethod
-    def dense_core(targets: frozenset[Tile]) -> Tile | None:
-        """The centre of the busiest quadrant of what is left.
-
-        `region_core` alone is wrong for a board-wide target set: the centroid of
-        dots scattered round the edges lands in the middle of the maze, near the
-        ghost house, and the nearest dot to it is in no particular cluster. Picking
-        the fullest quadrant first makes the pull point at food.
-        """
-        if not targets:
-            return None
-        by_region: dict[str, set[Tile]] = {}
-        for tile in targets:
-            by_region.setdefault(region_of(tile), set()).add(tile)
-        fullest = max(sorted(by_region), key=lambda r: len(by_region[r]))
-        return JevPlannerAgent.region_core(frozenset(by_region[fullest]))
-
-    @staticmethod
     def region_core(targets: frozenset[Tile]) -> Tile | None:
         """The remaining target nearest the centre of mass of all of them.
 
@@ -1169,16 +1170,16 @@ class JevPlannerAgent:
 
         # Only `clear_region` needs the pull. The other three goals have a handful
         # of targets, or one, so distance-to-nearest already varies by direction.
-        if goal.kind == "clear_region":
-            core = self.region_core(targets)
-        elif goal.kind == "finish_level":
-            # Without this it had the exact flat-gradient fault `clear_region` had:
-            # its targets span the board, so distance-to-nearest is ~0 everywhere.
-            # Measured at 0.26 dots per decision, four times worse than any other
-            # goal - it found the board and not the dots.
-            core = self.dense_core(targets)
-        else:
-            core = None
+        # No pull for `finish_level`, and that is a measurement rather than an
+        # oversight. Three hypotheses about its routing were tested offline against
+        # a greedy nearest-dot tour on random and clustered remnants, and all three
+        # changed nothing: a centre-of-mass pull (at any weight from 0.15 to 2.0 -
+        # above 1.0 it is actively worse), committing to the local clump of dots, and
+        # a two-step tour lookahead. The reason is that there is nothing left to win:
+        # **allowed to reverse, the router matches the greedy tour to within 0-6%.**
+        # The whole 34-70% overhead is the no-reversal rule, which is the game's, not
+        # the agent's. A pull here only cost a breadth-first search per decision.
+        core = self.region_core(targets) if goal.kind == "clear_region" else None
         pull = pathing.distance_field({core}, toll) if core is not None else {}
 
         scored: list[tuple[float, Direction]] = []
