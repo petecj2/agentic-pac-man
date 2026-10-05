@@ -330,12 +330,17 @@ that does not instrument the harness as carefully as the model is measuring thei
 | paid LLM, stateless | Haiku 4.5 | 1 | 2,000 | 2,000 | 0 |
 | typed-decision, stateless | one broad question | 1 | 1,420 | 1,420 | 0 |
 | typed-decision, decomposed | per-direction scores | 1 | 760-950 | 950 | 0 |
-| two-loop, **model** chooses goals | goal model + code executor | 100 | 4,029 | 8,140 | 16% |
+| two-loop, **model** chooses goals | goal model + code executor | 100 | 4,499 | 9,480 | 27% |
 | two-loop, **code** chooses goals | hand-written ranking + same executor | 100 | **5,100** | **15,640** | **51%** |
 
 The last two rows are the same agent, differing by one function: who picks the goal.
-They were run on identical seeds, 100 games each, and the 95% bootstrap interval on the
-difference is **+1,071 [+418, +1,725] in favour of the code.**
+Identical seeds, 100 games each, and the paired 95% bootstrap interval on the difference
+is **+601 [-54, +1,264] in favour of the code** - ahead, but not resolved at this sample
+size. An earlier version of this table had the model arm at 4,029 and the gap at
+**+1,071 [+448, +1,702], distinguishable**; those hundred games had been played on a
+prompt missing 1,754 tokens of context the comparison later gave to a second model, and
+restoring it was worth +470. The level-clearing gap, 51% against 27%, is the part that
+does not depend on sample size.
 
 ### The Control Beat the Model
 
@@ -375,24 +380,51 @@ That is the cleanest single statement of what the planning architecture bought, 
 bonus life cannot be accumulated by playing one life well. It requires surviving a board,
 and then another.
 
-**The model choosing the plans is worth less than nothing.** Replace the goal model with
-a hand-written ranking over the *same* goals, the *same* measured facts and the *same*
-executor, and the score goes **up** by 1,071 points, with a 95% bootstrap interval of
-[+418, +1,725]. That is one function's difference between the two agents. The model's
-contribution to goal selection is negative and the margin is resolved, not marginal.
+**The model choosing the plans cannot be shown to help, and may cost.** Replace the goal
+model with a hand-written ranking over the *same* goals, the *same* measured facts and
+the *same* executor - one function's difference - and the score goes up by **601 points,
+95% interval [-54, +1,264]**. The code is ahead, but the interval includes zero, and
+separating it would need about 220 games an arm.
 
-**The LLM planner is not distinguishable from the heuristic it borrows from.** Against
-`ghost-aware` it is +272 [-155, +701] - inside the noise. So the LLM version earns its
-doubling over reactive LLM agents and then stops, exactly level with forty lines of
-hand-written logic.
+That number has a history worth telling, because the first version of it was wrong. The
+comparison initially read **+1,071 [+448, +1,702], distinguishable** - and was written up
+as the model's contribution being negative. Then building a second goal model required
+about 1,754 extra tokens of context to clear a caching threshold - a scoring table,
+seven worked goal choices, a weighing order - and the first model's hundred games had
+been played **without any of it.** Moving that content into the shared prompt and
+re-running those hundred games was worth **+470 [+43, +895]**, which took the gap from
+resolved to not resolved. *The two arms had not been shown the same thing, and the
+conclusion turned on that rather than on the models.*
 
-And the model said so. Jev reported a mean confidence of **0.454** across those 100
-games, below the 0.6 floor its own documentation gives for acting automatically rather
-than deferring to a fallback. That gate was deliberately *counted rather than
-implemented*, on the grounds that handing the hard decisions to a hand-written fallback
-would make the score impossible to attribute. The 300-game result says the fallback was
-simply better the whole time. **The confidence signal was accurate and we logged it
-instead of believing it.**
+**But the model planner does clearly beat the heuristic**, by **+743 [+314, +1,179]** -
+where on the thinner prompt it had been indistinguishable from it. So planning with a
+model is worth something real over forty lines of hand-written logic. It is the *code*
+planner it cannot clearly beat.
+
+**What survives unambiguously is the gap in finishing boards.** The code planner clears
+level 1 in **51 of 100 games** against the model planner's 27 and the heuristic's 8, and
+reaches level 3 six times where neither other arm reached it once. That is categorical
+rather than a difference of means, and it is the clearest statement in the comparison.
+
+The enriched prompt also showed *how* a model's goal choice improves, which is more
+interesting than that it did: energizer goals rose **46%**, hunting **26%**, and the
+board-clearing goal **127%**. The scoring table and the worked examples taught it to use
+frightened windows and to mop up the last dots - exactly where the points were. Latency
+did not move at all.
+
+And the model's own confidence was oddly honest about this. It reported a mean of
+**0.454** across those games - below the 0.6 floor its own documentation gives for acting
+automatically rather than deferring to a fallback - and the fallback did indeed score
+higher. That gate was deliberately *counted rather than implemented*, so that the score
+would stay attributable to one agent. Enriching the prompt moved the mean confidence
+barely at all, to 0.476, while moving the score by 470 points: **the model got better
+without feeling better**, which is a poor advertisement for self-reported confidence as a
+routing signal even when its level happens to point the right way.
+
+A smaller trap in the same place. On a single hand-made opening board, the enriched
+prompt took confidence from 0.72 to 0.95, which looked like a strong effect and turned
+out to describe nothing - the in-game mean moved by 0.02. One state is not a
+measurement, which this project has now had to learn at least three times.
 
 The one correction this run forces on the section above: **`ghost-aware` does clear
 levels** - 8 times in 100 - which an earlier draft of this paper denied. That claim came

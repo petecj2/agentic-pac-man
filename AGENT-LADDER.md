@@ -2122,6 +2122,57 @@ the true ~1,071 gap was invisible. **Four consecutive ten-game runs supported a
 conclusion that 100 games reverses**, which is the most useful methodological result in
 this document.
 
+#### Correction: the prompt asymmetry was worth 470 points, and it flips the verdict
+
+Building `haiku-planner` required ~1,754 tokens of extra context - a scoring and timing
+table, seven worked goal choices, and a weighing order - purely to clear Anthropic's
+cache-prefix floor. `jev-planner`'s 100 games had been played **without any of it.**
+That content moved into the shared question document and Jev's 100 games were re-run on
+identical seeds.
+
+Paired bootstrap on the same 100 seeds, which is the right test here because the seed
+fixes the ghosts:
+
+| comparison | difference | verdict |
+|---|---|---|
+| jev thin prompt -> jev enriched | **+470 [+43, +895]** | **distinguishable** |
+| code-planner - jev **thin** (as reported) | +1,071 [+448, +1,702] | distinguishable |
+| code-planner - jev **enriched** | **+601 [-54, +1,264]** | **NOT distinguishable** |
+| jev enriched - ghost-aware | **+743 [+314, +1,179]** | **distinguishable** |
+
+| arm | mean | median | sd | best | level 2+ | level 3+ | dots | cost |
+|---|---|---|---|---|---|---|---|---|
+| `code-planner` | **5,100** | 4,825 | 2,905 | **15,640** | **51/100** | **6** | **298** | $0 |
+| `jev-planner` enriched | 4,499 | 4,265 | 1,670 | 9,480 | 27/100 | 0 | 237 | $0.73 |
+| `jev-planner` thin | 4,029 | 3,945 | 1,680 | 8,140 | 16/100 | 0 | 214 | $0.49 |
+| `ghost-aware` | 3,757 | 3,515 | 1,397 | 9,910 | 8/100 | 0 | 194 | $0 |
+
+**The claim that the model's contribution is negative is withdrawn.** It was published
+one commit after the 300-game run and it was wrong, for a reason that was knowable: the
+two arms had not been shown the same thing. The gap is still positive at +601, but the
+interval includes zero, and at this spread separating it would need ~220 games an arm.
+
+Two findings survive the correction and one is new:
+
+- **`code-planner` still categorically dominates at finishing boards**: 51 level clears
+  against 27 and 8, and six games reaching level 3 where neither other arm reached it
+  once. That is not a noisy measurement and it is the clearest thing in the comparison.
+- **The LLM planner now clearly beats the best heuristic**, +743 [+314, +1,179], where
+  on the thin prompt it was not distinguishable from it. Planning with a model is worth
+  something over `ghost-aware` after all; it is the *code* planner it cannot clearly
+  beat.
+- **The mechanism is legible.** The enriched prompt changed which plans Jev picks:
+  energizer goals **+46%** (368 to 536), hunt **+26%** (328 to 412), `finish_level`
+  **+127%** (22 to 50), with region and escape goals slightly down. The scoring table
+  and the worked examples taught it to use frightened windows and to mop up, which is
+  exactly where the points were. Latency was unaffected - `plan_lag` p50 20 to 21
+  frames, plans per game 28 to 30.
+
+**And in-game confidence barely moved: 0.454 to 0.476.** On the opening board the
+enriched prompt took Jev from 0.72-0.75 to 0.94-0.95, which looked like a strong signal
+and was not representative of anything - a reminder that one hand-made state is not a
+measurement, which this project has now learned at least three times.
+
 #### `haiku-planner`: a second model in the Goal Loop
 
 The 300-game result cannot separate two explanations: **Jev specifically** chose badly,
