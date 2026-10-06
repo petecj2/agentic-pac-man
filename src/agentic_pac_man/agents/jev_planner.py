@@ -474,6 +474,8 @@ class JevPlannerAgent:
         self._history: dict[str, collections.deque] = {}
         #: Frame the current frightened window opened, or None.
         self._window_opened: int | None = None
+        #: What `_route` saw on the most recent decision. See :meth:`note`.
+        self._last_route: dict = {}
         #: Decisions where at least one killer was near or closing. Zero would mean
         #: the tracker never fired and the danger term is dead weight.
         self.threatening_seen = 0
@@ -1033,6 +1035,12 @@ class JevPlannerAgent:
                 for name, gap in sorted(self._gaps.items())
             ],
             "window_age_frames": self._window_opened,
+            # What the router actually saw this decision, as opposed to the frozen
+            # facts above. `nearest` is the live breadth-first distance from
+            # Pac-Man's tile to the closest remaining target *through the cost field
+            # the router used*, so a life that eats nothing can be diagnosed from the
+            # record rather than guessed at.
+            "route": self._last_route,
         }
 
     def stats(self) -> dict:
@@ -1165,7 +1173,14 @@ class JevPlannerAgent:
             if saving:
                 toll = {tile: ENERGIZER_TOLL for tile in saving}
 
-        field = pathing.distance_field(targets, toll)
+        # Directed, because Pac-Man cannot reverse. The undirected field reports
+        # distances he is unable to achieve: a dot one tile *behind* him reads as one
+        # step away, draws the router towards it, and no legal move reaches it. In
+        # live play that cost whole lives - `nearest` hit 1 three times in a single
+        # life while the remaining-target count moved 17 to 16, Pac-Man orbiting the
+        # same circuit a tile away from the same dots. Measured at that exact tile,
+        # the undirected distance is 1 and the real cost is 21.
+        field = pathing.directed_field(targets, toll)
 
         # Only `clear_region` needs the pull. The other three goals have a handful
         # of targets, or one, so distance-to-nearest already varies by direction.
@@ -1179,14 +1194,16 @@ class JevPlannerAgent:
             core = self.dense_core(targets)
         else:
             core = None
-        pull = pathing.distance_field({core}, toll) if core is not None else {}
+        pull = pathing.directed_field({core}, toll) if core is not None else {}
 
         scored: list[tuple[float, Direction]] = []
         for move in moves:
             destination = maze.step(view.tile, move)
             if destination is None:
                 continue
-            cost: float = pathing.distance_to_nearest(field, destination)
+            # The state this move produces is (destination, move): arriving there
+            # having moved `move`, from which `move.opposite` is then barred.
+            cost: float = pathing.directed_cost(field, destination, move)
             if cost == pathing.UNREACHABLE:
                 continue
             if toll:
@@ -1198,7 +1215,7 @@ class JevPlannerAgent:
                 if any(tile in toll for tile in crossed):
                     cost += ENERGIZER_TOLL
             if pull:
-                towards = pathing.distance_to_nearest(pull, destination)
+                towards = pathing.directed_cost(pull, destination, move)
                 if towards != pathing.UNREACHABLE:
                     cost += REGION_PULL * towards
             if threat:
@@ -1236,6 +1253,24 @@ class JevPlannerAgent:
             scored.append((cost, move))
 
         if not scored:
+            self._last_route = {"targets": len(targets), "live_targets": 0,
+                                "nearest": None, "cost": None, "stranded": True}
             return Instruction.of(moves[0])
         best = min(cost for cost, _ in scored)
-        return Instruction.of(next(m for c, m in scored if c == best))
+        chosen = next(m for c, m in scored if c == best)
+        # Live routing diagnostics for the decision record. The facts on a `Goal` are
+        # frozen when the plan is made, so a record showing `distance: 4` for twenty
+        # decisions is a snapshot repeated, not a measurement - which is exactly how
+        # two wrong diagnoses of a scoreless life were reached. These are measured
+        # now, at no extra cost, because `_route` has already computed them.
+        self._last_route = {
+            "live_targets": len(targets),
+            # Directed, so this is a distance Pac-Man can actually travel. The
+            # undirected version read 1 while the dot was unreachable behind him.
+            "nearest": pathing.directed_cost(field, view.tile, view.heading),
+            "cost": round(best, 1),
+            "chosen": chosen.value,
+            "tolled": bool(toll),
+            "options": {m.value: round(c, 1) for c, m in scored},
+        }
+        return Instruction.of(chosen)

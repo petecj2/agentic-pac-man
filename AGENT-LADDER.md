@@ -2466,6 +2466,188 @@ The remaining miss was left alone on purpose. Tuning a prompt against six hand-m
 states is the same error as drawing conclusions from five games (§3), and this project
 has already been wrong twice that way. It is a question for the eval.
 
+### 9.8.1 The undirected-distance bug, and what it invalidates
+
+Watching `jev-planner` play solo turned up a whole life scoring **zero across 23
+decisions** while holding one goal. Two diagnoses from the records were wrong, and both
+failed for the same reason, which is worth recording before the right one:
+
+1. *"It is holding an already-cleared region."* The region had **11 dots**.
+2. *"The energizer toll is stranding the last dots."* Tolled and untolled costs were
+   **identical** in a reconstruction.
+
+Both came from reading `distance: 4` and `dots: 11` as constant across twenty decisions
+and inferring paralysis. But **the `facts` on a `Goal` are frozen when the plan is
+made** - that is one snapshot repeated, not a measurement. The records could not answer
+the question, so `note()` gained live routing diagnostics (`route.nearest`,
+`route.cost`, `route.options`, `route.live_targets`) taken from what `_route` had already
+computed, at no extra cost.
+
+**The next game reproduced it with evidence.** Across one life, `nearest` read
+`10 → 7 → 4 → 1 → 4 → 4 → 1 → 3 → 6 → 1` while `live_targets` moved only **17 to 16**.
+A target one step away that is never eaten means it is *behind* Pac-Man, and he cannot
+reverse: at raw (24,27) arriving LEFT, the barred reversal is (23,27). Every lap of the
+circuit, the same dots sat one tile behind at the same points.
+
+**The cause is that every distance field in this project was computed on the undirected
+maze.** This was named in §9.8 when `forced_run` was fixed - "the no-reversal rule makes
+the maze effectively a directed graph, while every distance field here is computed on the
+undirected one" - and then only the one symptom was patched. The router was minimising a
+distance Pac-Man could not travel.
+
+`pathing.directed_field` searches over **(tile, arrival heading)** states, from which
+every direction except `heading.opposite` is legal. 294 tiles times four headings is
+~1,176 states, so it costs nothing that matters. Measured at the exact failing tile:
+
+| | undirected | directed |
+|---|---|---|
+| dot one tile **behind** | 1 | **21** |
+| dot one tile **ahead** | 1 | 1 |
+
+`_route` and the region pull now use it. **The threat field stays undirected on purpose**
+- danger asks how close a killer *is*, and assuming ghosts cannot reverse would make them
+look further away than is safe for a penalty.
+
+#### What it fixed, and what it invalidates
+
+Three solo `jev-planner` games before and after, nine lives each:
+
+| | before | after |
+|---|---|---|
+| | 1,760 / **20** / **50** | 850 / 1,250 / 350 |
+| | 5,830 / **600** / **80** | 1,020 / 740 / **3,060** |
+| | 2,180 / 1,820 / 360 | 730 / 2,980 / **3,380** |
+
+**No scoreless or near-scoreless life in nine**, where before the first death was
+followed by collapse - and in two of three games the *last* life is now the best. Dots
+per game 183 / 336 / 313 against 107-215 across the earlier solo games. `code-planner` is
+unaffected in level (2,310 / 4,970 / 6,010, two clears, 197-330 dots).
+
+Three games is a functional check and not a score. But the change is to **shared
+routing**, so it touches all three planners, and **every number in the 500-game canonical
+table predates it.** Those results stand as a record of what the agents did then; they no
+longer describe the current code. Re-running is the honest next step, and it should
+happen before any memory work rather than after, so the third loop is measured against a
+router that works.
+
+### 9.9 Memory as the third loop
+
+**Superseded: §9.3 and §9.4 below describe LangGraph memory bolted onto
+`llm-stateless`, a message-based agent on a branch that the planner replaced. They are
+kept as a record of the plan, not as the plan.** Checkpointers are the wrong tool here
+and the reason is worth stating once: a checkpointer persists a *message list* and
+replays it. The planner has no message list - its state is a `Goal`, and every fact is
+recomputed exactly each decision, so there is nothing it forgot. Replaying history would
+make the prompt grow, which raises latency and cost. A checkpointer adds context; it does
+not cache answers.
+
+#### What memory has to supply, or it buys nothing
+
+Over 500 matched games, `code-planner` decides a goal in **1.9 microseconds** and is not
+beaten by either model. So goal selection on this board is very nearly arithmetic, and
+**memory that merely re-derives available facts is worthless by construction.** Three
+things qualify as genuinely outside the arithmetic's reach:
+
+1. **Priors conditioned on its own policy.** `ghosts_if_committed` and the 199 attributed
+   deaths were measured under `ghost-aware`. §9.8 records three failed attempts to state
+   that conditional honestly, ending in selection bias that **cannot be removed from that
+   dataset** - it was gathered by a policy that avoided danger. An agent recording its own
+   games answers a different and causally correct question: *when **I** commit to the
+   top-left in the early phase, what actually happens?*
+2. **Outcome attribution across games.** `note()` already writes the active goal, its
+   facts and every ghost gap into each decision record. That is the raw material for
+   `P(death | goal, phase, threatening count)` - a learned value over the fact space the
+   agent already has, and exactly what `SHARE_WEIGHT`, `OCCUPANCY_PENALTY` and
+   `ENERGIZER_URGENCY` are currently guessing at by hand.
+3. **Level-specific knowledge.** `code-planner` reaches level 2 in 51% of games and level
+   3 in 6%. Ghosts speed up and frightened windows shrink with the level, and every
+   constant in this agent was tuned implicitly on level 1.
+
+#### Three timescales
+
+The dual loop generalises rather than gets replaced:
+
+| loop | period | job | tolerates |
+|---|---|---|---|
+| **Tactical** | 16 ms | route to the current goal, exactly | nothing - a stale direction is wrong |
+| **Goal** | ~3 s | choose what to aim for | ~20-60 frames of staleness |
+| **Prior** | per game, across games | learn what tends to work *under this policy* | minutes; it is a between-games aggregation |
+
+Each layer is slower and coarser than the one below it, and each tolerates more staleness
+for that reason. That is why the third loop can be a MongoDB aggregation refreshed between
+games and never appear in the hot path.
+
+#### Structured queries, not semantic search
+
+The state is about ten exact numeric fields. Embedding it and ranking by cosine
+similarity would be **strictly worse** than an indexed query on the numbers: it discards
+the boundaries that matter - a ghost gap of 4 against 6 is the difference between living
+and dying, and no embedding preserves that - and it adds an embedding round trip to a
+system whose entire problem is latency. Lexical search has no role; none of this is text.
+
+Three collections, on plain MongoDB Community:
+
+| collection | shape | why |
+|---|---|---|
+| `decisions` | one small doc per decision: goal, kind, facts, ghost gaps, outcome, life, level, phase | ~200 per game, queried independently. **Referenced, not embedded** - as an array on the game doc it would be unbounded |
+| `games` | one doc per game: result plus `agent_stats` | bounded, and what the aggregations join on |
+| `priors` | the derived aggregates | the aggregation is expensive and read every decision, so it is precomputed and never runs in the hot path |
+
+Compound index on `(agent, level, phase, region)` for the prior lookups, and
+`(agent, goal, outcome.died)` for attribution.
+
+#### The plan memo
+
+A separate idea from the priors, aimed at a different measured deficit.
+
+`haiku-planner`'s only non-judgement handicap was **16 plans a game against
+`jev-planner`'s 30**: one request is in flight at a time, so a ~1.2 s call means triggers
+fire and get skipped. A memo keyed by a *coarsened* situation - phase, frightened mode,
+threatening-ghost count, per-quadrant dot counts bucketed - returns the plan chosen last
+time that situation came up, in microseconds, and skips the call.
+
+**The dual-loop finding predicts this works.** If "clear the bottom-left" is still true
+twelve frames later, it is almost certainly still true across a *family* of similar
+boards. The same property that made staleness tolerable makes approximation tolerable,
+and the memo is just that property applied to a second axis.
+
+The design question is entirely the coarsening: too fine and it never hits, too coarse
+and it reuses a plan that no longer applies. **That is measurable offline against the 500
+games of decision records already on disk - no new games are needed to size the hit
+rate**, which makes it the cheapest thing in this section to evaluate.
+
+It also unblocks a question the 500 games could not answer. If a memo restores Haiku's
+plan frequency to ~30 and the score gap to Jev persists, the gap is judgement; if the gap
+closes, it was latency all along.
+
+#### Controls, and what this will cost to prove
+
+Everything in §9 says the control is the point, so:
+
+- **frozen priors against live self-measured priors**, same agent otherwise;
+- **memo against no memo**, measured on calls per game and hit rate as well as score.
+
+And a prediction worth recording before starting, because it follows from everything
+measured so far: **better facts have consistently favoured the arithmetic over the
+models.** Live priors will most likely make `code-planner` better rather than closing the
+model gap. Memory is a fact-supply mechanism, and this project's finding is that the
+facts were always the scarce thing.
+
+Pooled sd is 1,362, so resolving a 10% effect needs ~250 games an arm. Any memory change
+is either validated at that scale or judged on the categorical metrics - level clears,
+level 3, bonus lives - which separate these agents far more cleanly than the mean does.
+
+#### Order of work
+
+1. **Fix the stale-goal bug first.** `jev-planner` holds an already-cleared quadrant for
+   an entire life after the first death - 23 decisions, zero dots, twice in one observed
+   game. It is worth several hundred points and would contaminate any measurement built
+   on top of it.
+2. **Live self-measured priors** - the one thing prompting never fixed.
+3. **The plan memo** - the latency lever, and the only clean way to settle the Haiku
+   question.
+4. Checkpointers: skipped, for the reasons above.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:

@@ -160,3 +160,85 @@ def test_tolled_distances_are_still_exact_where_no_toll_applies():
     tolled = pathing.distance_field(targets, {(1, 4): 500})
     near = [t for t in maze.all_open_tiles() if plain.get(t, 99) < 5]
     assert all(tolled[t] == plain[t] for t in near)
+
+
+# -- directed fields: Pac-Man cannot reverse ---------------------------------
+#
+# The undirected field reports distances Pac-Man is unable to achieve, and that cost
+# whole lives. In live play `nearest` hit 1 three times in one life while the
+# remaining-target count moved 17 to 16: the dot was one tile *behind* him, no legal
+# move reached it, and he orbited the same circuit passing a tile away from the same
+# dots until he died.
+
+
+def test_a_target_behind_pacman_is_not_one_step_away():
+    """The bug, in one assertion. The undirected field says 1; the real cost is the
+    way round."""
+    from agentic_pac_man.game.maze import Direction
+    tile, heading = (24, 27), Direction.LEFT
+    dot = maze.step(tile, heading.opposite)
+    assert pathing.distance_to_nearest(pathing.distance_field({dot}), tile) == 1
+    directed = pathing.directed_cost(pathing.directed_field({dot}), tile, heading)
+    assert directed > 1, "a dot behind him must not read as adjacent"
+    assert directed == 21
+
+
+def test_a_target_straight_ahead_is_unchanged():
+    from agentic_pac_man.game.maze import Direction
+    tile, heading = (24, 27), Direction.LEFT
+    dot = maze.step(tile, heading)
+    assert pathing.distance_to_nearest(pathing.distance_field({dot}), tile) == 1
+    assert pathing.directed_cost(pathing.directed_field({dot}), tile, heading) == 1
+
+
+def test_standing_on_a_target_costs_nothing_whatever_the_heading():
+    from agentic_pac_man.game.maze import Direction
+    field = pathing.directed_field({(15, 24)})
+    for h in (Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT):
+        assert pathing.directed_cost(field, (15, 24), h) == 0
+
+
+def test_none_is_not_treated_as_a_heading():
+    """NONE is a member of the enum and is its own opposite, so including it would
+    create states from which nothing counts as a reversal."""
+    from agentic_pac_man.game.maze import Direction
+    field = pathing.directed_field({(15, 24)})
+    assert all(h is not Direction.NONE for (_t, h) in field)
+
+
+def test_the_state_space_is_tiles_times_four():
+    from agentic_pac_man.game.maze import Direction
+    field = pathing.directed_field({(15, 24)})
+    assert len(field) <= 4 * len(maze.all_open_tiles())
+    assert len(field) > 3 * len(maze.all_open_tiles()), "most states must be reachable"
+
+
+def test_a_directed_cost_is_never_cheaper_than_the_undirected_one():
+    """It is the same maze with fewer moves allowed, so every cost can only rise."""
+    from agentic_pac_man.game.maze import Direction
+    targets = {(15, 24), (1, 4)}
+    un, di = pathing.distance_field(targets), pathing.directed_field(targets)
+    for (tile, heading), cost in di.items():
+        assert cost >= un[tile], f"{tile} {heading} directed {cost} < undirected {un[tile]}"
+
+
+def test_an_unknown_state_is_unreachable():
+    from agentic_pac_man.game.maze import Direction
+    field = pathing.directed_field({(15, 24)})
+    assert pathing.directed_cost(field, None, Direction.UP) == pathing.UNREACHABLE
+    assert pathing.directed_cost(field, (0, 0), Direction.UP) == pathing.UNREACHABLE
+
+
+def test_tolls_apply_to_directed_fields_too():
+    from agentic_pac_man.game.maze import Direction
+    target, tile, heading = (26, 24), (15, 24), Direction.LEFT
+    plain = pathing.directed_cost(pathing.directed_field({target}), tile, heading)
+    ring = {t: 50 for t in maze.neighbours(target)}
+    tolled = pathing.directed_cost(
+        pathing.directed_field({target}, ring), tile, heading)
+    assert tolled == plain + 50
+
+
+def test_no_toll_matches_the_untolled_directed_field():
+    t = {(26, 24)}
+    assert pathing.directed_field(t) == pathing.directed_field(t, {})

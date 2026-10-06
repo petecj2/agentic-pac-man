@@ -1835,3 +1835,86 @@ def test_finish_level_routes_with_a_gradient():
     towards = {m: pathing.distance_to_nearest(pull, maze.step(view.tile, m))
                for m in view.legal_moves}
     assert towards[chosen] == min(towards.values())
+
+
+# -- live routing diagnostics ------------------------------------------------
+#
+# A whole life once scored zero across 23 decisions while holding one goal, and two
+# diagnoses from the records were wrong: first "it is holding an already-cleared
+# region" (the region had 11 dots), then "the energizer toll is stranding the last
+# dots" (tolled and untolled costs were identical). Both failed for the same reason -
+# the `facts` on a Goal are frozen when the plan is made, so a record showing
+# `distance: 4` for twenty decisions is one snapshot repeated, not a measurement.
+
+
+def test_the_note_carries_what_the_router_actually_saw():
+    a, _ = agent(choice="clear_bot-left")
+    view = make_view(ghosts=(), heading=Direction.NONE)
+    a.decide(view)
+    route = a.note()["route"]
+    assert route["live_targets"] > 0
+    assert route["nearest"] is not None
+    assert route["chosen"] in [m.value for m in view.legal_moves]
+    assert set(route["options"]) == {m.value for m in view.legal_moves}
+    json.dumps(route)
+
+
+def test_the_live_distance_differs_from_the_frozen_fact():
+    """The whole point: the fact is a snapshot, the route measurement is current."""
+    a, _ = agent(choice="clear_bot-left")
+    a.decide(make_view(tile=(15, 24), ghosts=(), heading=Direction.NONE))
+    frozen = a.goal.facts["distance"]
+    # Move Pac-Man well away without replanning; the fact cannot follow him.
+    a.decide(make_view(tile=(6, 6), ghosts=(), heading=Direction.NONE, frame=1010))
+    assert a.goal.facts["distance"] == frozen, "facts must stay frozen"
+    assert a.note()["route"]["nearest"] != frozen, "the live measure must move"
+
+
+def test_a_stranded_goal_is_recorded_as_stranded():
+    """If every legal move is unreachable the record says so, instead of looking like
+    an ordinary decision that happened to eat nothing."""
+    a, _ = agent()
+    # `clear_region` cannot be stranded - it falls back to any remaining dot - so this
+    # uses a goal kind with no fallback and a target off the board.
+    goal = Goal(kind="hunt", name="hunt", targets=frozenset({(99, 99)}), facts={})
+    view = make_view(ghosts=(), heading=Direction.NONE)
+    a._route(view, view.legal_moves, goal)
+    assert a._last_route.get("stranded") is True
+    assert a._last_route["live_targets"] == 0
+
+
+def test_routing_will_not_chase_a_dot_behind_pacman():
+    """The orbiting bug. Routing used the undirected field, so a dot one tile behind
+    read as one step away, pulled the router towards it, and no legal move could take
+    it - so Pac-Man circled, passing a tile from the same dots for a whole life."""
+    tile, heading = (24, 27), Direction.LEFT
+    behind = maze.step(tile, heading.opposite)
+    a, _ = agent()
+    goal = Goal(kind="hunt", name="hunt", targets=frozenset({behind}), facts={})
+    view = make_view(tile=tile, heading=heading, ghosts=())
+    assert behind not in {maze.step(tile, m) for m in view.legal_moves}, \
+        "the fixture needs the target to be the barred reversal"
+    out = a._route(view, view.legal_moves, goal)
+    assert out.direction in view.legal_moves
+    # The recorded live distance must be the achievable one, not the illusory 1.
+    assert a._last_route["nearest"] > 1
+
+
+def test_the_recorded_nearest_is_a_distance_pacman_can_travel():
+    a, _ = agent(choice="clear_bot-left")
+    view = make_view(tile=(24, 27), heading=Direction.LEFT, ghosts=())
+    a.decide(view)
+    route = a.note()["route"]
+    targets = a.goal.targets & view.dots
+    undirected = pathing.distance_to_nearest(pathing.distance_field(targets), view.tile)
+    assert route["nearest"] >= undirected, "directed costs can only be higher"
+
+
+def test_the_threat_field_stays_undirected_on_purpose():
+    """Danger asks how close a killer *is*, and treating the ghosts as unable to
+    reverse would make them look further away than it is safe to assume. The
+    conservative reading is the right one for a penalty."""
+    import inspect
+    src = inspect.getsource(JevPlannerAgent._route)
+    assert "pathing.distance_field(killers)" in src
+    assert "directed_field(targets" in src
