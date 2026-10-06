@@ -1,0 +1,251 @@
+# Agentic Pac-Man — Memory
+
+Designs for giving the planner memory, and what each one could plausibly buy.
+
+> **Which document to read.** This one is the *proposal and the reasoning* for memory:
+> four designs, how each might help, what could go wrong, and how each would be proved.
+> For the agents as built read [AGENT-LADDER.md](AGENT-LADDER.md) (§9.9 carries the
+> short version of this); for the system beneath them, [ARCHITECTURE.md](ARCHITECTURE.md).
+> Nothing here is built yet.
+
+---
+
+## 1. The test any design has to pass
+
+Over 500 matched games, `code-planner` chooses a goal in **1.9 microseconds** and was not
+beaten by either model. Goal selection on this board is very nearly arithmetic.
+
+So the bar is not "does this add memory" but:
+
+> **Does it supply something the arithmetic cannot already compute from the current
+> frame?**
+
+A design that re-derives available facts buys nothing, however sophisticated. Three
+things pass that test, and every design below is an attempt at one of them.
+
+**(a) Priors conditioned on its own policy.** `ghosts_if_committed` and the 199
+attributed deaths were measured under `ghost-aware`. §9.8 records three failed attempts
+to state that conditional honestly, ending in selection bias that cannot be removed from
+that dataset — it was gathered by a policy that avoided danger, so the moments it spent
+in a region are disproportionately the moments that region was clear. An agent recording
+its own games answers a causally different question: *when **I** commit to the top-left
+in the early phase, what actually happens?*
+
+**(b) Outcome attribution across games.** `note()` already writes the active goal, its
+facts, every ghost gap, and now the live routing costs into each decision record. That is
+the raw material for `P(death | goal, phase, threatening)` — a learned value over the
+fact space the agent already has, and exactly what `SHARE_WEIGHT`, `OCCUPANCY_PENALTY`
+and `ENERGIZER_URGENCY` currently guess at by hand.
+
+**(c) Level-specific knowledge.** `code-planner` reaches level 2 in 51% of games and
+level 3 in 6%. Ghosts speed up and frightened windows shrink with the level, and every
+constant in the agent was tuned implicitly on level 1.
+
+---
+
+## 2. Memory is the third loop
+
+The dual loop generalises rather than gets replaced. Each layer is slower and coarser
+than the one below, and tolerates more staleness for exactly that reason:
+
+| loop | period | job | tolerates |
+|---|---|---|---|
+| **Tactical** | 16 ms | route to the current goal, exactly | nothing — a stale direction is wrong |
+| **Goal** | ~3 s | choose what to aim for | 20–60 frames |
+| **Prior** | per game, across games | learn what tends to work *under this policy* | minutes |
+
+This is why the third loop can be a MongoDB aggregation refreshed between games and never
+appear in the hot path. It is also the reason to be suspicious of anything that puts a
+query inside `decide()`: the Tactical Loop's budget is 16 ms and it currently uses 3.
+
+---
+
+## 3. What we are not doing, and why
+
+**Checkpointers.** A LangGraph `MongoDBSaver` persists a *message list* per thread and
+replays it. The planner has no message list — its state is a `Goal`, and every fact is
+recomputed exactly each decision, so there is nothing it forgot. Replaying history makes
+the prompt grow, raising latency and cost. A checkpointer adds context; it does not cache
+answers. (§9.3/§9.4 of the ladder describe checkpointers bolted onto `llm-stateless`, an
+agent shape the planner replaced. Kept as a record of the plan, not as the plan.)
+
+**Semantic search.** The state is about ten exact numeric fields. Embedding it and
+ranking by cosine similarity discards the boundaries that decide everything — a ghost gap
+of 4 against 6 is the difference between living and dying — and adds an embedding round
+trip to a system whose entire problem is latency. **Lexical search** has no role either;
+none of this is text. Indexed queries on numbers are not a lesser option here, they are
+the correct one.
+
+---
+
+## 4. Storage
+
+Plain MongoDB Community, three collections. Decisions are **referenced, not embedded** in
+the game document: there are ~200 per game, they are queried independently, and as an
+array they would grow without bound.
+
+| collection | one document per | key fields | notes |
+|---|---|---|---|
+| `games` | game | `agent`, `seed`, `level`, `score`, `deaths`, `extra_lives`, `agent_stats` | bounded; what aggregations join on |
+| `decisions` | decision | `game_id`, `life`, `frame`, `tile`, `heading`, `goal`, `kind`, `facts`, `ghosts[]`, `route`, `outcome` | small docs, high volume |
+| `priors` | aggregate cell | `agent`, `level`, `phase`, `region`, `occupancy`, `occupancy_committed`, `deaths`, `n` | precomputed; read every plan, so it must never run the aggregation in the hot path |
+
+Indexes: `(agent, level, phase, region)` for prior lookups; `(agent, goal, outcome.died)`
+for attribution; `(game_id, life, frame)` for replay.
+
+The decision records already exist on disk as JSONL for 500+ games — **ingest is a
+backfill script, not new instrumentation.** That is the cheapest part of all of this.
+
+---
+
+## 5. Design A — live self-measured priors
+
+**The one that addresses the unfixable thing.** Replace the two frozen facts on every
+`clear_region` goal with figures measured from this agent's own games.
+
+```
+after each game:  decisions + result  ->  mongo
+between games:    aggregate           ->  priors
+during a game:    candidates() reads  priors  (in-memory snapshot, loaded once)
+```
+
+`_occupancy_now` and `_occupancy_committed` keep their signatures and change their source.
+Nothing in the hot path changes: the snapshot is loaded at agent construction.
+
+**How it might help.** The occupancy prior is currently the single most influential fact
+in the agent — it is what made the model refuse the top half of the board for 1.7% of its
+decisions while that half held 46% of the dots, and adding `share_of_remaining_dots` as a
+counterweight was worth three level clears in ten games. A prior that is *correct for this
+policy* removes the need for that counterweight to fight a wrong number.
+
+**Two risks worth naming before building.**
+
+*Cold start.* A fresh agent has no history. Fall back to the frozen table below some `n`
+per cell, and record which source each fact came from so a result can be attributed.
+
+*The feedback loop.* Priors shape the policy, and the policy generates the priors. That can
+converge, but it can also lock in: avoid a region early, never gather data about it, keep
+avoiding it. This is the exploration problem and it is real — the frozen prior at least
+came from a *different* policy. Mitigations, in order of preference: keep a floor of
+exploration by sampling the less-visited region occasionally; weight recent games but never
+to zero; and **freeze the priors for the duration of any measured arm**, so an eval is not
+chasing a moving target.
+
+**How to prove it.** `jev-planner` and `code-planner`, frozen priors against live priors,
+on identical seeds. Watch the categorical metrics as well as the mean — if live priors work,
+the top-quadrant decision share should rise and level clears with it, which resolves far
+faster than 250 games.
+
+---
+
+## 6. Design B — the plan memo
+
+**The latency lever, and the only clean way to settle the Haiku question.**
+
+`haiku-planner`'s one non-judgement handicap was **16 plans a game against
+`jev-planner`'s 30**: one request is in flight at a time, so a ~1.2 s call means triggers
+fire and get skipped. A memo keyed by a *coarsened* situation returns the plan chosen last
+time that situation arose, in microseconds, and skips the call.
+
+```
+key = (level, phase, frightened_mode, threatening_count,
+       bucket(dots per quadrant), nearest_killer_bucket)
+value = {goal_name, n, mean_dots_per_frame_after, death_rate_after}
+```
+
+**Why it should work.** The dual-loop finding was that a goal chosen twelve frames ago is
+still true, because goals are coarse. The same property says a goal that was right for one
+board is probably right for a *family* of similar boards. The memo is that property applied
+to a second axis — situation space instead of time.
+
+**The whole design question is the coarsening.** Too fine and it never hits; too coarse and
+it reuses a plan that no longer applies. **This is measurable offline against the 500 games
+of decision records already on disk — no new games are needed to size the hit rate.** That
+makes it the cheapest thing in this document to evaluate, and it should be evaluated before
+a line of agent code is written.
+
+**How it might help, specifically.** If a memo restores Haiku's plan frequency to ~30 and
+the score gap to Jev persists, the gap is judgement. If the gap closes, it was latency all
+along, and the 500-game conclusion needs restating. Either outcome is worth having.
+
+**Risk.** A memo can lock in a bad plan and repeat it forever. Storing the *outcome* beside
+the plan (above) lets a cell be overridden when it has a poor record, which is Design C in
+miniature.
+
+---
+
+## 7. Design C — outcome-weighted selection
+
+**Store how plans turned out, not just which was chosen.** From `decisions` joined to
+`games`, for each (situation cell, goal): dots gained per frame afterwards, and death rate
+within N frames.
+
+Two uses, in increasing ambition:
+
+1. **Fit the hand-tuned constants.** `SHARE_WEIGHT`, `OCCUPANCY_PENALTY`,
+   `ENERGIZER_URGENCY`, `ESCAPE_RADIUS` and the rest are currently guesses. With outcome
+   data they can be fitted. This is the most likely-to-work idea in the document and the
+   least glamorous.
+2. **Select directly on the learned value**, with the model as a tie-breaker or gone
+   entirely. This is contextual-bandit territory, and the data is off-policy — generated by
+   the policy being improved — so any estimate is biased towards what the agent already
+   does. Worth attempting only after (1).
+
+**A prediction to record before starting.** Better facts have favoured the arithmetic over
+the models at every step of this project. **Design C most likely makes `code-planner`
+better rather than closing the model gap.** Memory is a fact-supply mechanism, and this
+project's finding is that the facts were always the scarce thing. If that prediction is
+wrong it will be the most interesting result here.
+
+---
+
+## 8. Design D — a learned danger map, keyed the way routing now is
+
+**The newest idea, and it fits the code better than it has any right to.**
+
+Twenty of thirty deaths over ten games ate **zero dots** in their final segment, with
+segments of 112–198 frames: Pac-Man was travelling a long way into trouble. The routing
+fix for the undirected-distance bug (§9.8.1) means every distance field is now keyed on
+**(tile, arrival heading)** — and that is exactly the right key for a learned danger map.
+
+```
+deaths_by_state: (level, tile, heading) -> count, exposures
+```
+
+A tile entered one way can be a trap and entered the other way be safe, and until the
+directed field existed there was no way to express that. Fold the learned rate into
+`_route` as an additive penalty beside the existing ghost-distance ramp.
+
+**How it might help.** It attacks the specific failure the measurements keep pointing at —
+dying in transit — and it needs no model at all. It also subsumes the frozen per-region
+`deaths` fact with something far finer: region-level counts cannot distinguish a corridor
+that kills you from the quadrant containing it.
+
+**Risk.** Overfitting to a handful of deaths, and the same policy-feedback problem as
+Design A: tiles you learn to avoid stop generating data. Needs a visit-count denominator
+(a *rate*, not a count) and a floor below which the prior is ignored.
+
+---
+
+## 9. Order of work, and what it costs to prove
+
+1. **Re-run the 500-game table.** Every number in it predates the directed-field routing
+   fix, so the baseline memory would be measured against no longer exists. ~$7, a couple of
+   hours. This is not optional: without it, any memory result is measured against a router
+   with a known bug.
+2. **Design B's offline sizing.** Free, no new games, and it either justifies the memo or
+   kills it.
+3. **Design A.** The one thing prompting never fixed.
+4. **Design D.** Cheap, model-free, and aimed at the failure mode that actually kills.
+5. **Design C(1).** Fitting the constants.
+6. Design C(2) only if C(1) pays.
+
+**What proof costs.** Pooled sd is 1,362, so resolving a 10% effect needs ~250 games an
+arm. Any memory change is either validated at that scale or judged on the categorical
+metrics — level clears, level 3, bonus lives, top-quadrant decision share — which separate
+these agents far more cleanly than the mean does and move on far fewer games.
+
+**And the control is the point, as it has been throughout.** Every design above is run
+against the same agent without it, on identical seeds. The 500 games exist because
+`code-planner` was built as a control and overturned a conclusion that four ten-game runs
+had supported; memory deserves the same discipline.

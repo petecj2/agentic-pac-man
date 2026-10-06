@@ -2532,6 +2532,9 @@ router that works.
 
 ### 9.9 Memory as the third loop
 
+**The full proposal is [MEMORY.md](MEMORY.md)** - four designs, the risks in
+each, and what proving them costs. This section is the short version.
+
 **Superseded: §9.3 and §9.4 below describe LangGraph memory bolted onto
 `llm-stateless`, a message-based agent on a branch that the planner replaced. They are
 kept as a record of the plan, not as the plan.** Checkpointers are the wrong tool here
