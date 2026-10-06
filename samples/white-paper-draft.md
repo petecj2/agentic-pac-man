@@ -321,55 +321,105 @@ that does not instrument the harness as carefully as the model is measuring thei
 
 ## Results
 
-**Matched conditions: 100 games per arm, identical seeds 1337-1436, human speed, no
-pausing.** This is the only internally consistent comparison in the project and the
-format every result from here on should use.
+**Matched conditions: 100 games per arm, 500 games total, identical seeds 1337-1436,
+human speed, no pausing.** This is the only internally consistent comparison in the
+project and the format every result from here on should use.
 
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus lives | cost |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `code-planner` | 100 | **5,100** | 4,825 | 2,905 | **15,640** | **51%** | **6** | **298** | **4** | $0 |
-| `jev-planner` (enriched) | 100 | 4,499 | 4,265 | 1,670 | 9,480 | 27% | 0 | 237 | 0 | $0.73 |
-| `jev-planner` (thin prompt) | 100 | 4,029 | 3,945 | 1,680 | 8,140 | 16% | 0 | 214 | 0 | $0.49 |
+| `jev-planner` (typed model picks goals) | 100 | 4,499 | 4,265 | 1,670 | 9,480 | 27% | 0 | 237 | 0 | $0.73 |
 | `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 9,910 | 8% | 0 | 194 | 0 | $0 |
+| `haiku-planner` (text model picks goals) | 100 | 3,406 | 3,200 | 1,653 | 9,090 | 10% | 1 | 198 | 0 | $6.32 |
+| `dot-seeker` | 100 | 3,102 | 2,840 | 1,071 | 6,870 | **33%** | 1 | **240** | 0 | $0 |
 
-The columns matter in different ways. **Mean and median** move together here but are
-hostage to a standard deviation of 1,400-2,900, so a difference under about 1,000 points
-is not resolvable at n=100. **Cleared L1, reached L3 and bonus lives are categorical** -
-either a run did it or it did not - and they separate these agents far more cleanly than
-the mean does. **Dots per game** is the honest measure of board coverage, since score can
-be inflated by one good frightened window.
+Paired on identical seeds, 95% bootstrap intervals:
 
-*Everything below this line is single games or lockstep runs, and is orientation only -
-not comparable with the table above.*
+| comparison | difference | verdict |
+|---|---|---|
+| `code-planner` − `jev-planner` | +601 [−54, +1,264] | not distinguishable |
+| `code-planner` − `haiku-planner` | **+1,694 [+1,107, +2,299]** | **distinguishable** |
+| `jev-planner` − `haiku-planner` | **+1,093 [+578, +1,597]** | **distinguishable** |
+| `jev-planner` − `ghost-aware` | **+743 [+314, +1,180]** | **distinguishable** |
+| `haiku-planner` − `ghost-aware` | −350 [−788, +93] | not distinguishable |
+| `haiku-planner` − `dot-seeker` | +304 [−59, +682] | not distinguishable |
 
-| agent | n | mean | best | cleared L1 | conditions |
-|---|---|---|---|---|---|
-| `dot-seeker` | 220 | 3,329 | 8,650 | **35%** | lockstep, no latency penalty |
-| `ghost-aware-sparse` | 220 | 4,262 | 12,490 | 14% | lockstep, trigger variant |
-| `random-intersection` | 220 | 1,868 | 4,800 | 0% | lockstep |
-| `random-walk` | 220 | 772 | 2,080 | 0% | lockstep |
-| Haiku 4.5, reactive | 1 | 2,000 | 2,000 | 0% | human speed, per-decision calls |
-| typed model, one broad question | 1 | 1,420 | 1,420 | 0% | human speed |
-| typed model, per-direction scores | 1 | 760-950 | 950 | 0% | human speed |
-| local models, reactive | - | no better than heuristics | - | 0% | over 11 s per decision |
+The columns matter in different ways. **Mean and median** are hostage to a standard
+deviation of 1,100-2,900, so differences under about 600 points are not resolvable at
+n=100 - resolving a 10% effect would need roughly 250 games an arm. **Cleared L1,
+reached L3 and bonus lives are categorical** and separate the agents far more cleanly.
+**Dots per game** is the honest measure of board coverage, because score can be inflated
+by a single well-worked frightened window.
 
-**One caveat the second table forces, and it corrects an earlier draft of this paper.**
-`dot-seeker` - the simplest useful heuristic, which walks to the nearest dot and nothing
-else - cleared level 1 in **77 of 220 games.** So "the heuristics cannot finish a board"
-is false, and the 51%-against-8% comparison above holds only against `ghost-aware`. It
-makes sense in hindsight: a pure dot-maximiser clears boards and dies doing it, which is
-why its mean is the lowest of the competent agents and its clear rate the second
-highest. `dot-seeker` has never been run under the matched conditions, which is a gap
-worth closing rather than arguing around.
+*Orientation only, not comparable with the table above: lockstep runs and single games.*
 
-The first two rows of the matched table are the same agent, differing by one function:
-who picks the goal. The paired 95% bootstrap interval on that difference is **+601 [-54,
-+1,264] in favour of the code** - ahead, but not resolved at this sample
-size. An earlier version of this table had the model arm at 4,029 and the gap at
-**+1,071 [+448, +1,702], distinguishable**; those hundred games had been played on a
-prompt missing 1,754 tokens of context the comparison later gave to a second model, and
-restoring it was worth +470. The level-clearing gap, 51% against 27%, is the part that
-does not depend on sample size.
+| agent | n | mean | best | conditions |
+|---|---|---|---|---|
+| `ghost-aware-sparse` | 220 | 4,262 | 12,490 | lockstep, trigger variant |
+| `random-intersection` | 220 | 1,868 | 4,800 | lockstep |
+| `random-walk` | 220 | 772 | 2,080 | lockstep |
+| Haiku 4.5, reactive | 1 | 2,000 | 2,000 | human speed, per-decision calls |
+| typed model, one broad question | 1 | 1,420 | 1,420 | human speed |
+| typed model, per-direction scores | 1 | 760-950 | 950 | human speed |
+| local models, reactive | - | no better than heuristics | - | over 11 s per decision |
+
+### Score and Board Coverage Are Nearly Orthogonal
+
+The five-arm table contains a result that took a free control arm to find, and it
+undoes a claim an earlier draft of this paper made twice.
+
+**`dot-seeker` - the simplest useful heuristic, which walks to the nearest dot and does
+nothing else - clears level 1 in 33% of games.** That is more often than the model
+planner's 27% and four times `ghost-aware`'s 8%. It also eats **240 dots a game, more
+than the model planner's 237.** And it has the **lowest mean score of every competent
+agent.**
+
+So clearing boards is not what planning bought, and an earlier version of this paper was
+wrong to say it was. Coverage and score come apart:
+
+| | board coverage | score |
+|---|---|---|
+| `dot-seeker` | good (33% cleared, 240 dots) | **worst** (3,102) |
+| `ghost-aware` | **poor** (8% cleared, 194 dots) | solid (3,757) |
+| `code-planner` | **best** (51%, 298 dots) | **best** (5,100) |
+
+`dot-seeker` eats the board and dies doing it. `ghost-aware` survives and eats ghosts,
+scoring well while leaving a third of the board uneaten. They are optimising different
+things, and each is good at its own.
+
+**What is actually distinctive about the planner is being good at both at once** - and
+only the code-driven one manages it. It is the only agent that clears boards *and*
+survives them, which is why it is the only one to reach level 3 more than once and the
+only one to earn bonus lives.
+
+### Is It Jev, Or Is It Models?
+
+That was the question the second goal model was built to answer, and the answer is
+layered.
+
+**It is not just Jev - a text model did worse.** `haiku-planner` is 1,093 points below
+the typed-decision model with the interval well clear of zero, on the same prompt, the
+same facts, the same executor and the same seeds. Two different model families both end
+up behind a hand-written ranking over the same goals.
+
+**But the typed-decision model is not merely tracking the heuristics.** It beats
+`ghost-aware` by 743 [+314, +1,180] and `dot-seeker` by about 1,400. The text model does
+neither: it is indistinguishable from `ghost-aware` (−350 [−788, +93]) and from
+`dot-seeker` (+304 [−59, +682]). So a model in the Goal Loop can add real value over
+forty lines of heuristic - one of the two did - and neither can clearly beat the
+arithmetic built from watching them fail.
+
+**And it cost 8.7 times more to be worse.** $6.32 against $0.73 for the same 100 games.
+
+**One confound this run cannot settle, and it favours the conclusion being overturned
+rather than confirmed.** The text model makes **16 plans a game against the typed
+model's 30**, because only one request is in flight at a time and a ~1.4-second call
+means triggers fire and are skipped. It is both slower and apparently worse, and these
+100 games cannot separate those. The clean test is to throttle the fast model to the slow
+one's latency and re-run: if it falls to the same level the gap is latency, and if it
+holds the gap is judgement. That has not been done, so "a text model chooses goals worse"
+should be read as "a text model, at the latency a text model has, plays worse" - which is
+the honest version and still the one that matters for anyone building this.
 
 ### The Control Beat the Model
 
@@ -377,10 +427,9 @@ The honest reading is not "the LLM won". It is almost the opposite, and it only 
 visible at a hundred games per arm.
 
 **The architecture works.** Every reactive, single-shot LLM agent topped out at 2,000.
-Both two-loop planners roughly double that, and the code-driven one clears level 1 in
-**51 of 100 games** against the best heuristic's 8, reaches level 3 six times where
-nothing else in the project has ever reached it, and scored 15,640 at best. Having a
-plan and committing to it is worth a great deal.
+The code-driven planner averages 5,100, clears level 1 in **51 of 100 games**, reaches
+level 3 six times where every other arm managed at most one, and scored 15,640 at best.
+Having a plan and committing to it is worth a great deal.
 
 **And it is the first agent here that regularly earns a bonus life.** Pac-Man awards an
 extra life at 10,000 points, which takes clearing level 1 and then making real progress

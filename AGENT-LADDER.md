@@ -2247,6 +2247,85 @@ Two things to watch when this is measured properly:
 
 At roughly **$0.075 a game**, 100 games is about **$7.50**.
 
+#### Five arms, 500 matched games
+
+100 games each on identical seeds 1337-1436, human speed. The canonical results table
+from here on.
+
+| agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | cost |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `code-planner` | 100 | **5,100** | 4,825 | 2,905 | **15,640** | **51%** | **6** | **298** | **4** | $0 |
+| `jev-planner` | 100 | 4,499 | 4,265 | 1,670 | 9,480 | 27% | 0 | 237 | 0 | $0.73 |
+| `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 9,910 | 8% | 0 | 194 | 0 | $0 |
+| `haiku-planner` | 100 | 3,406 | 3,200 | 1,653 | 9,090 | 10% | 1 | 198 | 0 | $6.32 |
+| `dot-seeker` | 100 | 3,102 | 2,840 | 1,071 | 6,870 | **33%** | 1 | **240** | 0 | $0 |
+
+| comparison | difference | verdict |
+|---|---|---|
+| `code-planner` - `jev-planner` | +601 [-54, +1,264] | not distinguishable |
+| `code-planner` - `haiku-planner` | **+1,694 [+1,107, +2,299]** | **distinguishable** |
+| `jev-planner` - `haiku-planner` | **+1,093 [+578, +1,597]** | **distinguishable** |
+| `jev-planner` - `ghost-aware` | **+743 [+314, +1,180]** | **distinguishable** |
+| `haiku-planner` - `ghost-aware` | -350 [-788, +93] | not distinguishable |
+| `haiku-planner` - `dot-seeker` | +304 [-59, +682] | not distinguishable |
+
+Pooled sd 1,362; resolving a 10% effect needs ~250 games an arm.
+
+**It is not just Jev.** `haiku-planner` is 1,093 points below the typed-decision model
+on the same shared prompt, the same facts, the same executor and the same seeds, with
+the interval clear of zero. Two model families, both behind a hand-written ranking over
+the same goals - which is much stronger support for "goal selection here is arithmetic"
+than one model could give. It also **cost 8.7x more to be worse**: $6.32 against $0.73.
+
+**But the typed model is not merely tracking the heuristics, and the text model is.**
+Jev beats `ghost-aware` by 743 and `dot-seeker` by ~1,400. Haiku is indistinguishable
+from both. So a model in the Goal Loop *can* add real value over forty lines of
+heuristic - one of two did - and neither clearly beats the arithmetic distilled from
+watching them fail.
+
+#### Score and coverage are nearly orthogonal, and that corrects §9
+
+The free control arm earned its place. **`dot-seeker` clears level 1 in 33% of games -
+more often than `jev-planner`'s 27% and four times `ghost-aware`'s 8% - and eats 240
+dots a game, more than `jev-planner`'s 237. On the lowest mean of any competent agent.**
+
+So "clearing boards is what planning bought" was wrong, and it was asserted twice in
+this document before a free 100-game arm contradicted it.
+
+| | board coverage | score |
+|---|---|---|
+| `dot-seeker` | good (33%, 240 dots) | **worst** (3,102) |
+| `ghost-aware` | **poor** (8%, 194 dots) | solid (3,757) |
+| `code-planner` | **best** (51%, 298 dots) | **best** (5,100) |
+
+`dot-seeker` eats the board and dies doing it; `ghost-aware` survives and eats ghosts
+while leaving a third of the board. They optimise different things and each is good at
+its own. **What is distinctive about the planner is being good at both at once, and only
+the code-driven one manages it** - the only arm to reach level 3 more than once and the
+only one to earn a bonus life.
+
+#### The confound that remains, and how to kill it
+
+`haiku-planner` makes **16.1 plans a game against `jev-planner`'s 30**, with `plan_lag`
+p50 of 59 frames against 21, because only one request is in flight and a ~1.4 s call
+means triggers fire and are skipped. It is both slower and apparently worse and these
+games cannot separate the two.
+
+What rules out the *cheapest* alternative explanation is already measured:
+**`code-planner` makes 28.2 plans a game - the same as `jev-planner`'s 30, and fewer per
+decision (13.6 against 15.3).** The control does not win by re-deciding more often; it
+changes its mind slightly less and scores 601 more.
+
+For Haiku the test is to **throttle Jev to Haiku's latency** with an artificial delay and
+re-run its 100 games: falling to Haiku's level means the gap is latency, holding near
+4,499 means it is judgement. ~$0.73 and ~70 minutes, and until it is run, "a text model
+chooses goals worse" should be read as "a text model, at the latency a text model has,
+plays worse."
+
+One more number against self-reported confidence: **Haiku reports 0.772 and Jev 0.476,
+while Jev scores 1,093 points higher.** Across these two models the signal points the
+wrong way.
+
 #### `code-planner`: the control
 
 `jev-planner`'s 3,810 is unattributable on its own, because the routing and the
