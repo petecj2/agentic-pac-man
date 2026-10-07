@@ -358,6 +358,33 @@ TUNNEL_FACTOR = 0.55
 DOOR_TILES = frozenset({(13, 12), (14, 12)})
 
 
+#: The tunnel as an escape (`tunnel_escape`). Ghosts cross it at 0.55 of their speed
+#: (measured from pixels) and no planner death has happened in it. Over 100
+#: `code-planner-tactics` games, under pursuit (a threatening, closing killer within
+#: `PURSUIT_RADIUS`), taking a corridor into the tunnel was followed by no death in 25
+#: cases; passing one up, by death within five decisions 14% of the time (22 of 162).
+#: Most pursuits start where the tunnel is not one corridor away, so it is a *pull*:
+#: each move pays `TUNNEL_WEIGHT` per tile of directed distance from its destination to
+#: the tunnel, scaled by how close the pursuer is - three times `REGION_PULL`, well
+#: below the danger and race terms, so it steers and never overrides.
+TUNNEL_TILES = frozenset(
+    t for t in maze.all_open_tiles()
+    if t[1] == maze.TUNNEL_ROW and (t[0] <= 5 or t[0] >= 22))
+TUNNEL_WEIGHT = 1.5
+PURSUIT_RADIUS = 6
+#: Beyond this many tiles the pull would drag Pac-Man across the board, through
+#: whatever else is out there; the race check still vetoes losing corridors either way.
+TUNNEL_REACH = 12
+_TUNNEL_FIELD: dict | None = None
+
+
+def _tunnel_field() -> dict:
+    global _TUNNEL_FIELD
+    if _TUNNEL_FIELD is None:
+        _TUNNEL_FIELD = pathing.directed_field(TUNNEL_TILES)
+    return _TUNNEL_FIELD
+
+
 def _percent_of(part: int, whole: int) -> str:
     """Formatted the same way as the occupancy figures, so the two compare."""
     return "unknown" if not whole else f"{part / whole:.0%}"
@@ -564,6 +591,7 @@ class JevPlannerAgent:
         predict: bool = False,
         predict_lookahead: bool = False,
         wide_threats: bool = False,
+        tunnel_escape: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -592,6 +620,8 @@ class JevPlannerAgent:
         #: `code-planner-predict`'s misses: 7 of 8 came in a frightened window, 3 with
         #: the killer off the board. See :meth:`_killer_tiles`.
         self.wide_threats = wide_threats
+        #: Pull towards the tunnel while chased (:data:`TUNNEL_WEIGHT`).
+        self.tunnel_escape = tunnel_escape
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -1385,6 +1415,18 @@ class JevPlannerAgent:
             if g.on_playfield and g.name in self._threatening
         )
         pursuit = pathing.distance_field(chasing) if chasing else {}
+        # How hard to pull towards the tunnel: 0 unless a closing, threatening killer
+        # is within PURSUIT_RADIUS and the tunnel is within reach; more the closer it is.
+        tunnel_pull = 0.0
+        if self.tunnel_escape and chasing and not view.frightened and view.tile is not None:
+            closing = [self._gaps.get(g.name) for g in view.threats
+                       if g.on_playfield and g.name in self._threatening
+                       and g.name in self._closing]
+            gap = min((c for c in closing if c is not None), default=None)
+            reach = pathing.directed_cost(_tunnel_field(), view.tile, view.heading)
+            if (gap is not None and gap <= PURSUIT_RADIUS
+                    and reach != pathing.UNREACHABLE and reach <= TUNNEL_REACH):
+                tunnel_pull = TUNNEL_WEIGHT * (PURSUIT_RADIUS + 1 - gap) / PURSUIT_RADIUS
 
         # Dot-clearing routes pay to cross an uneaten energizer; the goals that
         # exist to *use* one do not. `escape` is exempt as well - eating a pellet
@@ -1451,6 +1493,10 @@ class JevPlannerAgent:
                 crossed = forced_run(view.tile, destination)
                 if any(tile in toll for tile in crossed):
                     cost += ENERGIZER_TOLL
+            if tunnel_pull:
+                towards = pathing.directed_cost(_tunnel_field(), destination, move)
+                if towards != pathing.UNREACHABLE:
+                    cost += tunnel_pull * towards
             if pull:
                 towards = pathing.directed_cost(pull, destination, move)
                 if towards != pathing.UNREACHABLE:
@@ -1568,6 +1614,8 @@ class JevPlannerAgent:
             **({"trap": traps} if (self.lookahead and not self.graded)
                or self.predict or self.predict_lookahead else {}),
             **({"mode": mode} if self.predict or self.predict_lookahead else {}),
+            # Per-tile pull towards the tunnel this decision; 0 when not chased.
+            **({"tunnel_pull": round(tunnel_pull, 2)} if self.tunnel_escape else {}),
             # Each move's slack in tiles (killers' time minus Pac-Man's, less the
             # margin), maximin over `lookahead` corridors. Absent when not graded.
             **({"slack": slacks} if self.graded else {}),

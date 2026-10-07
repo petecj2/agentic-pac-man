@@ -550,6 +550,25 @@ def _register_builtins() -> None:
                                       race_check=True, wide_threats=True),
     )
 
+    register(
+        AgentSpec(
+            name="code-planner-tunnel",
+            tier=6,
+            summary=(
+                "code-planner-tactics plus the tunnel as an escape: while a closing, "
+                "threatening killer is within six tiles and the tunnel within twelve, "
+                "moves are pulled towards it, harder the closer the pursuer. Ghosts "
+                "cross the tunnel at 0.55 speed; under pursuit, taking it was followed "
+                "by no death in 25 cases. code-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-tunnel",
+                                      race_check=True, tunnel_escape=True),
+    )
+
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
         def factory(seed: int):

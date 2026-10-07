@@ -416,3 +416,49 @@ def test_the_wide_agent_is_tactics_plus_the_threat_set():
     a = registry.create("code-planner-wide", seed=1)
     assert (a.race_check, a.wide_threats, a.predict, a.predict_lookahead) == (True, True, False, False)
     assert registry.create("code-planner-tactics", seed=1).wide_threats is False
+
+
+# -- the tunnel as an escape -----------------------------------------------------------
+
+from agentic_pac_man.agents.jev_planner import PURSUIT_RADIUS, TUNNEL_TILES  # noqa: E402
+
+MOUTH = (9, 15)          # raw junction beside the tunnel row's left run; RIGHT leads in
+
+
+def chased(tunnel, ghost_path=((9, 9), (9, 11), (9, 12))):
+    a = agent(True)
+    a.tunnel_escape = tunnel
+    for i, g in enumerate(ghost_path):
+        a.decide(make_view(tile=MOUTH, heading=Direction.UP, frame=1001 + 16 * i,
+                           ghosts=(("blinky", g),)))
+    return a._last_route
+
+
+def test_the_tunnel_tiles_are_the_slow_section():
+    assert TUNNEL_TILES and all(t[1] == maze.TUNNEL_ROW for t in TUNNEL_TILES)
+    assert all(t[0] <= 5 or t[0] >= 22 for t in TUNNEL_TILES)
+
+
+def test_a_close_closing_killer_pulls_towards_the_tunnel():
+    with_pull, without = chased(True), chased(False)
+    assert with_pull["tunnel_pull"] > 0
+    into = "RIGHT"
+    assert maze.step(MOUTH, Direction.RIGHT)[0] < MOUTH[0]      # raw RIGHT is towards col 0
+    away = [m for m in with_pull["options"] if m != into]
+    gap_with = min(with_pull["options"][m] for m in away) - with_pull["options"][into]
+    gap_without = min(without["options"][m] for m in away) - without["options"][into]
+    assert gap_with > gap_without, "the tunnel move did not gain on the others"
+
+
+def test_no_pull_without_a_pursuer():
+    r = chased(True, ghost_path=((26, 2), (26, 2), (26, 2)))
+    assert r["tunnel_pull"] == 0
+
+
+def test_the_pull_is_off_unless_asked():
+    assert "tunnel_pull" not in chased(False)
+
+
+def test_the_tunnel_agent_is_tactics_plus_the_pull():
+    a = registry.create("code-planner-tunnel", seed=1)
+    assert (a.race_check, a.tunnel_escape, a.wide_threats, a.predict) == (True, True, False, False)
