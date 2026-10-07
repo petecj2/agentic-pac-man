@@ -87,6 +87,7 @@ import collections
 import dataclasses
 import json
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -158,6 +159,14 @@ PLAN_RETRIES = 1
 #: late is simply wrong - but a plan chosen for a board two seconds gone is not
 #: describing this one.
 PLAN_MAX_AGE_FRAMES = 150
+
+#: Delay that makes `jev-planner` as slow as `haiku-planner`, for the throttle test.
+#: Measured from the directed-routing runs as request-to-adoption lag in frames:
+#: Jev p10/p25/p50/p75/p90 = 16/18/22/35/64, Haiku = 42/50/57/68/100. The shift is
+#: ~35 frames at nearly every quantile, so a fixed delay reproduces the profile.
+#: In play 35 frames fell ~8 short (3-game check: 38/42/48/66/91), so it is set
+#: from that measurement rather than the arithmetic.
+THROTTLE_DELAY_S = 43 / 60
 
 #: Attempts allowed at the opening plan. The play loop calls `prime` on every
 #: pre-play frame and there are ~460 of them, so a request that fails would
@@ -415,8 +424,14 @@ class JevPlannerAgent:
         deaths: dict[str, int] | None = None,
         name: str = "jev-planner",
         blocking: bool = False,
+        plan_delay_s: float = 0.0,
     ) -> None:
         self.name = name
+        #: Artificial latency added to every in-game plan call, for the throttle
+        #: test: does `jev-planner` fall to `haiku-planner`'s score when it is made
+        #: as slow as Haiku? Not applied to priming, which runs in pre-play dead
+        #: time where latency costs nothing.
+        self.plan_delay_s = plan_delay_s
         #: Wait for each plan instead of running it alongside execution. Off by
         #: default; kept so the two can be compared, since blocking is what the
         #: first 3,810 game did.
@@ -973,6 +988,8 @@ class JevPlannerAgent:
               mode: tuple[bool, bool]) -> None:
         """Runs off the executor's thread. Must never raise into it."""
         try:
+            if self.plan_delay_s:
+                time.sleep(self.plan_delay_s)
             chosen = self._choose(view, goals)
         except Exception:
             self.errors += 1

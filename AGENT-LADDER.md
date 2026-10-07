@@ -2586,6 +2586,43 @@ against 20, so the latency confound from the 500-game run is still open. And Hai
 self-reported confidence (0.782) is still higher than Jev's (0.486) while it scores
 1,002 less.
 
+#### The throttle test: Haiku's gap is latency
+
+The confound named above, closed. `jev-planner-throttled` is `jev-planner` with a fixed
+delay before every in-game plan call (`plan_delay_s`; not priming, not the executor).
+The delay was set from the records: request-to-adoption lag runs ~35 frames longer for
+Haiku than for Jev at every quantile, but 35 frames fell ~8 short in a 3-game check, so
+`THROTTLE_DELAY_S` is 43 frames (~0.72 s). Calibrated on mechanism, never on score - and
+the mechanism matches:
+
+| agent | mean | plan lag p50 | plans / 100 decisions | discarded / game | cleared L1 | dots/game |
+|---|---|---|---|---|---|---|
+| `jev-planner` | 5,174 | 20 frames | 16.2 | 1.09 | 31% | 253 |
+| **`jev-planner-throttled`** | **4,066** | **58** | **13.2** | **1.78** | 25% | 215 |
+| `haiku-planner` | 4,172 | 56 | 12.7 | 1.78 | 22% | 227 |
+| `code-planner` | 4,362 | 0 (synchronous) | 15.2 | 0 | 37% | 248 |
+
+100 games, seeds 1337-1436, $0.56 of Jev credit:
+
+| comparison | difference | verdict |
+|---|---|---|
+| `jev-planner` - throttled | **+1,108 [+641, +1,590]** | **distinguishable** |
+| throttled - `haiku-planner` | -106 [-683, +462] | not distinguishable |
+| throttled - `code-planner` | -296 [-751, +152] | not distinguishable |
+
+**Slowing Jev to Haiku's latency costs 1,108 points - 111% of the Jev-Haiku gap
+(interval 64-159%) - and makes the two models indistinguishable.** Haiku's choices were
+not worse; they were staler. Every reading in this document of a text model "choosing
+goals worse" should be read as "choosing them too slowly".
+
+**And the model's edge over arithmetic is a latency result too.** Throttled, Jev is no
+better than the synchronous `code-planner` (-296 [-751, +152]). The 812 points a model
+adds over the ranking exist only at Jev's ~200 ms round trip.
+
+Indistinguishable is not equal: at matched latency Haiku could still be ~680 points worse
+than Jev or ~460 better. But the point estimate puts all of the gap on latency, which
+makes the plan memo (§9.9) a latency lever rather than a judgement test.
+
 ### 9.9 Memory as the third loop
 
 **The full proposal is [MEMORY.md](MEMORY.md)** - four designs, the risks in
@@ -2676,9 +2713,11 @@ and it reuses a plan that no longer applies. **That is measurable offline agains
 games of decision records already on disk - no new games are needed to size the hit
 rate**, which makes it the cheapest thing in this section to evaluate.
 
-It also unblocks a question the 500 games could not answer. If a memo restores Haiku's
-plan frequency to ~30 and the score gap to Jev persists, the gap is judgement; if the gap
-closes, it was latency all along.
+The question it was first meant to unblock - is Haiku's gap judgement or latency - was
+settled more cleanly by throttling Jev (§9.8.1): it is latency. So the memo matters as a
+latency lever. Sized offline, it hits 65-70% of plans at the design key but returns the
+model's own choice only 62-69% of the time ([MEMORY.md](MEMORY.md) §6), so it has to be
+judged on score in a measured arm, not on fidelity.
 
 #### Controls, and what this will cost to prove
 

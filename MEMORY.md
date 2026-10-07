@@ -171,9 +171,11 @@ are needed to size the hit rate.** That
 makes it the cheapest thing in this document to evaluate, and it should be evaluated before
 a line of agent code is written.
 
-**How it might help, specifically.** If a memo restores Haiku's plan frequency to ~30 and
-the score gap to Jev persists, the gap is judgement. If the gap closes, it was latency all
-along, and the Jev–Haiku comparison needs restating. Either outcome is worth having.
+**How it might help, specifically.** The throttle test (§9, step 3) settled the question
+this was first meant to answer: Haiku's gap to Jev is latency. That makes the memo more
+interesting, not less - it is a latency lever, and latency is now the measured lever. If
+a memo restores Haiku's plan frequency toward Jev's, the prediction is that most of the
+~1,000-point gap closes.
 
 **Risk.** A memo can lock in a bad plan and repeat it forever. Storing the *outcome* beside
 the plan (above) lets a cell be overridden when it has a poor record, which is Design C in
@@ -213,9 +215,9 @@ agent's own plan counter: 23.1 a game against Jev's 27.9 adopted, 21.7 against 2
 
 **Verdict.** The memo is **not a clean test of the Haiku latency question**: if it lifted
 Haiku toward 30 plans a game, 15-30% of those plans would not be Haiku's, and a majority
-vote may simply choose better than Haiku does. That question goes to a cleaner test -
-throttle Jev to Haiku's latency (§9). The memo survives only as a latency lever judged
-on score, at a fine key, which needs a measured arm.
+vote may simply choose better than Haiku does. That question went to a cleaner test -
+throttling Jev to Haiku's latency (§9) - which found the gap is latency. So the memo
+survives as a latency lever judged on score, which needs a measured arm.
 
 Biases worth knowing: the situation is read at request time, but a slow model's goal was
 chosen for that board and adopted ~56 frames later, which flatters agreement slightly.
@@ -287,9 +289,31 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
    result is now measured against that table.
 2. ~~**Design B's offline sizing.**~~ **Done** (§6): 65-70% hit rate at the design key,
    but only 62-69% agreement, so the memo cannot settle whether Haiku's gap is latency.
-3. **Throttle Jev to Haiku's latency.** 100 games of `jev-planner` with an artificial delay
-   matching Haiku's plan latency, same seeds. Falling to ~4,200 means the gap is latency;
-   holding near 5,174 means it is judgement. ~$0.73 of Jev credit, no Anthropic spend.
+3. ~~**Throttle Jev to Haiku's latency.**~~ **Done: the gap is latency.**
+   `jev-planner-throttled` adds 43 frames (~0.72 s) to every in-game plan call, calibrated
+   so plan lag, plan rate and discards match Haiku's. Same seeds, 100 games, $0.56 of Jev
+   credit.
+
+   | agent | mean | plan lag p50 | plans / 100 decisions | discarded / game | cleared L1 | dots/game |
+   |---|---|---|---|---|---|---|
+   | `jev-planner` | 5,174 | 20 frames | 16.2 | 1.09 | 31% | 253 |
+   | **`jev-planner-throttled`** | **4,066** | **58** | **13.2** | **1.78** | 25% | 215 |
+   | `haiku-planner` | 4,172 | 56 | 12.7 | 1.78 | 22% | 227 |
+   | `code-planner` | 4,362 | 0 (synchronous) | 15.2 | 0 | 37% | 248 |
+
+   | comparison | difference | verdict |
+   |---|---|---|
+   | `jev-planner` - throttled | **+1,108 [+641, +1,590]** | **distinguishable** |
+   | throttled - `haiku-planner` | -106 [-683, +462] | not distinguishable |
+   | throttled - `code-planner` | -296 [-751, +152] | not distinguishable |
+
+   Slowing Jev to Haiku's speed costs 1,108 points - 111% of the 1,002-point Jev-Haiku
+   gap, interval 64-159% - and leaves it indistinguishable from Haiku. **Haiku's choices
+   were not worse, they were staler.** And at that latency Jev is no better than the
+   synchronous `code-planner`: **the model's 812-point edge over the arithmetic exists only
+   at Jev's ~200 ms.** Indistinguishable is not equal - at matched latency Haiku could
+   still be ~680 worse or ~460 better - but the point estimate puts all of the gap on
+   latency.
 4. **Design A.** The one thing prompting never fixed.
 5. **Design D.** Cheap, model-free, and aimed at the failure mode that actually kills.
 6. **Design C(1).** Fitting the constants.

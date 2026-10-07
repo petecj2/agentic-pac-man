@@ -101,7 +101,7 @@ def _register_builtins() -> None:
     from .jev_offense import JevOffenseAgent
     from .code_planner import CodePlannerAgent
     from .haiku_planner import HaikuPlannerAgent
-    from .jev_planner import JevPlannerAgent
+    from .jev_planner import THROTTLE_DELAY_S, JevPlannerAgent
     from .llm_stateless import (
         BOARD_PROMPT,
         EXAMPLES_PROMPT,
@@ -409,6 +409,24 @@ def _register_builtins() -> None:
             strict_moves=False,
         ),
         lambda seed: JevPlannerAgent(seed=seed),
+    )
+    register(
+        AgentSpec(
+            name="jev-planner-throttled",
+            tier=6,
+            summary=(
+                "jev-planner with ~0.72 s added to every plan call, calibrated so "
+                "its request-to-adoption lag matches haiku-planner's at every "
+                "quantile. Separates 'Haiku chooses "
+                "worse' from 'Haiku is slower': if this falls to Haiku's score the "
+                "gap is latency, if it holds it is judgement."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-throttled",
+                                     plan_delay_s=THROTTLE_DELAY_S),
     )
     register(
         AgentSpec(

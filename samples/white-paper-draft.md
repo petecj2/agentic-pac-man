@@ -427,14 +427,32 @@ games** - more than any other agent in the project - and reached level 3 three t
 Its spread is the widest in the table (sd 2,345): when it survives it goes far, and more
 often it does not.
 
-**One confound this run cannot settle.** The text model makes **18 plans a game against
-the typed model's 30**, because only one request is in flight at a time and a
-~1.4-second call means triggers fire and are skipped. It is both slower and worse, and
-these 100 games cannot separate those. The clean test is to throttle the fast model to
-the slow one's latency and re-run: if it falls to the same level the gap is latency, and
-if it holds the gap is judgement. That has not been done, so "a text model chooses goals
-worse" should be read as "a text model, at the latency a text model has, plays worse" -
-which is the honest version and still the one that matters for anyone building this.
+**But the text model was not choosing worse. It was choosing slower.** It makes **18
+plans a game against the typed model's 30**, because only one request is in flight at a
+time and a slow call means triggers fire and are skipped. To separate those, the fast
+model was throttled: the same `jev-planner` with ~0.72 seconds added before every plan
+call, calibrated until its plan lag, plan rate and discarded plans matched the text
+model's - 58 frames against 56, 13.2 plans per 100 decisions against 12.7, 1.78 discards
+a game against 1.78.
+
+| | mean | difference |
+|---|---|---|
+| typed model | 5,174 | |
+| **typed model, throttled to the text model's latency** | **4,066** | **−1,108 [−1,590, −641]** |
+| text model | 4,172 | throttled − text: −106 [−683, +462] |
+
+Slowed to the text model's speed, the typed model loses 1,108 points - more than the
+entire 1,002-point gap - and becomes indistinguishable from the text model. **The gap
+between the two models was latency.** At matched speed their judgement cannot be told
+apart on 100 games (it could still differ by several hundred points either way).
+
+That changes what the cost line means. The text model did not cost 9.3 times more to
+choose worse; it cost 9.3 times more to choose *later*, and in a game where the board
+moves sixty times a second, later is worse.
+
+It also qualifies the typed model's win over the hand-written ranking. Throttled, the
+typed model is no better than the ranking (−296 [−751, +152]), which answers instantly.
+**A model adds value in the Goal Loop only if it answers fast enough.**
 
 ### The Control, and the Bug That Made It Look Like It Won
 
@@ -594,9 +612,10 @@ choosing the goals it averages 5,174, clears level 1 in a third of its games, an
 the best hand-written heuristic by 1,418 points over 100 games. Every single-shot LLM
 configuration scored less than half as much.
 
-**The model in it earns its place, but only just, and only one kind of model.** Replacing
+**The model in it earns its place, but only just, and only while it is fast.** Replacing
 it with a hand-written ranking over the same goals and facts costs 812 points; replacing
-it with a text model costs about a thousand. For most of this project the reading was the
+it with a text model costs about a thousand - and slowing the typed model to the text
+model's speed costs the same thousand, so that gap is latency, not judgement. For most of this project the reading was the
 opposite - that the judgement collapsed into arithmetic and the planner needed no model
 at all - and that reading was produced by two harness problems, one in what the arms
 were shown and one in how the shared executor measured distance. The architecture was

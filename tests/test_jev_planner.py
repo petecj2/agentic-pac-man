@@ -613,6 +613,29 @@ def test_a_plan_is_adopted_on_a_later_decision():
     assert a.plans_adopted == 1
 
 
+def test_the_throttle_delays_the_plan_call_and_not_the_executor():
+    """`jev-planner-throttled` must be slower to *plan*, and exactly as fast to move:
+    the delay sits on the request thread, so a decision still returns at once."""
+    a, client = primed(plan_delay_s=0.3)
+    view = make_view(frame=1000 + MAX_GOAL_FRAMES + 1, ghosts=())
+    start = time.perf_counter()
+    a.decide(view)
+    assert time.perf_counter() - start < 0.1, "the delay blocked the executor"
+    assert not client.asked, "asked before the delay had elapsed"
+    for _ in range(100):
+        if client.asked:
+            break
+        time.sleep(0.01)
+    assert client.asked, "the delayed request never reached the model"
+    assert time.perf_counter() - start >= 0.3
+
+
+def test_the_throttled_agent_is_registered_with_the_measured_delay():
+    from agentic_pac_man.agents.jev_planner import THROTTLE_DELAY_S
+    assert 0.5 < THROTTLE_DELAY_S < 0.8
+    assert JevPlannerAgent(client=StubClient(), occupancy={}).plan_delay_s == 0.0
+
+
 def test_only_one_request_is_ever_in_flight():
     """A burst of triggers must not pile up requests for boards that no longer
     exist - and `stale` fires on a timer, so a slow reply triggers it repeatedly."""
