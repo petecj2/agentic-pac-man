@@ -3071,6 +3071,39 @@ where the lookahead's assumption allowed 107 tiles. A router can use the second 
 it scores a candidate route it knows where Pac-Man will be along it, so it can roll each
 ghost against that route. That is the design for the next tactic.
 
+#### Prediction in the router: two arms, and a blind spot that is not prediction
+
+Ten games each, seeds 1337-1346, against `code-planner-tactics`:
+
+| | mean | median | worst | reached L3 | dots/game | deaths fully flagged | deaths in a frightened window |
+|---|---|---|---|---|---|---|---|
+| `code-planner-tactics` | 6,408 | 6,840 | 1,420 | 0 | 352 | 29 / 30 | 1 |
+| `code-planner-predict` | 5,245 | 4,100 | 2,040 | **2** | 309 | 23 / 31 | 7 |
+| `code-planner-hybrid` | 5,993 | 5,885 | **4,050** | 0 | 332 | 25 / 30 | 5 |
+
+**`code-planner-predict`** replaces the worst-case race with rollouts of each killer
+under the ghost model, its target following Pac-Man along the candidate route, two
+onward corridors deep, keeping the worst case within four tiles (p99 6.9 ms a decision).
+It is far less pessimistic - every option flagged at 5% of decisions - and when right it
+played the best games on these seeds (9,960 and 11,380, both to level 3). But 8 of its 31
+deaths came with an option it believed safe, against 1 in 30.
+
+**Replaying those eight found the cause is mostly not prediction.** 7 came during a
+frightened window and 3 with the killer not on the board: ghosts outside the threat set -
+frightened, or in the house after being eaten - that became killers when the window ran
+out or they came back out, in a corridor chosen while they did not count. Only 2 were
+model misses, both plausibly the scatter/chase clock. Every agent has this blind spot;
+the worst-case race merely hid it behind more caution.
+
+**`code-planner-hybrid`** keeps the worst-case one-step race unchanged and uses
+prediction only for the lookahead, so it can add warnings but never remove one. It keeps
+the floor - the most consistent arm, worst game 4,050 - and does not raise the ceiling:
+4 of 10 seeds better, -415 on the mean, inside ten-game noise. The predicted lookahead
+fires on only 5% of decisions, and 25 of 30 deaths still come fully flagged.
+
+**Next: close the threat-set blind spot,** as its own tactic on `code-planner-tactics`.
+Runs: `runs/2026-10-07T17-00-24-eval` (predict), `...17-09-17-eval` (hybrid).
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
