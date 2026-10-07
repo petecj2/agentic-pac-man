@@ -668,3 +668,14 @@ loop never waits on a query. Learning situations, dangerous corridors, game-to-g
 adjustment within a run, and the levels beyond the cherry are all later steps. The first
 one is the narrowest claim that could be wrong: that a planner told the true cost of its
 own commitments plays differently from one told someone else's.
+
+It was wrong, usefully. Given ghost-occupancy figures measured under their own play,
+both the model planner and the hand-written one lost about 450 points over 100 matched
+games (−457 [−881, −41] and −445 [−897, +22]). The model ignored the new numbers; the
+ranking followed them, moved its traffic into a quadrant the numbers called safer, and
+doubled its deaths there. **A ghost being somewhere in a quadrant is not the same as that
+quadrant being dangerous** - the quadrant the memory rated 27-44% occupied killed Pac-Man
+thirty times less often than the ones rated about twice that - and ghosts follow Pac-Man,
+so any figure measured on yesterday's traffic stops being true the moment the agent acts
+on it. The next version remembers how commitments turned out rather than where the ghosts
+were.

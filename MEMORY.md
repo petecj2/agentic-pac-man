@@ -228,6 +228,71 @@ agents `jev-planner-live` and `code-planner-live`, which refuse to run without t
 snapshot rather than silently playing the control. 19 tests, four of them against a live
 MongoDB in throwaway databases.
 
+### Result: the first cycle failed, and it says what to store instead
+
+Two pairs, each 100 games on seeds 1337-1436, each control instrumented on current code
+and its snapshot built from its own games (`samples/priors/jev-planner-live.json`,
+`code-planner-live.json`; 22 of 24 cells self-measured in both, the two early top-half
+cells frozen because neither planner commits there early).
+
+| pair | control (frozen prior) | live prior | difference |
+|---|---|---|---|
+| `jev-planner` | 5,280 | 4,823 | **-457 [-881, -41]** |
+| `code-planner` | 4,299 | 3,854 | -445 [-897, +22] |
+
+Two independent pairs, the same direction, the same size. Level clears 36 -> 35 (Jev) and
+31 -> 24 (code); dots -8 and -22. The controls reproduced their earlier runs (Jev 5,174
+-> 5,280, +106 [-340, +549]; code 4,362 -> 4,299), so the instrumentation itself changed
+nothing.
+
+**The prior changed; Jev's choices did not.** Measured under the planner, the bottom
+half is about twice as dangerous when committed to as the frozen table said (Jev's
+snapshot: bottom-left 10/26/40% -> 27/52/55% by phase), and the top barely moves. Jev's
+top-half share of region decisions went 26.5% -> 25.8%. Two of three predictions held in
+the *numbers* (bottom-left committed rises; the top-right "safer if you commit" artefact
+reverses where measurable); the third failed (the "now" table moved nearly as much as the
+committed one).
+
+**`code-planner`'s choices did move - and that is what exposed the problem.** Its snapshot
+made screen top-left look more dangerous (mid 76% -> 88%) and top-right slightly less
+(71% -> 67%); the ranking followed, top-left 12.4% -> 7.9% of region decisions and
+top-right 12.3% -> 15.5%. Deaths under top-right goals then **doubled, 38 -> 75**, on 19%
+more decisions there:
+
+| deaths per 100 decisions, by goal region (screen) | bottom-left | bottom-right | top-left | top-right |
+|---|---|---|---|---|
+| `code-planner` control | **0.1** | 1.0 | 3.3 | 3.4 |
+| `code-planner-live` | 0.1 | 1.3 | 2.7 | **5.7** |
+| `jev-planner` control | 0.6 | 1.7 | 1.8 | 1.4 |
+| `jev-planner-live` | 0.8 | 1.3 | 2.7 | 2.0 |
+
+**Why occupancy is the wrong thing to remember:**
+
+1. **Presence is not danger.** Under `code-planner`'s own play, screen bottom-left reads
+   27-44% "ghost present if committed" - and Pac-Man dies there 0.1 times per 100
+   decisions, thirty times less than the top quadrants, which read only about twice as
+   occupied. A ghost somewhere in a quadrant may be far away, heading elsewhere, or
+   frightened; 24 occupancy numbers cannot tell.
+2. **The numbers stop being true once acted on.** Ghosts react to Pac-Man. Shifting
+   traffic from top-left to top-right made top-right deadlier, which a prior measured on
+   the old traffic could not anticipate.
+3. **The decision-relevant quantity is the outcome, and it is already recorded.** Deaths
+   per commitment by region and phase - the table above - is §1(b)'s outcome
+   attribution, `P(death | goal, phase, ...)`, plus dots gained while holding the goal.
+   It backfills from every recorded game with no new instrumentation. That is Design C,
+   and it is what `OCCUPANCY_PENALTY` has been standing in for.
+
+**Design A as built is retired as a scoring change.** The instrumentation and the store
+stay: the occupancy samples cost nothing and the `games`/`decisions` collections are what
+any outcome-based memory reads. The proposed restructure is to remember **how
+commitments turned out, not where the ghosts were**. The free check before building it: does
+a per-(phase, region) death rate measured on half the seeds predict per-region deaths on
+the other half better than occupancy does?
+
+Runs: `runs/2026-10-07T10-26-41-eval` (Jev control), `...11-18-14-eval` (Jev live),
+`...12-33-06-eval` (code control), `...13-09-25-eval` (code live). $1.45 of Jev credit;
+the code pair was free.
+
 ---
 
 ## 6. Design B — the plan memo
@@ -410,11 +475,10 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
    No score is quoted ($1.08 of Jev credit). A valid zero-latency arm needs a seeded
    perturbation, such as a seeded direction held for the opening frames. AGENT-LADDER
    §9.8.1 has the detail.
-4. **Design A.** The one thing prompting never fixed. **Built** (§5, *As built*), not yet
-   measured. Next: 100 instrumented `jev-planner` games on seeds 1337-1436, which both
-   gather the prior and re-measure the control on current code; ingest; build the
-   snapshot; then 100 `jev-planner-live` on the same seeds. ~$1.50 of Jev credit.
-   `code-planner` and `code-planner-live` are free.
+4. ~~**Design A.**~~ **Done, and it failed** (§5, *Result*): live occupancy priors cost
+   ~450 points in both pairs (Jev -457 [-881, -41]; code -445 [-897, +22]). Presence is
+   not danger. Next is an outcome-based memory (Design C's territory): an offline check
+   first, on records already on disk.
 5. **Design D.** Cheap, model-free, and aimed at the failure mode that actually kills.
 6. **Design C(1).** Fitting the constants.
 7. Design C(2) only if C(1) pays.

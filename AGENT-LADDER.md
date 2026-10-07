@@ -2787,6 +2787,38 @@ built*, has the full account. The short version:
   `jev-planner-live`, same seeds. It is effectively a cherry-level prior, and one step
   behind its own policy on the first cycle.
 
+#### Design A, measured: it failed, and it says what to store instead
+
+| pair | control (frozen prior) | live prior | difference |
+|---|---|---|---|
+| `jev-planner` | 5,280 | 4,823 | **-457 [-881, -41]** |
+| `code-planner` | 4,299 | 3,854 | -445 [-897, +22] |
+
+Both pairs lost ~450 points, the same direction and size; the controls reproduced their
+earlier runs, so the instrumentation changed nothing. The prior did change - under the
+planner's own play the bottom half is about twice as dangerous when committed to as the
+frozen table said - but **Jev's region choices did not move** (top-half share 26.5% ->
+25.8%). **`code-planner`'s did**, which is what exposed the problem: its snapshot shifted
+traffic from screen top-left to top-right, and deaths under top-right goals doubled,
+38 -> 75.
+
+| deaths per 100 decisions, by goal region (screen) | bottom-left | bottom-right | top-left | top-right |
+|---|---|---|---|---|
+| `code-planner` control | **0.1** | 1.0 | 3.3 | 3.4 |
+| `code-planner-live` | 0.1 | 1.3 | 2.7 | **5.7** |
+| `jev-planner` control | 0.6 | 1.7 | 1.8 | 1.4 |
+| `jev-planner-live` | 0.8 | 1.3 | 2.7 | 2.0 |
+
+**Presence is not danger.** Screen bottom-left reads 27-44% "ghost present if committed"
+under `code-planner` and kills 0.1 times per 100 decisions - thirty times less than the
+top quadrants, which read only about twice as occupied. And ghosts react to Pac-Man, so a
+prior measured on old traffic stops being true when the agent acts on it. The quantity
+the decision needs is the **outcome of a commitment** - deaths and dots per commitment,
+by region and phase - which is already in every decision record and backfills with no
+new instrumentation. That is Design C's territory, and it is what `OCCUPANCY_PENALTY`
+has been standing in for. Design A is retired as a scoring change; its instrumentation
+and store stay. [MEMORY.md](MEMORY.md) §5, *Result*, has the full account.
+
 #### Order of work
 
 1. **Fix the routing bug and re-run the table first.** Done: the "stale goal" was the

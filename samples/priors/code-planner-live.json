@@ -1,0 +1,139 @@
+{
+  "_comment": "Occupancy priors measured under the agents named in `agents`, by agentic_pac_man.memory.priors. Same units as ghost-occupancy.json, but sampled at decisions rather than every fourth frame. A cell with fewer than 200 samples keeps the frozen ghost-aware value; `sources` says which each cell used. Frozen for the duration of any measured arm.",
+  "agents": [
+    "code-planner"
+  ],
+  "games": 100,
+  "min_n": 200,
+  "built_at": "2026-10-07T17:09:25+00:00",
+  "quadrants": [
+    "top-l",
+    "top-r",
+    "bot-l",
+    "bot-r"
+  ],
+  "any_live_ghost": {
+    "early": {
+      "top-l": 0.5726,
+      "top-r": 0.7902,
+      "bot-l": 0.1926,
+      "bot-r": 0.3498
+    },
+    "mid": {
+      "top-l": 0.5353,
+      "top-r": 0.7452,
+      "bot-l": 0.2344,
+      "bot-r": 0.5063
+    },
+    "late": {
+      "top-l": 0.5588,
+      "top-r": 0.7791,
+      "bot-l": 0.21,
+      "bot-r": 0.3559
+    }
+  },
+  "sources": {
+    "any_live_ghost": {
+      "early": {
+        "top-l": "live",
+        "top-r": "live",
+        "bot-l": "live",
+        "bot-r": "live"
+      },
+      "mid": {
+        "top-l": "live",
+        "top-r": "live",
+        "bot-l": "live",
+        "bot-r": "live"
+      },
+      "late": {
+        "top-l": "live",
+        "top-r": "live",
+        "bot-l": "live",
+        "bot-r": "live"
+      }
+    },
+    "any_live_ghost_if_committed": {
+      "early": {
+        "top-l": "frozen",
+        "top-r": "frozen",
+        "bot-l": "live",
+        "bot-r": "live"
+      },
+      "mid": {
+        "top-l": "live",
+        "top-r": "live",
+        "bot-l": "live",
+        "bot-r": "live"
+      },
+      "late": {
+        "top-l": "live",
+        "top-r": "live",
+        "bot-l": "live",
+        "bot-r": "live"
+      }
+    }
+  },
+  "n": {
+    "any_live_ghost": {
+      "early": {
+        "top-l": 3556,
+        "top-r": 3556,
+        "bot-l": 3556,
+        "bot-r": 3556
+      },
+      "mid": {
+        "top-l": 5358,
+        "top-r": 5358,
+        "bot-l": 5358,
+        "bot-r": 5358
+      },
+      "late": {
+        "top-l": 5943,
+        "top-r": 5943,
+        "bot-l": 5943,
+        "bot-r": 5943
+      }
+    },
+    "any_live_ghost_if_committed": {
+      "early": {
+        "top-l": 2,
+        "top-r": 59,
+        "bot-l": 533,
+        "bot-r": 2962
+      },
+      "mid": {
+        "top-l": 1079,
+        "top-r": 984,
+        "bot-l": 2565,
+        "bot-r": 730
+      },
+      "late": {
+        "top-l": 1933,
+        "top-r": 2177,
+        "bot-l": 642,
+        "bot-r": 1191
+      }
+    }
+  },
+  "any_live_ghost_if_committed": {
+    "early": {
+      "top-l": 0.8195,
+      "top-r": 0.7795,
+      "bot-l": 0.3321,
+      "bot-r": 0.2714
+    },
+    "mid": {
+      "top-l": 0.6673,
+      "top-r": 0.8811,
+      "bot-l": 0.2846,
+      "bot-r": 0.3493
+    },
+    "late": {
+      "top-l": 0.7331,
+      "top-r": 0.8411,
+      "bot-l": 0.3941,
+      "bot-r": 0.4442
+    }
+  }
+}
