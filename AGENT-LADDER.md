@@ -2976,6 +2976,41 @@ closing killers only; a smaller margin) are separate arms.
 executor; a census of the tactics games for the next killers; and further tactics that
 apply whichever planner chooses.
 
+#### The lookahead race: a search that sees danger everywhere
+
+A census of the 100 tactics games (302 deaths, base rate down to 1.16 per 100
+commitments) found the race check failing differently: **at 261 of 302 deaths (86%)
+every option had already lost the race**, and the last decision that still had a safe
+option was 1-4 decisions earlier - where Pac-Man took the safe move in all 302 cases. The
+check looked one corridor ahead; the traps were two to four deep.
+
+`code-planner-lookahead` adds `lookahead=3`: a move that wins its own race is charged
+`TRAP_PENALTY` (150) if no onward corridor from its far end wins its race and is itself
+escapable, three corridors deep, Pac-Man's time accumulating against the killers' fixed
+distance field (~0.06 ms a decision). Ten games, seeds 1337-1346, against the tactics
+games on the same seeds:
+
+| | mean | reached L2 | dots/game | every option flagged |
+|---|---|---|---|---|
+| `code-planner-tactics` | 6,408 | 9 | 352 | 8% of decisions with a choice |
+| `code-planner-lookahead` | 4,671 | 2 | 235 | **26%** |
+
+Lower on 8 of 10 seeds; ten games is not a measurement, but the mechanism did not need
+more. The trap flag fires on ~40% of decisions on top of the race's 25%; once every option
+carries the same penalty the penalty stops discriminating, and the last decision with any
+unflagged option moved to 6+ back for 18 of 30 deaths. **The search is too pessimistic,
+three ways at once:** every ghost is assumed to reach every junction by its shortest path,
+though a ghost is in one place; the ghosts' distances are fixed while Pac-Man's time grows,
+so at three corridors (~15 tiles) nearly every junction is within reach of *some* ghost;
+and the verdict is binary, so escaping by half a tile and by ten score the same.
+
+**Next: score slack, not a verdict.** Charge in proportion to the best margin over a
+move's escape paths, so that when everything is dangerous Pac-Man still takes the least
+dangerous option - which also addresses the 8% of uniform penalties in the plain race.
+After that, predicting each ghost's actual target (Blinky Pac-Man's tile, Pinky four
+ahead, Inky off Blinky, Clyde until he is close) instead of assuming the worst.
+Run: `runs/2026-10-07T16-25-33-eval`.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
