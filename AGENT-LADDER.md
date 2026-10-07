@@ -3011,6 +3011,37 @@ After that, predicting each ghost's actual target (Blinky Pac-Man's tile, Pinky 
 ahead, Inky off Blinky, Clyde until he is close) instead of assuming the worst.
 Run: `runs/2026-10-07T16-25-33-eval`.
 
+#### Graded slack: a lost race is lost
+
+`graded` charges `SLACK_WEIGHT` (50) per tile a move's slack falls short of `SLACK_SAFE`
+(1) instead of a fixed penalty - maximin over onward corridors when combined with the
+lookahead. Ten games each, seeds 1337-1346:
+
+| | mean | dots/game | frames/game | chosen moves that lost their race |
+|---|---|---|---|---|
+| `code-planner-tactics` (binary race) | 6,408 | 352 | 6,989 | 0% |
+| `code-planner-lookahead` (binary, depth 3) | 4,671 | 235 | 5,762 | - |
+| `code-planner-graded` | 4,111 | 223 | 4,950 | **14%** |
+| `code-planner-graded-lookahead` | 2,958 | 152 | 5,116 | **26%** |
+
+**Grading made small losses cheap, and small losses kill.** Binary, a race lost by any
+margin costs 200 and is almost never taken; graded, a race lost by 0.8 tiles costs ~90,
+which ordinary route costs outweigh, so the graded agent took losing corridors on 14% of
+its moves and died sooner. This is what the offline check predicted: on the 100 tactics
+games, how *badly* a race was lost barely changed death within three decisions (22%
+against 24%). **The binary charge is right for the one-step race;** grading can only
+serve as a tie-break above it. And it cannot rescue the lookahead, whose fault is the
+ghost model - graded or binary, assuming every ghost reaches every junction by its
+shortest path charged an option at 62% of decisions.
+
+**Next: predict where each ghost is going.** Pac-Man's ghosts are deterministic: each
+picks, at every intersection, the non-reversing move that brings it nearest its target -
+Blinky Pac-Man's tile, Pinky four ahead, Inky a vector off Blinky, Clyde Pac-Man until
+within eight tiles and his corner after, each its own corner in scatter mode. A predictor
+built on that can be scored offline on the per-frame pixel traces before any tactic
+depends on it. These 20 games are also the first with ghost tiles in the decision records.
+Run: `runs/2026-10-07T16-38-24-eval`.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
