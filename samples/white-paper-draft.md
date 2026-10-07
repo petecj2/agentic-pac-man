@@ -315,39 +315,54 @@ times in this project in different forms, including one test whose docstring ass
 the buggy behaviour as correct, and two that assumed a maze row was a straight corridor
 when it has a wall in the middle of it.
 
+**The router minimised distances Pac-Man could not travel, and it decided the headline.**
+Every distance field was computed on the undirected maze, but Pac-Man cannot reverse
+direction, so a dot one tile behind him was scored as one step away when the real path
+was twenty-one. One life scored zero across 23 decisions while circling past the same
+dots, and two diagnoses read from the decision records were wrong first, because the
+facts on a plan are frozen when it is made and a repeated snapshot looks like a
+measurement. Fixing it lifted both model planners by about 700 points over 100 games
+and reversed the project's main comparison (see *Results*). This one did not present as
+a model limitation so much as a model *verdict*: for a hundred games it read as proof
+that the model added nothing over arithmetic.
+
 The general shape: **a harness bug and a model limitation produce the same symptom - bad
 play - and the harness is the cheaper hypothesis to test.** Any benchmark of this kind
 that does not instrument the harness as carefully as the model is measuring their sum.
 
 ## Results
 
-**Matched conditions: 100 games per arm, 500 games total, identical seeds 1337-1436,
-human speed, no pausing.** This is the only internally consistent comparison in the
-project and the format every result from here on should use.
+**Matched conditions: 100 games per arm, identical seeds 1337-1436, human speed, no
+pausing.** This is the only internally consistent comparison in the project and the
+format every result from here on should use. The three planner arms were run twice: once
+on the original router, and again after the routing bug described below was fixed. The
+table is the second run. `ghost-aware` and `dot-seeker` do not use that router, so their
+rows are unchanged.
 
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus lives | cost |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `code-planner` | 100 | **5,100** | 4,825 | 2,905 | **15,640** | **51%** | **6** | **298** | **4** | $0 |
-| `jev-planner` (typed model picks goals) | 100 | 4,499 | 4,265 | 1,670 | 9,480 | 27% | 0 | 237 | 0 | $0.73 |
+| `jev-planner` (typed model picks goals) | 100 | **5,174** | **4,980** | 1,675 | 11,980 | 31% | 0 | **253** | 1 | $0.73 |
+| `code-planner` (hand-written ranking) | 100 | 4,362 | 4,190 | 1,484 | 10,320 | **37%** | 2 | 248 | 1 | $0 |
+| `haiku-planner` (text model picks goals) | 100 | 4,172 | 3,635 | 2,345 | **13,140** | 22% | **3** | 227 | **5** | $6.80 |
 | `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 9,910 | 8% | 0 | 194 | 0 | $0 |
-| `haiku-planner` (text model picks goals) | 100 | 3,406 | 3,200 | 1,653 | 9,090 | 10% | 1 | 198 | 0 | $6.32 |
-| `dot-seeker` | 100 | 3,102 | 2,840 | 1,071 | 6,870 | **33%** | 1 | **240** | 0 | $0 |
+| `dot-seeker` | 100 | 3,102 | 2,840 | 1,071 | 6,870 | 33% | 1 | 240 | 0 | $0 |
 
-Paired on identical seeds, 95% bootstrap intervals:
+On identical seeds, 95% bootstrap intervals:
 
 | comparison | difference | verdict |
 |---|---|---|
-| `code-planner` − `jev-planner` | +601 [−54, +1,264] | not distinguishable |
-| `code-planner` − `haiku-planner` | **+1,694 [+1,107, +2,299]** | **distinguishable** |
-| `jev-planner` − `haiku-planner` | **+1,093 [+578, +1,597]** | **distinguishable** |
-| `jev-planner` − `ghost-aware` | **+743 [+314, +1,180]** | **distinguishable** |
-| `haiku-planner` − `ghost-aware` | −350 [−788, +93] | not distinguishable |
-| `haiku-planner` − `dot-seeker` | +304 [−59, +682] | not distinguishable |
+| `jev-planner` − `code-planner` | **+812 [+372, +1,247]** | **distinguishable** |
+| `jev-planner` − `haiku-planner` | **+1,002 [+429, +1,547]** | **distinguishable** |
+| `code-planner` − `haiku-planner` | +190 [−373, +714] | not distinguishable |
+| `jev-planner` − `ghost-aware` | **+1,418 [+980, +1,844]** | **distinguishable** |
+| `code-planner` − `ghost-aware` | **+606 [+194, +995]** | **distinguishable** |
+| `haiku-planner` − `ghost-aware` | +415 [−106, +946] | not distinguishable |
+| `haiku-planner` − `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
 The columns matter in different ways. **Mean and median** are hostage to a standard
-deviation of 1,100-2,900, so differences under about 600 points are not resolvable at
-n=100 - resolving a 10% effect would need roughly 250 games an arm. **Cleared L1,
-reached L3 and bonus lives are categorical** and separate the agents far more cleanly.
+deviation of 1,000-2,300, so differences under about 500 points are not resolvable at
+n=100 - resolving a 10% effect would need roughly 150 games an arm. **Cleared L1,
+reached L3 and bonus lives are categorical** and separate the agents more cleanly.
 **Dots per game** is the honest measure of board coverage, because score can be inflated
 by a single well-worked frightened window.
 
@@ -369,10 +384,9 @@ The five-arm table contains a result that took a free control arm to find, and i
 undoes a claim an earlier draft of this paper made twice.
 
 **`dot-seeker` - the simplest useful heuristic, which walks to the nearest dot and does
-nothing else - clears level 1 in 33% of games.** That is more often than the model
-planner's 27% and four times `ghost-aware`'s 8%. It also eats **240 dots a game, more
-than the model planner's 237.** And it has the **lowest mean score of every competent
-agent.**
+nothing else - clears level 1 in 33% of games.** That is more often than the typed-model
+planner's 31% and four times `ghost-aware`'s 8%, and it eats **240 dots a game**, within
+13 of the best planner. And it has the **lowest mean score of every competent agent.**
 
 So clearing boards is not what planning bought, and an earlier version of this paper was
 wrong to say it was. Coverage and score come apart:
@@ -381,108 +395,109 @@ wrong to say it was. Coverage and score come apart:
 |---|---|---|
 | `dot-seeker` | good (33% cleared, 240 dots) | **worst** (3,102) |
 | `ghost-aware` | **poor** (8% cleared, 194 dots) | solid (3,757) |
-| `code-planner` | **best** (51%, 298 dots) | **best** (5,100) |
+| `jev-planner` | good (31% cleared, 253 dots) | **best** (5,174) |
 
 `dot-seeker` eats the board and dies doing it. `ghost-aware` survives and eats ghosts,
 scoring well while leaving a third of the board uneaten. They are optimising different
 things, and each is good at its own.
 
-**What is actually distinctive about the planner is being good at both at once** - and
-only the code-driven one manages it. It is the only agent that clears boards *and*
-survives them, which is why it is the only one to reach level 3 more than once and the
-only one to earn bonus lives.
+**What is actually distinctive about the planners is being good at both at once.**
+`jev-planner` and `code-planner` cover the board as well as `dot-seeker` does while
+scoring 1,260-2,070 points more, which is the difference between eating the board and
+surviving it.
 
 ### Is It Jev, Or Is It Models?
 
 That was the question the second goal model was built to answer, and the answer is
 layered.
 
-**It is not just Jev - a text model did worse.** `haiku-planner` is 1,093 points below
-the typed-decision model with the interval well clear of zero, on the same prompt, the
-same facts, the same executor and the same seeds. Two different model families both end
-up behind a hand-written ranking over the same goals.
+**The typed-decision model is the best goal-chooser measured.** `jev-planner` beats the
+hand-written ranking by 812 [+372, +1,247] on the same prompt, the same facts, the same
+executor and the same seeds, and beats `ghost-aware` by 1,418.
 
-**But the typed-decision model is not merely tracking the heuristics.** It beats
-`ghost-aware` by 743 [+314, +1,180] and `dot-seeker` by about 1,400. The text model does
-neither: it is indistinguishable from `ghost-aware` (−350 [−788, +93]) and from
-`dot-seeker` (+304 [−59, +682]). So a model in the Goal Loop can add real value over
-forty lines of heuristic - one of the two did - and neither can clearly beat the
-arithmetic built from watching them fail.
+**The text model is not.** `haiku-planner` is 1,002 points below the typed model with the
+interval well clear of zero, and indistinguishable from the hand-written ranking (−190
+[−714, +373]) and from `ghost-aware` (+415 [−106, +946]). So it is not "models": it is
+this kind of model, or this model, at this latency.
 
-**And it cost 8.7 times more to be worse.** $6.32 against $0.73 for the same 100 games.
+**And it cost 9.3 times more to be worse.** $6.80 against $0.73 for the same 100 games.
 
-**One confound this run cannot settle, and it favours the conclusion being overturned
-rather than confirmed.** The text model makes **16 plans a game against the typed
-model's 30**, because only one request is in flight at a time and a ~1.4-second call
-means triggers fire and are skipped. It is both slower and apparently worse, and these
-100 games cannot separate those. The clean test is to throttle the fast model to the slow
-one's latency and re-run: if it falls to the same level the gap is latency, and if it
-holds the gap is judgement. That has not been done, so "a text model chooses goals worse"
-should be read as "a text model, at the latency a text model has, plays worse" - which is
-the honest version and still the one that matters for anyone building this.
+**The text model does have one striking strength.** It earned a bonus life in **5 of 100
+games** - more than any other agent in the project - and reached level 3 three times.
+Its spread is the widest in the table (sd 2,345): when it survives it goes far, and more
+often it does not.
 
-### The Control Beat the Model
+**One confound this run cannot settle.** The text model makes **18 plans a game against
+the typed model's 30**, because only one request is in flight at a time and a
+~1.4-second call means triggers fire and are skipped. It is both slower and worse, and
+these 100 games cannot separate those. The clean test is to throttle the fast model to
+the slow one's latency and re-run: if it falls to the same level the gap is latency, and
+if it holds the gap is judgement. That has not been done, so "a text model chooses goals
+worse" should be read as "a text model, at the latency a text model has, plays worse" -
+which is the honest version and still the one that matters for anyone building this.
 
-The honest reading is not "the LLM won". It is almost the opposite, and it only became
-visible at a hundred games per arm.
+### The Control, and the Bug That Made It Look Like It Won
+
+The honest reading took three hundred-game runs to reach, and each one reversed the one
+before.
 
 **The architecture works.** Every reactive, single-shot LLM agent topped out at 2,000.
-The code-driven planner averages 5,100, clears level 1 in **51 of 100 games**, reaches
-level 3 six times where every other arm managed at most one, and scored 15,640 at best.
-Having a plan and committing to it is worth a great deal.
+The three planners average 4,172-5,174, clear level 1 in 22-37% of games, and all three
+have reached level 3. Having a plan and committing to it is worth a great deal.
 
-**And it is the first agent here that regularly earns a bonus life.** Pac-Man awards an
-extra life at 10,000 points, which takes clearing level 1 and then making real progress
-into level 2. It is a milestone a half-decent human player reaches without thinking about
-it, and across **3,002 recorded games** in this project it had happened six times in
-total. Searching every run:
+**And planners are the first agents here that regularly earn a bonus life.** Pac-Man
+awards an extra life at 10,000 points, which takes clearing level 1 and then making real
+progress into level 2. It is a milestone a half-decent human player reaches without
+thinking about it, and across the first **3,002 recorded games** in this project it had
+happened six times in total. Searching every run:
 
 | agent | games | games earning a bonus life | rate |
 |---|---|---|---|
-| **code planner** | 102 | **4** | **1 in 25** |
+| **`haiku-planner`, directed routing** | 100 | **5** | **1 in 20** |
+| `code-planner`, original routing | 102 | 4 | 1 in 25 |
+| `jev-planner`, directed routing | 100 | 1 | 1 in 100 |
+| `code-planner`, directed routing | 100 | 1 | 1 in 100 |
 | `ghost-aware-sparse` | 220 | 3 | 1 in 73 |
 | `ghost-aware-dense` | 220 | 1 | 1 in 220 |
 | `ghost-aware-frightened` | 440 | 1 | 1 in 440 |
 | `ghost-aware` | 767 | 1 | 1 in 767 |
 | `dot-seeker` | 669 | 0 | - |
-| LLM planner | 102 | 0 | - |
+| `jev-planner`, original routing | 102 | 0 | - |
+| `haiku-planner`, original routing | 100 | 0 | - |
 | every other agent | 880 | 0 | - |
 
 So the bonus life was not unreachable - a few heuristic games had stumbled across it.
-What changed is that it stopped being a freak result. The code planner earns one **thirty
-times more often than `ghost-aware`** and nearly three times more often than any agent
-before it, at 11,210, 12,870, 13,520 and 15,640 points. No agent on the LLM line has ever
-earned one.
+What changed is that it stopped being a freak result. That is the cleanest single
+statement of what the planning architecture bought, because a bonus life cannot be
+accumulated by playing one life well. It requires surviving a board, and then another.
 
-That is the cleanest single statement of what the planning architecture bought, because a
-bonus life cannot be accumulated by playing one life well. It requires surviving a board,
-and then another.
+**Whether the model choosing the plans helps took three runs to answer.** The test is to
+replace the goal model with a hand-written ranking over the *same* goals, the *same*
+measured facts and the *same* executor - one function's difference.
 
-**The model choosing the plans cannot be shown to help, and may cost.** Replace the goal
-model with a hand-written ranking over the *same* goals, the *same* measured facts and
-the *same* executor - one function's difference - and the score goes up by **601 points,
-95% interval [-54, +1,264]**. The code is ahead, but the interval includes zero, and
-separating it would need about 220 games an arm.
+1. **The first hundred games read +1,071 [+448, +1,702] to the hand-written ranking,
+   distinguishable** - and were written up as the model's contribution being negative.
+   Then building a second goal model required about 1,754 extra tokens of context to
+   clear a caching threshold - a scoring table, seven worked goal choices, a weighing
+   order - and the first model's hundred games had been played **without any of it.**
+2. **Moving that content into the shared prompt and re-running was worth +470 [+43,
+   +895]** to the model, and the gap became **+601 [−54, +1,264]**: the code still ahead,
+   but not resolved. *The two arms had not been shown the same thing, and the conclusion
+   had turned on that rather than on the models.*
+3. **Then the router was found to be minimising distances Pac-Man could not travel.**
+   Every distance field had been computed on the undirected maze, but Pac-Man
+   cannot reverse, so a dot one tile behind him was scored as one step away when it was
+   twenty-one (see *Correctness*, above). Fixed and re-run on the same seeds, both models gained (+675 and +766, each
+   clear of zero) and the hand-written ranking did not (−738). **The typed-decision model
+   now beats the ranking by 812 [+372, +1,247].**
 
-That number has a history worth telling, because the first version of it was wrong. The
-comparison initially read **+1,071 [+448, +1,702], distinguishable** - and was written up
-as the model's contribution being negative. Then building a second goal model required
-about 1,754 extra tokens of context to clear a caching threshold - a scoring table,
-seven worked goal choices, a weighing order - and the first model's hundred games had
-been played **without any of it.** Moving that content into the shared prompt and
-re-running those hundred games was worth **+470 [+43, +895]**, which took the gap from
-resolved to not resolved. *The two arms had not been shown the same thing, and the
-conclusion turned on that rather than on the models.*
+Two of the three verdicts were artefacts of the harness: one of what the arms were shown,
+one of how the shared executor measured distance. Neither looked like a harness problem
+at the time. Both looked like a finding about models.
 
-**But the model planner does clearly beat the heuristic**, by **+743 [+314, +1,179]** -
-where on the thinner prompt it had been indistinguishable from it. So planning with a
-model is worth something real over forty lines of hand-written logic. It is the *code*
-planner it cannot clearly beat.
-
-**What survives unambiguously is the gap in finishing boards.** The code planner clears
-level 1 in **51 of 100 games** against the model planner's 27 and the heuristic's 8, and
-reaches level 3 six times where neither other arm reached it once. That is categorical
-rather than a difference of means, and it is the clearest statement in the comparison.
+The categorical metrics do not all agree with the mean. The hand-written ranking still
+clears level 1 slightly more often (37% against 31%) while scoring 812 less; the model
+earns its points in how it plays the boards it reaches, not in reaching more of them.
 
 The enriched prompt also showed *how* a model's goal choice improves, which is more
 interesting than that it did: energizer goals rose **46%**, hunting **26%**, and the
@@ -492,28 +507,31 @@ did not move at all.
 
 And the model's own confidence was oddly honest about this. It reported a mean of
 **0.454** across those games - below the 0.6 floor its own documentation gives for acting
-automatically rather than deferring to a fallback - and the fallback did indeed score
-higher. That gate was deliberately *counted rather than implemented*, so that the score
+automatically rather than deferring to a fallback - and on the original router the
+fallback did score higher. That gate was deliberately *counted rather than implemented*, so that the score
 would stay attributable to one agent. Enriching the prompt moved the mean confidence
 barely at all, to 0.476, while moving the score by 470 points: **the model got better
 without feeling better**, which is a poor advertisement for self-reported confidence as a
-routing signal even when its level happens to point the right way.
+routing signal. On directed routing it no longer even points the right way: the typed
+model reports 0.486 and beats the fallback by 812, while the text model reports 0.782
+and scores 1,002 less than the typed one.
 
 A smaller trap in the same place. On a single hand-made opening board, the enriched
 prompt took confidence from 0.72 to 0.95, which looked like a strong effect and turned
 out to describe nothing - the in-game mean moved by 0.02. One state is not a
 measurement, which this project has now had to learn at least three times.
 
-The one correction this run forces on the section above: **`ghost-aware` does clear
+One correction the hundred-game runs forced on an earlier draft: **`ghost-aware` does clear
 levels** - 8 times in 100 - which an earlier draft of this paper denied. That claim came
 from a sample capture in which nothing got below 60 dots remaining, and it was wrong as
-a general statement. The real contrast is 51% against 8%, which is a better finding
-anyway, and belongs to the architecture rather than to the model.
+a general statement. The real contrast is 22-37% for the planners against 8%, which is
+a better finding anyway, and belongs to the architecture rather than to the model.
 
 **It costs about half a cent a game** - measured at $0.0049 across those 100 games,
 because the goal model is consulted 20-40 times rather than at every junction. That is
-forty times cheaper than the per-decision Haiku agent at $0.22 a game. The code planner
-costs nothing, which is now the awkward part of the economics.
+forty times cheaper than the per-decision Haiku agent at $0.22 a game. On the original
+router the code planner cost nothing and scored more, which was the awkward part of the
+economics. On directed routing, $0.73 per hundred games buys 812 points.
 
 ## What Ten Games Can and Cannot Tell You
 
@@ -526,14 +544,19 @@ differences under about 1,500 are simply not resolvable. Three of those four run
 inside each other's noise. Within a *single* game, the three lives routinely scored
 160, 2,230 and 770.
 
-**Those ten-game runs pointed the wrong way.** They had the model-driven planner at
-4,277 and single games of the code-driven control at 3,250-3,620 - the reverse of the
-true order. At n=10 the standard error is around 540 and the real gap of ~1,071 was
-invisible beneath it. Four consecutive runs supported a conclusion that a hundred games
-per arm overturned. Pooled across the three arms the standard deviation is **1,994**, so
-resolving a 10% effect needs about **245 games per agent**: at 100 games the 21% gap
-between the planners is resolved and the 7% gap between the LLM planner and the
-heuristic is not.
+**Those ten-game runs were right for the wrong reason.** They had the model-driven
+planner at 4,277 and single games of the code-driven control at 3,250-3,620. A hundred
+games per arm on the same code then reversed that, putting the control ahead by 1,071:
+at n=10 the standard error is around 540, and a gap that size was invisible beneath it.
+The hundred-game order was itself reversed again once the routing bug was fixed, and the
+model is now ahead - but the ten-game runs were measured on the broken router, where the
+hundred games say the control was ahead. Agreeing with the final answer is not the same
+as having measured it.
+
+Pooled across the three planner arms on directed routing the standard deviation is about
+1,870, so resolving a 10% effect needs about **210 games per agent**: at 100 games the
+812-point gap between the two strongest planners is resolved, and the 190-point gap
+between the hand-written ranking and the text model is not.
 
 If there is one transferable lesson in this project, it is that **an agent architecture
 cannot be evaluated at the sample sizes that feel sufficient while you are building
@@ -566,24 +589,26 @@ function is interaction will reliably tell you it does nothing.**
 ## Where It Stands
 
 A two-loop agent - a slow planner choosing tactical goals, fast code executing them -
-is the first thing in this project to play Pac-Man well: it clears level 1 in half its
-games, reaches level 3, and beats the best hand-written heuristic by 1,343 points over
-100 games. Every single-shot LLM configuration scored half as much or less.
+is the first thing in this project to play Pac-Man well. With a typed-decision model
+choosing the goals it averages 5,174, clears level 1 in a third of its games, and beats
+the best hand-written heuristic by 1,418 points over 100 games. Every single-shot LLM
+configuration scored less than half as much.
 
-But the planner that does that has **no model in it.** The version where a model picks
-the goals is 1,071 points worse, and indistinguishable from the heuristic. The
-architecture was the finding; the model was not. A fair summary of this project is that
-it spent most of its effort discovering what to ask, and the answer - a committed
-tactical goal, re-chosen a few dozen times a game, executed by exact arithmetic - turns
-out to be answerable without an LLM at all on a board this small and this well
-instrumented.
+**The model in it earns its place, but only just, and only one kind of model.** Replacing
+it with a hand-written ranking over the same goals and facts costs 812 points; replacing
+it with a text model costs about a thousand. For most of this project the reading was the
+opposite - that the judgement collapsed into arithmetic and the planner needed no model
+at all - and that reading was produced by two harness problems, one in what the arms
+were shown and one in how the shared executor measured distance. The architecture was
+the finding throughout. What the model adds on top of it is real but modest, and was
+twice hidden by the harness.
 
-That is not a result against language models. It is a result about **where the
-uncertainty actually lives.** Everything the model was asked to judge here was
-ultimately a function of facts the harness could measure exactly, and once those facts
-were extracted properly the judgement collapsed into arithmetic. The open question is
-what happens when the facts cannot be extracted - which is the ordinary case outside an
-emulator with a documented memory map.
+That is not a result for or against language models. It is a result about **where the
+uncertainty actually lives.** Everything the model was asked to judge here was a function
+of facts the harness could measure exactly, and once those facts were extracted properly
+- and routed properly - the margin a model could add was a few hundred points over a
+careful ranking. The open question is what happens when the facts cannot be extracted,
+which is the ordinary case outside an emulator with a documented memory map.
 
 What it cannot do is **learn.** Every game begins from the same frozen priors: a ghost
 occupancy table measured under a different policy, with selection bias that cannot be
