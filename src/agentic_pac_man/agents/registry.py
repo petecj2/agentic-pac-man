@@ -511,6 +511,26 @@ def _register_builtins() -> None:
                                       race_check=True, predict=True),
     )
 
+    register(
+        AgentSpec(
+            name="code-planner-hybrid",
+            tier=6,
+            summary=(
+                "code-planner-tactics' worst-case corridor race, unchanged, plus a "
+                "lookahead against predicted ghost paths: a move that wins its own race "
+                "is still charged if a predicted ghost meets Pac-Man on it or on every "
+                "continuation two corridors on. Prediction adds warnings and never "
+                "removes one - code-planner-predict's misses came from trusting it to. "
+                "code-planner-tactics on the same seeds is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-hybrid",
+                                      race_check=True, predict_lookahead=True),
+    )
+
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
         def factory(seed: int):

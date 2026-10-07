@@ -556,6 +556,7 @@ class JevPlannerAgent:
         lookahead: int = 0,
         graded: bool = False,
         predict: bool = False,
+        predict_lookahead: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -572,6 +573,11 @@ class JevPlannerAgent:
         #: Race against predicted ghost paths rather than worst-case distances
         #: (:data:`PREDICT_DEPTH`). Only meaningful with `race_check`.
         self.predict = predict
+        #: Keep the worst-case one-step race and use predicted ghosts only to look
+        #: further: a move whose own race is won is charged `TRAP_PENALTY` if a
+        #: predicted ghost meets Pac-Man on it or on every continuation
+        #: `PREDICT_DEPTH` corridors on. Prediction can add warnings, never remove one.
+        self.predict_lookahead = predict_lookahead
         #: Per ghost, its last tile and heading, for the rollouts.
         self._ghost_track: dict[str, tuple[Tile, Direction | None]] = {}
         #: Frames into the current life spent unfrightened, for scatter/chase.
@@ -1030,7 +1036,7 @@ class JevPlannerAgent:
         self.decisions += 1
         self._last_frame = view.frame
         self._last_sample = occupancy_sample(view)
-        if self.predict:
+        if self.predict or self.predict_lookahead:
             self._track(view)
         # Once per decision, on this thread: `candidates` and `_route` only read
         # the result, so nothing here races the planner thread.
@@ -1392,7 +1398,7 @@ class JevPlannerAgent:
             core = None
         pull = pathing.directed_field({core}, toll) if core is not None else {}
 
-        if self.predict and view.tile is not None:
+        if (self.predict or self.predict_lookahead) and view.tile is not None:
             # Worst case only for killers already close; the model handles the rest.
             near_tiles = frozenset(
                 tile for tile in killers
@@ -1458,7 +1464,20 @@ class JevPlannerAgent:
                         cost += COMMIT_WEIGHT * max(
                             0, len(committed) - COMMIT_FREE
                         )
-                if self.race_check and self.predict:
+                if self.race_check and self.predict_lookahead:
+                    run = forced_run(view.tile, destination)
+                    lost = self._race(threat, run, dots)
+                    if lost is not None:
+                        cost += RACE_PENALTY
+                        races[move.name] = lost
+                    else:
+                        state = self._ghost_state(view)
+                        state, hit = self._advance(state, view.tile, run, dots, mode, speed)
+                        if hit or not self._clear_ahead(state, run, view.tile, dots, mode,
+                                                        speed, PREDICT_DEPTH):
+                            cost += TRAP_PENALTY
+                            traps.append(move.name)
+                elif self.race_check and self.predict:
                     run = forced_run(view.tile, destination)
                     lost = self._race(near, run, dots) if near else None
                     if lost is None:
@@ -1523,8 +1542,9 @@ class JevPlannerAgent:
             **({"race": races} if self.race_check and not self.graded else {}),
             # Moves whose own race is won but whose far end has no escapable onward
             # corridor within `lookahead`. Absent when the lookahead is off.
-            **({"trap": traps} if (self.lookahead and not self.graded) or self.predict else {}),
-            **({"mode": mode} if self.predict else {}),
+            **({"trap": traps} if (self.lookahead and not self.graded)
+               or self.predict or self.predict_lookahead else {}),
+            **({"mode": mode} if self.predict or self.predict_lookahead else {}),
             # Each move's slack in tiles (killers' time minus Pac-Man's, less the
             # margin), maximin over `lookahead` corridors. Absent when not graded.
             **({"slack": slacks} if self.graded else {}),

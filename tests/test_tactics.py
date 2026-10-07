@@ -307,3 +307,30 @@ def test_the_predict_agent_is_tactics_plus_prediction():
     a = registry.create("code-planner-predict", seed=1)
     assert (a.race_check, a.predict, a.lookahead, a.graded) == (True, True, 0, False)
     assert registry.create("code-planner-tactics", seed=1).predict is False
+
+
+# -- the hybrid: worst-case race, predicted lookahead -------------------------------
+
+def hybrid():
+    a = agent(True)
+    a.predict_lookahead = True
+    return a
+
+
+def test_the_hybrid_keeps_every_worst_case_race_warning():
+    """The +1,928 tactic stays intact: a ghost racing for the far end is charged
+    whatever its predicted path."""
+    ghost = tile_at(6, TRAP, at_least=10)
+    assert "DOWN" in route(hybrid(), ghost)["race"]
+    assert route(hybrid(), ghost)["chosen"] != "DOWN"
+
+
+def test_the_hybrid_adds_a_trap_when_prediction_says_so(monkeypatch):
+    monkeypatch.setattr(JevPlannerAgent, "_clear_ahead", classmethod(lambda *a: False))
+    r = route(hybrid(), tile_at(12, TRAP, at_least=10))
+    assert "DOWN" in r["trap"] and "DOWN" not in r["race"]
+
+
+def test_the_hybrid_agent_is_tactics_plus_a_predicted_lookahead():
+    a = registry.create("code-planner-hybrid", seed=1)
+    assert (a.race_check, a.predict_lookahead, a.predict, a.lookahead) == (True, True, False, 0)
