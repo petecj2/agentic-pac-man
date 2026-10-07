@@ -314,6 +314,18 @@ DOT_DRAG = 0.125
 #: deep. Below `RACE_PENALTY` because the trap closes a corridor later.
 TRAP_PENALTY = 150.0
 
+#: Graded slack (`graded`): instead of a fixed charge for a lost race or a trap, a move
+#: is charged `SLACK_WEIGHT` per tile its slack falls short of `SLACK_SAFE`. Slack is
+#: the killers' time to a junction minus Pac-Man's, less `RACE_MARGIN`; a move's slack
+#: is its best path's worst junction (maximin) over `lookahead` onward corridors.
+#:
+#: The binary lookahead flagged every option at 26% of decisions with a choice, at
+#: which point a uniform penalty stops discriminating. Graded, the least-dangerous
+#: option still wins when all are dangerous. At slack 0 the charge is 50; at -3, 200 -
+#: the old fixed race penalty.
+SLACK_WEIGHT = 50.0
+SLACK_SAFE = 1.0
+
 #: Onward corridors searched beyond the first. The last way out was at most four
 #: decisions before death, so the first move plus three onward covers it.
 LOOKAHEAD_DEPTH = 3
@@ -377,6 +389,15 @@ def occupancy_sample(view: GameView) -> dict | None:
 def _run_time(run: list[Tile], dots: frozenset) -> float:
     """Pac-Man's time along a corridor, in tiles: its length plus the dot drag."""
     return len(run) + DOT_DRAG * sum(1 for tile in run if tile in dots)
+
+
+def _slack(threat: dict, tile: Tile, arrive: float) -> float:
+    """Tiles to spare at ``tile``: the nearest killer's distance minus Pac-Man's
+    arrival, less `RACE_MARGIN`. Infinite when no killer can reach it."""
+    ghost = pathing.distance_to_nearest(threat, tile)
+    if ghost == pathing.UNREACHABLE:
+        return float("inf")
+    return ghost - arrive - RACE_MARGIN
 
 
 def _lost(threat: dict, tile: Tile, arrive: float) -> list[float] | None:
@@ -507,6 +528,7 @@ class JevPlannerAgent:
         plan_delay_s: float = 0.0,
         race_check: bool = False,
         lookahead: int = 0,
+        graded: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -517,6 +539,12 @@ class JevPlannerAgent:
         #: Onward corridors to search for a way out after a move's own race is won
         #: (:data:`TRAP_PENALTY`); 0 is off. Only meaningful with `race_check`.
         self.lookahead = lookahead
+        #: Charge by slack (:data:`SLACK_WEIGHT`) instead of the fixed race and trap
+        #: penalties. Only meaningful with `race_check`.
+        self.graded = graded
+        #: Each ghost's tile at the last decision, for the record - so a tactic can be
+        #: replayed offline against the real positions, not just the gaps.
+        self._ghost_tiles: dict[str, list[int] | None] = {}
         #: Artificial latency added to every in-game plan call, for the throttle
         #: test: does `jev-planner` fall to `haiku-planner`'s score when it is made
         #: as slow as Haiku? Not applied to priming, which runs in pre-play dead
@@ -845,6 +873,7 @@ class JevPlannerAgent:
             past.append(gap)
 
         self._gaps = gaps
+        self._ghost_tiles = {g.name: list(g.tile) if g.tile else None for g in view.ghosts}
         self._closing = frozenset(closing)
         self._threatening = frozenset(threatening)
         if threatening:
@@ -1152,7 +1181,8 @@ class JevPlannerAgent:
             "ghosts": [
                 {"name": name, "gap": gap,
                  "threatening": name in self._threatening,
-                 "closing": name in self._closing}
+                 "closing": name in self._closing,
+                 "tile": self._ghost_tiles.get(name)}
                 for name, gap in sorted(self._gaps.items())
             ],
             "window_age_frames": self._window_opened,
@@ -1326,6 +1356,7 @@ class JevPlannerAgent:
         scored: list[tuple[float, Direction]] = []
         races: dict[str, list[float]] = {}
         traps: list[str] = []
+        slacks: dict[str, float] = {}
         for move in moves:
             destination = maze.step(view.tile, move)
             if destination is None:
@@ -1379,7 +1410,19 @@ class JevPlannerAgent:
                         cost += COMMIT_WEIGHT * max(
                             0, len(committed) - COMMIT_FREE
                         )
-                if self.race_check:
+                if self.race_check and self.graded:
+                    run = forced_run(view.tile, destination)
+                    arrive = _run_time(run, dots)
+                    slack = min(
+                        _slack(threat, run[-1], arrive),
+                        self._best_slack(threat, run[-1], _heading_into(view.tile, run),
+                                         arrive, dots, self.lookahead),
+                    )
+                    if slack < SLACK_SAFE:
+                        cost += SLACK_WEIGHT * (SLACK_SAFE - slack)
+                    if slack != float("inf"):
+                        slacks[move.name] = round(slack, 2)
+                elif self.race_check:
                     run = forced_run(view.tile, destination)
                     lost = self._race(threat, run, dots)
                     if lost is not None:
@@ -1414,10 +1457,13 @@ class JevPlannerAgent:
             "options": {m.value: round(c, 1) for c, m in scored},
             # Moves charged for losing the corridor race: [Pac-Man's time to the
             # far end, the nearest killer's], in tiles. Absent when the check is off.
-            **({"race": races} if self.race_check else {}),
+            **({"race": races} if self.race_check and not self.graded else {}),
             # Moves whose own race is won but whose far end has no escapable onward
             # corridor within `lookahead`. Absent when the lookahead is off.
-            **({"trap": traps} if self.lookahead else {}),
+            **({"trap": traps} if self.lookahead and not self.graded else {}),
+            # Each move's slack in tiles (killers' time minus Pac-Man's, less the
+            # margin), maximin over `lookahead` corridors. Absent when not graded.
+            **({"slack": slacks} if self.graded else {}),
         }
         return Instruction.of(chosen)
 
@@ -1435,6 +1481,29 @@ class JevPlannerAgent:
         if not run or not threat:
             return None
         return _lost(threat, run[-1], _run_time(run, dots))
+
+    @classmethod
+    def _best_slack(cls, threat: dict, tile: Tile, heading: Direction, elapsed: float,
+                    dots: frozenset, depth: int) -> float:
+        """The best worst-case slack from ``tile`` over ``depth`` onward corridors:
+        over the routes out, maximise the smallest slack met along each. Infinite at
+        depth 0 (no further constraint); minus infinity if there is no way on."""
+        if depth <= 0 or not threat:
+            return float("inf")
+        best = float("-inf")
+        for move in maze.legal_moves(tile, heading):
+            nxt = maze.step(tile, move)
+            if nxt is None:
+                continue
+            run = forced_run(tile, nxt)
+            arrive = elapsed + _run_time(run, dots)
+            here = _slack(threat, run[-1], arrive)
+            if here <= best:
+                continue                                 # cannot beat the best route
+            onward = cls._best_slack(threat, run[-1], _heading_into(tile, run),
+                                     arrive, dots, depth - 1)
+            best = max(best, min(here, onward))
+        return best
 
     @classmethod
     def _escapes(cls, threat: dict, tile: Tile, heading: Direction, elapsed: float,

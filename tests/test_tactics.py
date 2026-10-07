@@ -183,3 +183,58 @@ def test_the_lookahead_agent_adds_only_the_lookahead():
     a = registry.create("code-planner-lookahead", seed=1)
     assert (a.race_check, a.lookahead) == (True, LOOKAHEAD_DEPTH)
     assert registry.create("code-planner-tactics", seed=1).lookahead == 0
+
+
+# -- graded slack ----------------------------------------------------------------
+
+from agentic_pac_man.agents.jev_planner import SLACK_SAFE, SLACK_WEIGHT  # noqa: E402
+
+
+def test_best_slack_takes_the_best_route_and_its_worst_junction():
+    """Every way on is threatened - one lightly, the rest closely - so the best route's
+    slack is set by the light one."""
+    routes = {}
+    for move in maze.legal_moves(EXIT, Direction.DOWN):
+        run = forced_run(EXIT, maze.step(EXIT, move))
+        routes[run[-1]] = run
+    good, *rest = sorted(routes)
+    threat = {good: 20, **{tile: 2 for tile in rest}}
+    best = JevPlannerAgent._best_slack(threat, EXIT, Direction.DOWN, 6.0, frozenset(), 1)
+    assert best == pytest.approx(20 - (6.0 + len(routes[good])) - RACE_MARGIN)
+
+
+def test_best_slack_is_unbounded_with_no_killer_and_at_depth_zero():
+    assert JevPlannerAgent._best_slack({}, EXIT, Direction.DOWN, 6.0, frozenset(), 3) == float("inf")
+    assert JevPlannerAgent._best_slack({EXIT: 0}, EXIT, Direction.DOWN, 6.0, frozenset(), 0) == float("inf")
+
+
+def graded(lookahead=0):
+    a = agent(True)
+    a.graded, a.lookahead = True, lookahead
+    return a
+
+
+def test_graded_charges_in_proportion_to_the_shortfall():
+    """Same board with and without grading: the only difference in a move's cost is
+    SLACK_WEIGHT for every tile its slack falls short of SLACK_SAFE."""
+    for distance in (6, 9):
+        ghost = tile_at(distance, TRAP, at_least=10)
+        with_slack, without = route(graded(), ghost), route(agent(False), ghost)
+        slack = with_slack["slack"]["DOWN"]
+        expected = SLACK_WEIGHT * max(0.0, SLACK_SAFE - slack)
+        assert with_slack["options"]["DOWN"] - without["options"]["DOWN"] == pytest.approx(
+            expected, abs=0.11)
+
+
+def test_graded_still_turns_away_from_the_opening_trap():
+    r = route(graded(), tile_at(6, TRAP, at_least=10))
+    assert r["chosen"] != "DOWN"
+    assert "race" not in r and "trap" not in r
+
+
+def test_the_graded_agents_differ_from_tactics_only_by_grading_and_depth():
+    g = registry.create("code-planner-graded", seed=1)
+    gl = registry.create("code-planner-graded-lookahead", seed=1)
+    assert (g.race_check, g.graded, g.lookahead) == (True, True, 0)
+    assert (gl.race_check, gl.graded, gl.lookahead) == (True, True, LOOKAHEAD_DEPTH)
+    assert registry.create("code-planner-tactics", seed=1).graded is False

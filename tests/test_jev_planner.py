@@ -1574,13 +1574,15 @@ def test_threatening_decisions_are_counted():
 
 def test_the_note_records_ghost_gaps_and_pursuit():
     """Whether a death happened under pursuit or into a ghost that was not even
-    hunting could not be told apart from the ten-game records."""
+    hunting could not be told apart from the ten-game records. The tile is there so a
+    tactic can be replayed offline against where the ghosts actually were."""
     a, _ = agent(choice="clear_bot-left")
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (21, 24)),)))
     a.decide(make_view(tile=(15, 24), ghosts=(("blinky", (18, 24)),)))
     note = a.note()
     assert note["ghosts"] == [
-        {"name": "blinky", "gap": 3, "threatening": True, "closing": True}
+        {"name": "blinky", "gap": 3, "threatening": True, "closing": True,
+         "tile": [18, 24]}
     ]
     json.dumps(note)
 

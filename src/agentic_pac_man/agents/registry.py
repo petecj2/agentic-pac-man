@@ -467,6 +467,30 @@ def _register_builtins() -> None:
                                       race_check=True, lookahead=LOOKAHEAD_DEPTH),
     )
 
+    for name, lookahead, what in (
+        ("code-planner-graded", 0, "the corridor race scored by slack"),
+        ("code-planner-graded-lookahead", LOOKAHEAD_DEPTH,
+         "the lookahead race scored by slack (maximin over three onward corridors)"),
+    ):
+        register(
+            AgentSpec(
+                name=name,
+                tier=6,
+                summary=(
+                    f"code-planner-tactics with {what}: charged in proportion to how "
+                    f"far a move's slack falls short, not a fixed penalty, so when every "
+                    f"option is dangerous the least dangerous still wins. The binary "
+                    f"lookahead flagged every option at 26% of decisions. "
+                    f"code-planner-tactics on the same seeds is the control."
+                ),
+                requires=llm_requires,
+                trigger=Trigger.DECISION_POINT,
+                strict_moves=False,
+            ),
+            (lambda n, k: lambda seed: CodePlannerAgent(
+                seed=seed, name=n, race_check=True, lookahead=k, graded=True))(name, lookahead),
+        )
+
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
         def factory(seed: int):
