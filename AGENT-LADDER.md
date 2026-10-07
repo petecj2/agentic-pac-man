@@ -3042,6 +3042,35 @@ built on that can be scored offline on the per-frame pixel traces before any tac
 depends on it. These 20 games are also the first with ghost tiles in the decision records.
 Run: `runs/2026-10-07T16-38-24-eval`.
 
+#### The ghost model, validated offline
+
+`game/ghost_model.py` is the arcade targeting logic as a forward model, and two offline
+checks on the 20 per-frame pixel-trace games score it before any tactic depends on it.
+
+**Single turns** (`tools/validate_ghost_model.py`): of 5,566 ghost decisions at
+junctions, the model with the mode schedule predicts **94%** (Blinky 95, Pinky 95, Inky
+93, Clyde 95), against 72% for "step towards Pac-Man" and 46% for chance. It fits only
+with the schedule in this emulator's units: **the frame counter advances ~1.32 times per
+arcade frame.** That is the same factor the pixel speeds implied from a different
+direction (they came out 1.32x the published figures), and rescaled they match the
+published table - Pac-Man 80% clear, ghosts 77%, the tunnel 42%. Unscaled the schedule
+scores 86%.
+
+**Rollouts** (`tools/validate_ghost_rollout.py`): each ghost rolled forward k tiles and
+scored on the tile it actually reached.
+
+| k tiles ahead | 4 | 8 | 12 | 16 | 24 |
+|---|---|---|---|---|---|
+| target frozen at the moment of prediction | 89% | 73% | 55% | 42% | 23% |
+| target recomputed from where Pac-Man went | 93% | 87% | 82% | **78%** | 69% |
+| tiles "anywhere within k" allows | 13 | 37 | 68 | **107** | 195 |
+
+Ghosts react to Pac-Man, so a frozen target goes stale; with the target recomputed from
+Pac-Man's path the model still places a ghost exactly 78% of the time sixteen tiles on,
+where the lookahead's assumption allowed 107 tiles. A router can use the second row: when
+it scores a candidate route it knows where Pac-Man will be along it, so it can roll each
+ghost against that route. That is the design for the next tactic.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
