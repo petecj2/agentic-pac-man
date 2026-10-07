@@ -3104,6 +3104,34 @@ fires on only 5% of decisions, and 25 of 30 deaths still come fully flagged.
 **Next: close the threat-set blind spot,** as its own tactic on `code-planner-tactics`.
 Runs: `runs/2026-10-07T17-00-24-eval` (predict), `...17-09-17-eval` (hybrid).
 
+#### The threat set: a fix for an agent that did not have the problem
+
+`GameView.threats` returns no ghost at all while the frightened flag is set, and ghosts
+in the house are off the playfield. `code-planner-wide` builds the killer set itself:
+outside a window every ghost on the board, plus the two tiles above the house gate while
+one is inside; inside a window only ghosts eaten and back out, or every ghost once the
+flash is latched. Ten games, seeds 1337-1346:
+
+| | mean | median | reached L2 | dots/game | deaths in a window | deaths near the door | every option flagged |
+|---|---|---|---|---|---|---|---|
+| `code-planner-tactics` | 6,408 | 6,840 | 9 | 352 | **1** | 2 | 8% |
+| `code-planner-wide` | 4,631 | 3,380 | 3 | 286 | 2 | 0 | 11% |
+
+7 of 10 seeds worse (one excellent game, 11,670 to level 3). **The blind spot was
+`code-planner-predict`'s problem, not the tactics agent's:** the worst-case race keeps it
+out of enough corridors that missing killers rarely mattered - one death in a window on
+these seeds. The diagnosis of one agent's failure did not transfer to an agent that did
+not share it. And **the door is a standing hazard**: early in each life three ghosts wait
+in the house, so the corridor above it is charged for long stretches; door deaths went
+2 -> 0 and dots fell by ~65 a game.
+
+**The pattern across six variants.** Since the race check (+1,928), lookahead, graded,
+graded-lookahead, predict and wide all lost to it on ten games and hybrid tied. The
+worst-case one-step race is a strong local optimum: removing caution is punished by what
+the removal misses, and adding caution broadly costs more in dots than it saves in
+deaths. **Next: a targeted resource rather than more caution** - the tunnel, where ghosts
+move at 0.55 and nobody has died. Run: `runs/2026-10-07T17-57-38-eval`.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
