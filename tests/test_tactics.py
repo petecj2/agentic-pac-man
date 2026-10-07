@@ -334,3 +334,85 @@ def test_the_hybrid_adds_a_trap_when_prediction_says_so(monkeypatch):
 def test_the_hybrid_agent_is_tactics_plus_a_predicted_lookahead():
     a = registry.create("code-planner-hybrid", seed=1)
     assert (a.race_check, a.predict_lookahead, a.predict, a.lookahead) == (True, True, False, 0)
+
+
+# -- the threat set: killers GameView.threats cannot see -----------------------------
+
+from agentic_pac_man.agents.jev_planner import DOOR_TILES  # noqa: E402
+
+HOUSE = (13, 14)                                       # inside the house: wall in the grid
+
+
+def wide():
+    a = agent(True)
+    a.wide_threats = True
+    return a
+
+
+def view(frightened=False, flashing=False, ghosts=(), frame=1001):
+    return make_view(tile=TRAP, heading=Direction.RIGHT, frame=frame, ghosts=ghosts,
+                     frightened=frightened, flashing=flashing)
+
+
+def test_outside_a_window_every_ghost_kills_and_the_door_does_while_one_is_in():
+    a = wide()
+    tiles = a._killer_tiles(view(ghosts=(("blinky", (1, 4)), ("pinky", HOUSE))))
+    assert (1, 4) in tiles and DOOR_TILES <= tiles
+
+
+def test_a_fresh_window_has_no_killers():
+    a = wide()
+    v = view(frightened=True, ghosts=(("blinky", (1, 4)), ("pinky", (26, 4))))
+    a._watch_window(v)
+    assert a._killer_tiles(v) == frozenset()
+
+
+def test_a_ghost_eaten_and_back_out_kills_again():
+    a = wide()
+    seq = [(("inky", (1, 4)),), (("inky", HOUSE),), (("inky", (13, 12)),)]
+    for i, ghosts in enumerate(seq):
+        v = view(frightened=True, ghosts=ghosts, frame=1000 + 20 * i)
+        a._watch_window(v)
+    assert (13, 12) in a._killer_tiles(v)
+
+
+def test_while_it_is_still_in_the_house_the_door_is_the_threat():
+    a = wide()
+    for i, ghosts in enumerate([(("inky", (1, 4)),), (("inky", HOUSE),)]):
+        v = view(frightened=True, ghosts=ghosts, frame=1000 + 20 * i)
+        a._watch_window(v)
+    assert a._killer_tiles(v) == DOOR_TILES
+
+
+def test_a_flashing_window_counts_every_ghost():
+    a = wide()
+    v = view(frightened=True, flashing=True, ghosts=(("blinky", (1, 4)), ("pinky", (26, 4))))
+    a._watch_window(v)
+    assert {(1, 4), (26, 4)} <= a._killer_tiles(v)
+
+
+def test_the_window_bookkeeping_resets_when_it_ends():
+    a = wide()
+    for i, ghosts in enumerate([(("inky", (1, 4)),), (("inky", HOUSE),)]):
+        a._watch_window(view(frightened=True, ghosts=ghosts, frame=1000 + 20 * i))
+    a._watch_window(view(frightened=False, ghosts=(("inky", (1, 4)),)))
+    assert not a._window_eaten and not a._window_seen
+
+
+def test_the_race_sees_a_respawned_ghost_mid_window():
+    """The blind spot itself: mid-window, a ghost back out of the house racing for
+    the trap corridor's far end is charged, where the plain agent sees nothing."""
+    ghost = tile_at(6, TRAP, at_least=10)
+    plain, a = agent(True), wide()
+    for i, ghosts in enumerate([(("pinky", (1, 4)),), (("pinky", HOUSE),), (("pinky", ghost),)]):
+        v = view(frightened=True, ghosts=ghosts, frame=1000 + 20 * i)
+        a.decide(v)
+        plain.decide(v)
+    assert "DOWN" in a._last_route["race"]
+    assert "DOWN" not in plain._last_route["race"]
+
+
+def test_the_wide_agent_is_tactics_plus_the_threat_set():
+    a = registry.create("code-planner-wide", seed=1)
+    assert (a.race_check, a.wide_threats, a.predict, a.predict_lookahead) == (True, True, False, False)
+    assert registry.create("code-planner-tactics", seed=1).wide_threats is False

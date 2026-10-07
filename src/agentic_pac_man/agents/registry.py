@@ -531,6 +531,25 @@ def _register_builtins() -> None:
                                       race_check=True, predict_lookahead=True),
     )
 
+    register(
+        AgentSpec(
+            name="code-planner-wide",
+            tier=6,
+            summary=(
+                "code-planner-tactics with the killers GameView.threats cannot see: "
+                "during a frightened window, ghosts already eaten and back out, and "
+                "every ghost once the window flashes; and the ghost-house door while a "
+                "lethal ghost is inside. Without it the router had no threat field for "
+                "a whole window. code-planner-tactics on the same seeds is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-wide",
+                                      race_check=True, wide_threats=True),
+    )
+
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
         def factory(seed: int):

@@ -352,6 +352,12 @@ GHOST_SPEED = {1: 0.96, 2: 1.02}
 TUNNEL_FACTOR = 0.55
 
 
+#: The two corridor tiles directly above the ghost-house gate (raw). With
+#: `wide_threats`, a threat source while a ghost that can kill is inside the house -
+#: it will come out here.
+DOOR_TILES = frozenset({(13, 12), (14, 12)})
+
+
 def _percent_of(part: int, whole: int) -> str:
     """Formatted the same way as the occupancy figures, so the two compare."""
     return "unknown" if not whole else f"{part / whole:.0%}"
@@ -557,6 +563,7 @@ class JevPlannerAgent:
         graded: bool = False,
         predict: bool = False,
         predict_lookahead: bool = False,
+        wide_threats: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -578,6 +585,17 @@ class JevPlannerAgent:
         #: predicted ghost meets Pac-Man on it or on every continuation
         #: `PREDICT_DEPTH` corridors on. Prediction can add warnings, never remove one.
         self.predict_lookahead = predict_lookahead
+        #: Count the killers `GameView.threats` cannot see. It returns *no* ghost
+        #: while the frightened flag is set, so for a whole window the router had no
+        #: threat field - though a ghost eaten and back out of the house is lethal
+        #: again, and every ghost is once the window ends. Replaying
+        #: `code-planner-predict`'s misses: 7 of 8 came in a frightened window, 3 with
+        #: the killer off the board. See :meth:`_killer_tiles`.
+        self.wide_threats = wide_threats
+        #: This window: ghosts seen on the board, and those that then went into the
+        #: house - eaten, so lethal again when they come out.
+        self._window_seen: set[str] = set()
+        self._window_eaten: set[str] = set()
         #: Per ghost, its last tile and heading, for the rollouts.
         self._ghost_track: dict[str, tuple[Tile, Direction | None]] = {}
         #: Frames into the current life spent unfrightened, for scatter/chase.
@@ -1038,6 +1056,8 @@ class JevPlannerAgent:
         self._last_sample = occupancy_sample(view)
         if self.predict or self.predict_lookahead:
             self._track(view)
+        if self.wide_threats:
+            self._watch_window(view)
         # Once per decision, on this thread: `candidates` and `_route` only read
         # the result, so nothing here races the planner thread.
         self._track_ghosts(view)
@@ -1353,7 +1373,10 @@ class JevPlannerAgent:
             live = frozenset(g.tile for g in view.prey if g.on_playfield)
             targets = live or targets
 
-        killers = frozenset(g.tile for g in view.threats if g.on_playfield)
+        if self.wide_threats:
+            killers = self._killer_tiles(view)
+        else:
+            killers = frozenset(g.tile for g in view.threats if g.on_playfield)
         threat = pathing.distance_field(killers) if killers else {}
         # A closing killer earns a heavier penalty at the same distance: the gap to
         # one is shutting, and to a receding ghost it is not.
@@ -1565,6 +1588,40 @@ class JevPlannerAgent:
         if not run or not threat:
             return None
         return _lost(threat, run[-1], _run_time(run, dots))
+
+    # -- the threat set ---------------------------------------------------------
+
+    def _watch_window(self, view: GameView) -> None:
+        """Which ghosts were eaten this frightened window: seen on the board, then in
+        the house. An eaten ghost comes back out normal while the flag is still set."""
+        if not view.frightened:
+            self._window_seen.clear()
+            self._window_eaten.clear()
+            return
+        for g in view.ghosts:
+            if g.on_playfield:
+                self._window_seen.add(g.name)
+            elif g.tile is not None and g.name in self._window_seen:
+                self._window_eaten.add(g.name)
+
+    def _killer_tiles(self, view: GameView) -> frozenset[Tile]:
+        """Tiles a lethal ghost is on, or will come out at.
+
+        Outside a frightened window: every ghost on the board, plus `DOOR_TILES` while
+        any is in the house. Inside one: only ghosts already eaten and back out (or the
+        door, while they are still in) - unless the window is flashing, when it ends
+        within seconds and every ghost counts again.
+        """
+        flashing = self._mode(view)[1]
+        if not view.frightened or flashing:
+            lethal = [g for g in view.ghosts if g.tile is not None]
+        else:
+            lethal = [g for g in view.ghosts
+                      if g.tile is not None and g.name in self._window_eaten]
+        tiles = {g.tile for g in lethal if g.on_playfield}
+        if any(not g.on_playfield for g in lethal):
+            tiles |= DOOR_TILES
+        return frozenset(tiles)
 
     # -- the predicted-ghost race ---------------------------------------------
 
