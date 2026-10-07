@@ -2768,6 +2768,25 @@ Pooled sd is 1,594, so resolving 10% of the top mean needs ~150 games an arm. An
 is either validated at that scale or judged on the categorical metrics - level clears,
 level 3, bonus lives - which separate these agents far more cleanly than the mean does.
 
+#### Design A, built
+
+The live-prior design is built and not yet measured; [MEMORY.md](MEMORY.md) §5, *As
+built*, has the full account. The short version:
+
+- **It learns what each quadrant costs, not which to choose.** Two tables - P(live ghost
+  in q) and P(live ghost in q | Pac-Man in q), by phase - measured under the planner's
+  own play and swapped in for the frozen `ghost-aware` values. Jev and the ranking still
+  choose; only the facts change.
+- **It needed new instrumentation.** Decision records held ghost gaps, never positions,
+  so every planner now writes an occupancy sample per decision (`note()["occupancy"]`).
+- **MongoDB stays out of the game.** Runs are ingested and the prior aggregated between
+  runs, on two commands; a snapshot file is loaded once per game, and frozen for any arm.
+  Cells under 200 samples keep the frozen value, and each plan records which it used,
+  outside the facts the model sees.
+- **First test:** 100 instrumented `jev-planner` games to gather the prior, then 100
+  `jev-planner-live`, same seeds. It is effectively a cherry-level prior, and one step
+  behind its own policy on the first cycle.
+
 #### Order of work
 
 1. **Fix the routing bug and re-run the table first.** Done: the "stale goal" was the

@@ -428,6 +428,36 @@ def _register_builtins() -> None:
         lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-throttled",
                                      plan_delay_s=THROTTLE_DELAY_S),
     )
+    def _live(name: str, cls):
+        """An agent playing on a self-measured prior snapshot (Design A)."""
+        def factory(seed: int):
+            from ..memory.priors import load_snapshot
+            try:
+                occupancy = load_snapshot(name)
+            except FileNotFoundError as exc:
+                raise AgentUnavailable(str(exc)) from exc
+            return cls(seed=seed, name=name, occupancy=occupancy)
+        return factory
+
+    for base, cls, control in (("jev-planner", JevPlannerAgent, "jev-planner"),
+                               ("code-planner", CodePlannerAgent, "code-planner")):
+        register(
+            AgentSpec(
+                name=f"{base}-live",
+                tier=6,
+                summary=(
+                    f"Design A: {base} with its two occupancy facts read from a "
+                    f"prior snapshot measured under its own policy, instead of the "
+                    f"frozen ghost-aware file. Everything else identical, so "
+                    f"{control} on the same seeds is the control. Build the "
+                    f"snapshot with `pacman-agent memory priors`."
+                ),
+                requires=llm_requires,
+                trigger=Trigger.DECISION_POINT,
+                strict_moves=False,
+            ),
+            _live(f"{base}-live", cls),
+        )
     register(
         AgentSpec(
             name="jev-planner-lockstep",

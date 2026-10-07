@@ -88,7 +88,7 @@ import dataclasses
 import json
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import config as _config  # noqa: F401  (side effect: loads .env)
@@ -321,6 +321,24 @@ def region_of(tile: Tile) -> str:
     return ("top" if row < 16 else "bot") + "-" + ("l" if col < 14 else "r")
 
 
+def occupancy_sample(view: GameView) -> dict | None:
+    """One sample of the occupancy prior: the level phase, Pac-Man's quadrant and
+    every quadrant holding a live ghost, in raw coordinates.
+
+    The same quantity `tools/analyse_ghost_traces.py` built `ghost-occupancy.json`
+    from - a ghost is live if it is on an open tile, which excludes the house -
+    but sampled at decisions rather than every fourth frame, because decisions are
+    when the agent sees the board.
+    """
+    if view.tile is None or view.dots_left is None:
+        return None
+    return {
+        "phase": phase_of(view.dots_left),
+        "pacman": region_of(view.tile),
+        "live": sorted({region_of(g.tile) for g in view.ghosts if g.on_playfield}),
+    }
+
+
 def phase_of(dots_left: int | None) -> str:
     if dots_left is None:
         return "early"
@@ -355,6 +373,10 @@ class Goal:
     kind: str
     targets: frozenset[Tile]
     facts: dict
+    #: Where each prior-derived fact came from ("live" or "frozen"), for the
+    #: decision record. Kept out of `facts` on purpose: facts are shown to the
+    #: model, and recording provenance must not change the prompt.
+    sources: dict = field(default_factory=dict, compare=False)
 
     def achieved(self, view: GameView, flashing: bool | None = None) -> bool:
         """Whether this goal has stopped being a thing to pursue.
@@ -491,6 +513,7 @@ class JevPlannerAgent:
         self._window_opened: int | None = None
         #: What `_route` saw on the most recent decision. See :meth:`note`.
         self._last_route: dict = {}
+        self._last_sample: dict | None = None
         #: Decisions where at least one killer was near or closing. Zero would mean
         #: the tracker never fired and the danger term is dead weight.
         self.threatening_seen = 0
@@ -563,6 +586,11 @@ class JevPlannerAgent:
                     "ghosts_now": self._occupancy_now(phase, region),
                     "ghosts_if_committed": self._occupancy_committed(phase, region),
                     "deaths": self.deaths.get(region, 0),
+                },
+                sources={
+                    "ghosts_now": self._prior_source("any_live_ghost", phase, region),
+                    "ghosts_if_committed": self._prior_source(
+                        "any_live_ghost_if_committed", phase, region),
                 },
             ))
 
@@ -782,6 +810,13 @@ class JevPlannerAgent:
         value = table.get(region)
         return "unknown" if value is None else f"{value:.0%}"
 
+    def _prior_source(self, table: str, phase: str, region: str) -> str:
+        """"live" or "frozen" for one prior cell. A snapshot built by
+        `memory.priors` labels every cell; the frozen file labels none, so it
+        reads as frozen throughout."""
+        sources = ((self.occupancy.get("sources") or {}).get(table) or {}).get(phase) or {}
+        return sources.get(region, "frozen")
+
     # -- choosing a plan ---------------------------------------------------
 
     def _question(self, goals: list[Goal]) -> dict:
@@ -860,6 +895,7 @@ class JevPlannerAgent:
 
         self.decisions += 1
         self._last_frame = view.frame
+        self._last_sample = occupancy_sample(view)
         # Once per decision, on this thread: `candidates` and `_route` only read
         # the result, so nothing here races the planner thread.
         self._track_ghosts(view)
@@ -1058,6 +1094,12 @@ class JevPlannerAgent:
             # the router used*, so a life that eats nothing can be diagnosed from the
             # record rather than guessed at.
             "route": self._last_route,
+            # Where the ghosts were, in the units the occupancy prior is built in, so
+            # this agent's own games can rebuild that prior under its own policy
+            # (Design A, MEMORY.md §5). The records had gaps, never positions.
+            "occupancy": self._last_sample,
+            # Which prior-derived facts on the current goal were self-measured.
+            "prior_sources": self.goal.sources or None,
         }
 
     def stats(self) -> dict:

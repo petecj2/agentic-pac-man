@@ -656,3 +656,15 @@ somewhere to go: an agent with short-term memory within a game and long-term mem
 across games would build its occupancy prior **under its own policy** - the one thing
 that would make the conditional numbers honest, rather than a measurement of how a
 different agent behaved.
+
+The first version of that is built and not yet measured, and it is deliberately small.
+It does not learn which quadrant to choose; the model still chooses. It learns **what
+each quadrant costs** - how often a ghost is there, and how often one is there *when the
+planner commits to it* - from the planner's own games, and swaps those 24 numbers in for
+the ones measured under the danger-avoiding driver. Same chooser, different facts. Memory
+in this system never enters the game: games are stored in MongoDB afterwards, the
+numbers are aggregated between runs, and each game loads a fixed snapshot, so the 16 ms
+loop never waits on a query. Learning situations, dangerous corridors, game-to-game
+adjustment within a run, and the levels beyond the cherry are all later steps. The first
+one is the narrowest claim that could be wrong: that a planner told the true cost of its
+own commitments plays differently from one told someone else's.

@@ -578,6 +578,46 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory(args: argparse.Namespace) -> int:
+    """Ingest played games into MongoDB, or build a prior snapshot from them."""
+    from .memory import priors, store
+
+    try:
+        db = store.connect()
+    except Exception as exc:  # pymongo raises ServerSelectionTimeoutError
+        print(f"cannot reach MongoDB ({exc.__class__.__name__}); is mongod running? "
+              f"Set PACMAN_MONGO_URI to point elsewhere.", file=sys.stderr)
+        return 1
+    store.ensure_indexes(db)
+
+    if args.action == "ingest":
+        for run in args.runs:
+            report = store.ingest_run(db, Path(run))
+            print(f"{run}: {report.games} games, {report.decisions:,} decisions "
+                  f"({report.with_occupancy:,} with an occupancy sample), "
+                  f"{report.skipped} skipped")
+        return 0
+
+    agents = [a.strip() for a in args.agents.split(",") if a.strip()]
+    snapshot, path = priors.build(db, agents, args.name, min_n=args.min_n)
+    live = sum(src == "live"
+               for table in snapshot["sources"].values()
+               for phase in table.values() for src in phase.values())
+    print(f"{path}: from {snapshot['games']} games of {', '.join(agents)}; "
+          f"{live} of 24 cells self-measured, the rest frozen (min n {args.min_n})")
+    for table in priors.TABLES:
+        print(f"\n{table}")
+        for phase in priors.PHASES:
+            row = "  ".join(
+                f"{q} {snapshot[table][phase][q]:.0%}"
+                f"{'' if snapshot['sources'][table][phase][q] == 'live' else '*'}"
+                f" (n={snapshot['n'][table][phase][q]})"
+                for q in snapshot["quadrants"])
+            print(f"  {phase:<6} {row}")
+    print("\n* frozen ghost-aware value: too few samples to replace it")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pacman-agent", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -717,6 +757,18 @@ def build_parser() -> argparse.ArgumentParser:
     eval_p.add_argument("--out", default=None,
                         help="reuse a run directory to resume an interrupted eval")
     eval_p.set_defaults(func=cmd_eval)
+
+    memory_p = sub.add_parser(
+        "memory", help="the third loop: ingest games into MongoDB, build priors")
+    memory_p.add_argument("action", choices=("ingest", "priors"))
+    memory_p.add_argument("runs", nargs="*", help="run directories to ingest")
+    memory_p.add_argument("--agents", default="jev-planner",
+                          help="comma-separated agents whose games the prior is built from")
+    memory_p.add_argument("--name", default="jev-planner-live",
+                          help="snapshot name; the agent of that name loads it")
+    memory_p.add_argument("--min-n", type=int, default=200,
+                          help="samples a cell needs to replace its frozen value")
+    memory_p.set_defaults(func=cmd_memory)
 
     clean_p = sub.add_parser("clean", help="prune old run directories")
     clean_p.add_argument(

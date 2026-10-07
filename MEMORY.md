@@ -98,8 +98,16 @@ array they would grow without bound.
 Indexes: `(agent, level, phase, region)` for prior lookups; `(agent, goal, outcome.died)`
 for attribution; `(game_id, life, frame)` for replay.
 
-The decision records already exist on disk as JSONL for 800 games — **ingest is a
-backfill script, not new instrumentation.** That is the cheapest part of all of this.
+The decision records already exist on disk as JSONL for 800 games, and ingesting them is
+a backfill. **But that is not enough for Design A, and an earlier draft of this section
+said it was.** The records carry each ghost's *gap* to Pac-Man, never its position, so
+the occupancy prior cannot be rebuilt from them. Design A needed new instrumentation (§5,
+*As built*); Designs B, C and D can use the backfill. Death tiles are on the game record,
+so a deaths prior can be backfilled too.
+
+As built, `priors` cells are keyed `(agents, table, phase, region)` with `n` and `value`,
+and pooled across levels; `decisions` lifts the occupancy sample to a top-level
+`occupancy` field and keeps the rest of the agent's note under `agent_note`.
 
 ---
 
@@ -140,6 +148,85 @@ chasing a moving target.
 on identical seeds. Watch the categorical metrics as well as the mean — if live priors work,
 the top-quadrant decision share should rise and level clears with it, which resolves far
 faster than 250 games.
+
+### As built: learning what each quadrant costs, on the cherry level
+
+**What it learns.** Not which quadrant to choose. The choice still belongs to Jev or the
+`code-planner` ranking. It learns **what each quadrant costs**, now and if committed,
+under this planner's own play. Same chooser, different facts, so a change in play is
+attributable to the facts.
+
+**The memories, in three layers:**
+
+| layer | where | one per | what it holds |
+|---|---|---|---|
+| episodic | `decisions` | decision (~250 a game) | the move, its outcome, the agent's note, and a new **occupancy sample**: phase, Pac-Man's quadrant, every quadrant holding a live ghost |
+| per game | `games` | game | score, level, deaths and their tiles, bonus lives, the agent's counters, mechanism |
+| distilled | `priors` → `samples/priors/<name>.json` | cell | **24 numbers**: `any_live_ghost` and `any_live_ghost_if_committed`, 3 phases × 4 quadrants, each with `n` and `live`/`frozen` |
+
+The agent reads only the distilled layer. The other two exist so it can be rebuilt,
+audited, and extended by Designs B, C and D.
+
+**How it is used, in a game and between runs:**
+
+```
+in a game     agent constructed  ->  loads samples/priors/<name>.json once (a dict)
+              each plan          ->  ghosts_now / ghosts_if_committed are dict lookups
+                                     Goal.sources records live|frozen per fact
+              each decision      ->  occupancy sample written to decisions.jsonl
+              MongoDB is never touched
+
+between runs  pacman-agent memory ingest <run>        ->  games, decisions
+(manual)      pacman-agent memory priors --agents ... --name <name>
+                                                      ->  aggregation -> priors
+                                                      ->  snapshot file
+              the next run's agents load the new file
+```
+
+This is narrower than the diagram above: learning happens **between runs**, on two
+commands, not automatically between games. Within an arm every game plays the same
+snapshot, which is the "freeze during any measured arm" rule.
+
+**What we expect it to learn**, stated so it can be wrong. The frozen early-phase table
+says committing to the top-right is *safer* than not (78% against 94% now), which is the
+driver's selection bias, not a fact about ghosts. Under the planner, which goes to the top
+half deliberately, we predict: the committed figures move most and the "now" figures
+little; the top-right's "safer if you commit" artefact shrinks or reverses; the
+bottom-left's committed 10% rises. Success shows first in top-quadrant decision share,
+level clears and dots per game.
+
+**Effectively a cherry prior.** The tables pool levels, but the planners clear level 1 in
+only 22-37% of games and rarely last long in level 2, so nearly every sample is from the
+cherry board.
+
+**What it does not learn yet, and where that lives:**
+
+| future learning | design |
+|---|---|
+| situations - "last time the board looked like this, this plan worked" | B (memo), C (outcome-weighted) |
+| dangerous corridors | D (tile x arrival heading danger map) |
+| within a run, game to game | A's live mode: rebuild between games. Possible, but it is where the feedback loop bites, and it cannot be measured while moving |
+| levels beyond the cherry | §1(c): key the aggregation by level as well as phase - a one-key change; the problem is sample size, since level-2 cells would sit below `n` for a long time |
+
+**Caveats on the first measurement.**
+
+1. *One step behind its own policy.* The first snapshot comes from `jev-planner` games,
+   played on the frozen prior. `jev-planner-live` then plays differently from the policy
+   that measured it. One cycle is the honest first test; repeated cycles should converge,
+   or lock in avoidance.
+2. *Sampling differs.* The live prior samples at decisions (~250 a game, denser at
+   junctions); the frozen one every fourth frame. Some of any difference between the
+   tables is sampling.
+3. *Not built:* the exploration floor, recency weighting, per-level priors, a live deaths
+   fact (that is Design D), automatic per-game ingest.
+
+**The code.** `occupancy_sample` and `Goal.sources` in `agents/jev_planner.py` (provenance
+is kept out of `facts`, so the prompt does not change - a test enforces it);
+`memory/store.py` (ingest, indexes); `memory/priors.py` (the aggregation pipelines, a pure
+`build_snapshot` with the `MIN_N = 200` fallback, snapshot I/O); `pacman-agent memory`;
+agents `jev-planner-live` and `code-planner-live`, which refuse to run without their
+snapshot rather than silently playing the control. 19 tests, four of them against a live
+MongoDB in throwaway databases.
 
 ---
 
@@ -323,7 +410,11 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
    No score is quoted ($1.08 of Jev credit). A valid zero-latency arm needs a seeded
    perturbation, such as a seeded direction held for the opening frames. AGENT-LADDER
    §9.8.1 has the detail.
-4. **Design A.** The one thing prompting never fixed.
+4. **Design A.** The one thing prompting never fixed. **Built** (§5, *As built*), not yet
+   measured. Next: 100 instrumented `jev-planner` games on seeds 1337-1436, which both
+   gather the prior and re-measure the control on current code; ingest; build the
+   snapshot; then 100 `jev-planner-live` on the same seeds. ~$1.50 of Jev credit.
+   `code-planner` and `code-planner-live` are free.
 5. **Design D.** Cheap, model-free, and aimed at the failure mode that actually kills.
 6. **Design C(1).** Fitting the constants.
 7. Design C(2) only if C(1) pays.
