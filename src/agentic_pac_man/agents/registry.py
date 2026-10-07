@@ -428,6 +428,26 @@ def _register_builtins() -> None:
         lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-throttled",
                                      plan_delay_s=THROTTLE_DELAY_S),
     )
+    register(
+        AgentSpec(
+            name="code-planner-tactics",
+            tier=6,
+            summary=(
+                "code-planner with a smarter Tactical Loop and the planner untouched. "
+                "First tactic: the corridor race - a move is charged if a killer can "
+                "reach the far end of the corridor it commits to before Pac-Man can, "
+                "which is how 14% of all planner deaths happened (one opening "
+                "corridor, Pinky head-on). code-planner on the same seeds is the "
+                "control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-tactics",
+                                      race_check=True),
+    )
+
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
         def factory(seed: int):

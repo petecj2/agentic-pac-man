@@ -284,6 +284,26 @@ COMMIT_WEIGHT = 3.0
 ESCAPE_CLEAR = 8
 
 
+#: The corridor race (`race_check`): a move is charged if a killer can reach the far
+#: end of the corridor it commits to no later than Pac-Man can.
+#:
+#: The death census (AGENT-LADDER §9.10) found 340 of the 348 opening-trap deaths - 14%
+#: of all deaths over 800 games - came from one commitment: entering the six-tile
+#: corridor below the tunnel row (screen 21,15 DOWN) with Pinky 12 tiles away and
+#: closing *from the other end*. `COMMIT_GAP` only charges a killer near the entrance,
+#: so the router could not see a ghost racing for the exit. Distances are compared in
+#: tiles because ghosts measured no slower than Pac-Man in a clear corridor
+#: (`tools/measure_speeds.py`).
+RACE_PENALTY = 200.0
+
+#: Tiles of slack in the race: arriving one tile ahead of a ghost is still a collision.
+RACE_MARGIN = 1.0
+
+#: Tiles of delay per dot eaten on the way. Eating costs Pac-Man one frame in ~eight,
+#: about an eighth of a tile per dot (measured 3-6% slower while eating).
+DOT_DRAG = 0.125
+
+
 def _percent_of(part: int, whole: int) -> str:
     """Formatted the same way as the occupancy figures, so the two compare."""
     return "unknown" if not whole else f"{part / whole:.0%}"
@@ -447,8 +467,14 @@ class JevPlannerAgent:
         name: str = "jev-planner",
         blocking: bool = False,
         plan_delay_s: float = 0.0,
+        race_check: bool = False,
     ) -> None:
         self.name = name
+        #: Charge corridor commitments that a killer can win the race to the far end
+        #: of (:data:`RACE_PENALTY`). A Tactical Loop change only: the goals, facts
+        #: and choice are untouched. Off by default, so every measured agent is
+        #: unchanged until an arm says otherwise.
+        self.race_check = race_check
         #: Artificial latency added to every in-game plan call, for the throttle
         #: test: does `jev-planner` fall to `haiku-planner`'s score when it is made
         #: as slow as Haiku? Not applied to priming, which runs in pre-play dead
@@ -1256,6 +1282,7 @@ class JevPlannerAgent:
         pull = pathing.directed_field({core}, toll) if core is not None else {}
 
         scored: list[tuple[float, Direction]] = []
+        races: dict[str, list[float]] = {}
         for move in moves:
             destination = maze.step(view.tile, move)
             if destination is None:
@@ -1309,6 +1336,11 @@ class JevPlannerAgent:
                         cost += COMMIT_WEIGHT * max(
                             0, len(committed) - COMMIT_FREE
                         )
+                if self.race_check:
+                    lost = self._race(threat, forced_run(view.tile, destination), dots)
+                    if lost is not None:
+                        cost += RACE_PENALTY
+                        races[move.name] = lost
             scored.append((cost, move))
 
         if not scored:
@@ -1331,5 +1363,29 @@ class JevPlannerAgent:
             "chosen": chosen.value,
             "tolled": bool(toll),
             "options": {m.value: round(c, 1) for c, m in scored},
+            # Moves charged for losing the corridor race: [Pac-Man's time to the
+            # far end, the nearest killer's], in tiles. Absent when the check is off.
+            **({"race": races} if self.race_check else {}),
         }
         return Instruction.of(chosen)
+
+    @staticmethod
+    def _race(threat: dict, run: list[Tile], dots: frozenset) -> list[float] | None:
+        """Whether a killer reaches the far end of ``run`` no later than Pac-Man.
+
+        ``run`` is the corridor a move commits to, ending at the next decision point
+        (`forced_run`). Pac-Man's time is its length plus a drag for every dot he
+        has to eat on the way; the killer's is its breadth-first distance to that
+        end, undirected on purpose - as with the threat field, assuming a ghost
+        cannot turn round would make it look further away than is safe. Returns
+        [pac, ghost] when the race is lost, else None.
+        """
+        if not run or not threat:
+            return None
+        ghost = pathing.distance_to_nearest(threat, run[-1])
+        if ghost == pathing.UNREACHABLE:
+            return None
+        pac = len(run) + DOT_DRAG * sum(1 for tile in run if tile in dots)
+        if ghost <= pac + RACE_MARGIN:
+            return [round(pac, 2), float(ghost)]
+        return None
