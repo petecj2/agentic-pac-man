@@ -179,6 +179,50 @@ along, and the Jev–Haiku comparison needs restating. Either outcome is worth h
 the plan (above) lets a cell be overridden when it has a poor record, which is Design C in
 miniature.
 
+### Offline sizing: the memo hits, but it does not cache the model
+
+`tools/size_plan_memo.py`, over the 300 directed-routing games. A decision record carries
+only the chosen goal's facts, so the board is **rebuilt by replaying each segment** from
+its tile to the next decision's tile; it reaches exactly zero dots at all 95 level
+clears, and matches each `clear_region` plan's own dot count up to that quadrant's
+energizer and the dots eaten while the plan was in flight. Plans are paired request to
+adoption through `plan_in_flight` (`held_frames` resets at both), which reproduces each
+agent's own plan counter: 23.1 a game against Jev's 27.9 adopted, 21.7 against 21.7,
+14.4 against 14.7. Scored online in seed order, each plan looked up before it is added:
+
+| key | Jev hit / agree | Haiku hit / agree | `code-planner` hit / agree |
+|---|---|---|---|
+| fine (finer buckets, plus Pac-Man's quadrant) | 51% / 80% | 51% / 85% | 64% / 85% |
+| **design** (the key above) | **70% / 62%** | **65% / 69%** | 74% / 78% |
+| coarse | 88% / 54% | 83% / 58% | 88% / 73% |
+| coarsest (phase, frightened, any threat, fullest quadrant) | 99% / 48% | 98% / 52% | 99% / 55% |
+
+*Agree* is whether a hit returns the goal the agent actually chose.
+
+- **Hit rate is not the problem.** The design key hits on two-thirds of plans with a
+  memo that starts empty.
+- **Fidelity is.** At that key a third of Haiku's hits return a goal Haiku would not have
+  chosen. ~85% agreement needs the fine key, which serves ~43% of plans.
+- **The key captures real structure.** On replans the memo agrees 69% against 15% for
+  "keep the current goal" (Haiku); these models change goal on most replans.
+- **`code-planner` calibrates the coarsening.** Its choice is a pure function of the full
+  facts, and the design key still reproduces it only 78% of the time - that 22% is what
+  the key throws away before any model noise.
+- **A memo filled by Jev and read by Haiku agrees 45%** at the design key. It would
+  substitute Jev's judgement, not cache Haiku's.
+
+**Verdict.** The memo is **not a clean test of the Haiku latency question**: if it lifted
+Haiku toward 30 plans a game, 15-30% of those plans would not be Haiku's, and a majority
+vote may simply choose better than Haiku does. That question goes to a cleaner test -
+throttle Jev to Haiku's latency (§9). The memo survives only as a latency lever judged
+on score, at a fine key, which needs a measured arm.
+
+Biases worth knowing: the situation is read at request time, but a slow model's goal was
+chosen for that board and adopted ~56 frames later, which flatters agreement slightly.
+The rebuilt board eats ~6% more dots than the recorded `dots_eaten` total; against the
+plans' own counts it is exact, so the recorded totals are the likelier under-count, but
+that is not proven.
+
 ---
 
 ## 7. Design C — outcome-weighted selection
@@ -241,12 +285,15 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
 1. ~~**Re-run the planner arms on directed routing.**~~ **Done**: 300 games, $6.80 of
    Anthropic and $0.73 of Jev credit. It reversed the headline (above), so every memory
    result is now measured against that table.
-2. **Design B's offline sizing.** Free, no new games, and it either justifies the memo or
-   kills it.
-3. **Design A.** The one thing prompting never fixed.
-4. **Design D.** Cheap, model-free, and aimed at the failure mode that actually kills.
-5. **Design C(1).** Fitting the constants.
-6. Design C(2) only if C(1) pays.
+2. ~~**Design B's offline sizing.**~~ **Done** (§6): 65-70% hit rate at the design key,
+   but only 62-69% agreement, so the memo cannot settle whether Haiku's gap is latency.
+3. **Throttle Jev to Haiku's latency.** 100 games of `jev-planner` with an artificial delay
+   matching Haiku's plan latency, same seeds. Falling to ~4,200 means the gap is latency;
+   holding near 5,174 means it is judgement. ~$0.73 of Jev credit, no Anthropic spend.
+4. **Design A.** The one thing prompting never fixed.
+5. **Design D.** Cheap, model-free, and aimed at the failure mode that actually kills.
+6. **Design C(1).** Fitting the constants.
+7. Design C(2) only if C(1) pays.
 
 **What proof costs.** Pooled sd is 1,594, so resolving 10% of the top mean (517 points)
 needs ~150 games an arm by the eval's `16 sd² / d²`. Any memory change is either validated at that scale or judged on the categorical
