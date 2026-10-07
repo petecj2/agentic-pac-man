@@ -3132,6 +3132,29 @@ the removal misses, and adding caution broadly costs more in dots than it saves 
 deaths. **Next: a targeted resource rather than more caution** - the tunnel, where ghosts
 move at 0.55 and nobody has died. Run: `runs/2026-10-07T17-57-38-eval`.
 
+#### The tunnel as an escape
+
+Premise, from the 100 tactics games: under pursuit (a threatening, closing killer within
+six tiles), taking a corridor into the tunnel was followed by **no death in 25 cases**;
+passing one up, by death within five decisions 14% of the time (22 of 162). Most
+pursuits start where the tunnel is not one corridor away, so `tunnel_escape` is a *pull*:
+each move pays 1.5 per tile of directed distance to the tunnel, scaled by the pursuer's
+closeness, while one is within six tiles and the tunnel within twelve; never in a
+frightened window; the race check still vetoes. Ten games, seeds 1337-1346:
+
+| | mean | median | reached L3 | bonus lives | dots/game | deaths | moves into the tunnel |
+|---|---|---|---|---|---|---|---|
+| `code-planner-tactics` | 6,408 | 6,840 | 0 | 0 | 352 | 30 | 5 |
+| `code-planner-tunnel` | 6,473 | 5,630 | **2** | **2** | 381 | 32 | 9 |
+
+The first variant since the race check not to lose to it - two level-3 games and the
+first bonus lives on these seeds - but **the mechanism barely engaged**: the pull was
+active on 5.8% of decisions and added four tunnel entries in ten games, too few to
+account for score differences this size. In realtime, a small change early sends the
+game down a different path, so much of the seed-by-seed difference is divergence, not
+the tactic. Ten games cannot separate the two; a 100-game arm follows.
+Run: `runs/2026-10-07T18-39-23-eval`.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
