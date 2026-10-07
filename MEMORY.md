@@ -12,13 +12,18 @@ Designs for giving the planner memory, and what each one could plausibly buy.
 
 ## 1. The test any design has to pass
 
-Over 500 matched games, `code-planner` chooses a goal in **1.9 microseconds** and was not
-beaten by either model. Goal selection on this board is very nearly arithmetic.
+On directed routing, over 100 matched games an arm, `jev-planner` averages **5,174** and
+beats `code-planner`'s **4,362** by 812 points [+372, +1,247]. Haiku sits at 4,172,
+indistinguishable from `code-planner` (canonical table: AGENT-LADDER §9.8.1, *"The
+rerun"*). The earlier reading, that goal selection here is "very nearly arithmetic" and
+neither model beat a 1.9-microsecond ranking, was measured on a router that minimised
+distances Pac-Man could not travel. With that fixed, the typed-decision model's judgement
+is worth something.
 
-So the bar is not "does this add memory" but:
+But it is judgement over facts the agent already computes exactly, every decision. So the
+bar is not "does this add memory" but:
 
-> **Does it supply something the arithmetic cannot already compute from the current
-> frame?**
+> **Does it supply something the agent cannot already compute from the current frame?**
 
 A design that re-derives available facts buys nothing, however sophisticated. Three
 things pass that test, and every design below is an attempt at one of them.
@@ -37,8 +42,8 @@ the raw material for `P(death | goal, phase, threatening)` — a learned value o
 fact space the agent already has, and exactly what `SHARE_WEIGHT`, `OCCUPANCY_PENALTY`
 and `ENERGIZER_URGENCY` currently guess at by hand.
 
-**(c) Level-specific knowledge.** `code-planner` reaches level 2 in 51% of games and
-level 3 in 6%. Ghosts speed up and frightened windows shrink with the level, and every
+**(c) Level-specific knowledge.** The planners reach level 2 in 22–37% of games and
+level 3 in at most 3%. Ghosts speed up and frightened windows shrink with the level, and every
 constant in the agent was tuned implicitly on level 1.
 
 ---
@@ -93,7 +98,7 @@ array they would grow without bound.
 Indexes: `(agent, level, phase, region)` for prior lookups; `(agent, goal, outcome.died)`
 for attribution; `(game_id, life, frame)` for replay.
 
-The decision records already exist on disk as JSONL for 500+ games — **ingest is a
+The decision records already exist on disk as JSONL for 800 games — **ingest is a
 backfill script, not new instrumentation.** That is the cheapest part of all of this.
 
 ---
@@ -142,9 +147,10 @@ faster than 250 games.
 
 **The latency lever, and the only clean way to settle the Haiku question.**
 
-`haiku-planner`'s one non-judgement handicap was **16 plans a game against
-`jev-planner`'s 30**: one request is in flight at a time, so a ~1.2 s call means triggers
-fire and get skipped. A memo keyed by a *coarsened* situation returns the plan chosen last
+`haiku-planner`'s one non-judgement handicap is **17.8 plans a game against
+`jev-planner`'s 30.1** (plan lag p50 56 frames against 20): one request is in flight at a
+time, so a ~1.2 s call means triggers fire and get skipped. The routing fix lifted Haiku
+by 766 without changing that, and the gap to Jev is still ~1,000. A memo keyed by a *coarsened* situation returns the plan chosen last
 time that situation arose, in microseconds, and skips the call.
 
 ```
@@ -159,14 +165,15 @@ board is probably right for a *family* of similar boards. The memo is that prope
 to a second axis — situation space instead of time.
 
 **The whole design question is the coarsening.** Too fine and it never hits; too coarse and
-it reuses a plan that no longer applies. **This is measurable offline against the 500 games
-of decision records already on disk — no new games are needed to size the hit rate.** That
+it reuses a plan that no longer applies. **This is measurable offline against the decision
+records already on disk — 300 games on directed routing, 500 before it — so no new games
+are needed to size the hit rate.** That
 makes it the cheapest thing in this document to evaluate, and it should be evaluated before
 a line of agent code is written.
 
 **How it might help, specifically.** If a memo restores Haiku's plan frequency to ~30 and
 the score gap to Jev persists, the gap is judgement. If the gap closes, it was latency all
-along, and the 500-game conclusion needs restating. Either outcome is worth having.
+along, and the Jev–Haiku comparison needs restating. Either outcome is worth having.
 
 **Risk.** A memo can lock in a bad plan and repeat it forever. Storing the *outcome* beside
 the plan (above) lets a cell be overridden when it has a poor record, which is Design C in
@@ -191,11 +198,13 @@ Two uses, in increasing ambition:
    the policy being improved — so any estimate is biased towards what the agent already
    does. Worth attempting only after (1).
 
-**A prediction to record before starting.** Better facts have favoured the arithmetic over
-the models at every step of this project. **Design C most likely makes `code-planner`
-better rather than closing the model gap.** Memory is a fact-supply mechanism, and this
-project's finding is that the facts were always the scarce thing. If that prediction is
-wrong it will be the most interesting result here.
+**A prediction to record before starting.** Better facts have helped every agent that
+consumes them: the routing fix lifted Jev by 675 and Haiku by 766. Memory is a
+fact-supply mechanism, so **Design C most likely lifts the planners together rather than
+reordering them.** C(1) fits constants that only `code-planner`'s ranking and the shared
+router read, so it is also the one design that could narrow the 812-point gap from the
+arithmetic side. If the gap moves sharply in either direction, that is the result worth
+having.
 
 ---
 
@@ -229,10 +238,9 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
 
 ## 9. Order of work, and what it costs to prove
 
-1. **Re-run the 500-game table.** Every number in it predates the directed-field routing
-   fix, so the baseline memory would be measured against no longer exists. ~$7, a couple of
-   hours. This is not optional: without it, any memory result is measured against a router
-   with a known bug.
+1. ~~**Re-run the planner arms on directed routing.**~~ **Done**: 300 games, $6.80 of
+   Anthropic and $0.73 of Jev credit. It reversed the headline (above), so every memory
+   result is now measured against that table.
 2. **Design B's offline sizing.** Free, no new games, and it either justifies the memo or
    kills it.
 3. **Design A.** The one thing prompting never fixed.
@@ -240,12 +248,14 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
 5. **Design C(1).** Fitting the constants.
 6. Design C(2) only if C(1) pays.
 
-**What proof costs.** Pooled sd is 1,362, so resolving a 10% effect needs ~250 games an
-arm. Any memory change is either validated at that scale or judged on the categorical
+**What proof costs.** Pooled sd is 1,594, so resolving 10% of the top mean (517 points)
+needs ~150 games an arm by the eval's `16 sd² / d²`. Any memory change is either validated at that scale or judged on the categorical
 metrics — level clears, level 3, bonus lives, top-quadrant decision share — which separate
 these agents far more cleanly than the mean does and move on far fewer games.
 
 **And the control is the point, as it has been throughout.** Every design above is run
 against the same agent without it, on identical seeds. The 500 games exist because
 `code-planner` was built as a control and overturned a conclusion that four ten-game runs
-had supported; memory deserves the same discipline.
+had supported, and the rerun then overturned the 500 games because one shared component
+changed underneath them. Memory deserves the same discipline, and so does any change to
+shared code during the memory work: it invalidates the table it touches.

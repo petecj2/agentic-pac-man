@@ -2249,8 +2249,10 @@ At roughly **$0.075 a game**, 100 games is about **$7.50**.
 
 #### Five arms, 500 matched games
 
-100 games each on identical seeds 1337-1436, human speed. The canonical results table
-from here on.
+100 games each on identical seeds 1337-1436, human speed. **Superseded:** this was the
+canonical table until the directed-routing fix (§9.8.1), and every planner number in it
+predates that fix. It stands as a record of what the agents did then. The current table
+is in §9.8.1, *"The rerun: 300 games on directed routing"*.
 
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | cost |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -2530,6 +2532,60 @@ longer describe the current code. Re-running is the honest next step, and it sho
 happen before any memory work rather than after, so the third loop is measured against a
 router that works.
 
+#### The rerun: 300 games on directed routing
+
+The three planner arms, re-run on the same seeds 1337-1436 at human speed, 5 workers,
+with decision records. `ghost-aware` and `dot-seeker` do not use the shared router, so
+their rows carry forward unchanged from the 500-game run. **This is the canonical results
+table from here on.**
+
+| agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | cost |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `jev-planner` | 100 | **5,174** | **4,980** | 1,675 | 11,980 | 31% | 0 | **253** | 1 | $0.73 |
+| `code-planner` | 100 | 4,362 | 4,190 | 1,484 | 10,320 | **37%** | 2 | 248 | 1 | $0 |
+| `haiku-planner` | 100 | 4,172 | 3,635 | 2,345 | **13,140** | 22% | **3** | 227 | **5** | $6.80 |
+| `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 9,910 | 8% | 0 | 194 | 0 | $0 |
+| `dot-seeker` | 100 | 3,102 | 2,840 | 1,071 | 6,870 | 33% | 1 | 240 | 0 | $0 |
+
+| comparison | difference | verdict |
+|---|---|---|
+| `jev-planner` - `code-planner` | **+812 [+372, +1,247]** | **distinguishable** |
+| `jev-planner` - `haiku-planner` | **+1,002 [+429, +1,547]** | **distinguishable** |
+| `code-planner` - `haiku-planner` | +190 [-373, +714] | not distinguishable |
+| `jev-planner` - `ghost-aware` | **+1,418 [+980, +1,844]** | **distinguishable** |
+| `code-planner` - `ghost-aware` | **+606 [+194, +995]** | **distinguishable** |
+| `haiku-planner` - `ghost-aware` | +415 [-106, +946] | not distinguishable |
+| `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
+
+Each planner against its own pre-fix run, same seeds:
+
+| agent | before | after | difference |
+|---|---|---|---|
+| `jev-planner` | 4,499 | 5,174 | **+675 [+209, +1,142]** |
+| `haiku-planner` | 3,406 | 4,172 | **+766 [+227, +1,323]** |
+| `code-planner` | 5,100 | 4,362 | **-738 [-1,399, -117]** |
+
+Pooled sd 1,594; by the eval's own `16 sd² / d²`, resolving 10% of the top mean (517
+points) needs ~150 games an arm.
+
+**The headline reverses.** Before the fix, `code-planner` led `jev-planner` by 601 with
+an interval crossing zero, and "goal selection is very nearly arithmetic" was the reading.
+On a router that minimises distances Pac-Man can actually travel, **the typed-decision
+model beats the hand-written ranking by 812, clear of zero**, on the same facts, executor
+and seeds. Part of the arithmetic's apparent win was the routing bug.
+
+**Both models gained by similar amounts; the control did not.** `code-planner`'s drop is
+outside its interval and shows in the categorical metrics too (level clears 51 to 37,
+level 3 6 to 2, dots 298 to 248), and it does not come from a few outlier games: with
+each run's top ten games removed it still trails its old run by ~400. Its plans per game
+also fell, 28.2 to 22.7. No cause is established and none is asserted here.
+
+**What still holds.** Jev's lead over Haiku is unchanged at about 1,000 points, at 9x the
+cost. Haiku makes 17.8 plans a game against Jev's 30.1, with `plan_lag` p50 of 56 frames
+against 20, so the latency confound from the 500-game run is still open. And Haiku's
+self-reported confidence (0.782) is still higher than Jev's (0.486) while it scores
+1,002 less.
+
 ### 9.9 Memory as the third loop
 
 **The full proposal is [MEMORY.md](MEMORY.md)** - four designs, the risks in
@@ -2546,10 +2602,11 @@ not cache answers.
 
 #### What memory has to supply, or it buys nothing
 
-Over 500 matched games, `code-planner` decides a goal in **1.9 microseconds** and is not
-beaten by either model. So goal selection on this board is very nearly arithmetic, and
-**memory that merely re-derives available facts is worthless by construction.** Three
-things qualify as genuinely outside the arithmetic's reach:
+On directed routing (§9.8.1), `jev-planner` beats `code-planner` by 812 points over 100
+matched games, and both models gained ~700 from the routing fix. So the model's judgement
+is worth something, but it is judgement **over facts the agent computes exactly every
+decision**, and **memory that merely re-derives those facts buys nothing.** Three things
+qualify as genuinely outside what the current frame can supply:
 
 1. **Priors conditioned on its own policy.** `ghosts_if_committed` and the 199 attributed
    deaths were measured under `ghost-aware`. §9.8 records three failed attempts to state
@@ -2562,8 +2619,8 @@ things qualify as genuinely outside the arithmetic's reach:
    `P(death | goal, phase, threatening count)` - a learned value over the fact space the
    agent already has, and exactly what `SHARE_WEIGHT`, `OCCUPANCY_PENALTY` and
    `ENERGIZER_URGENCY` are currently guessing at by hand.
-3. **Level-specific knowledge.** `code-planner` reaches level 2 in 51% of games and level
-   3 in 6%. Ghosts speed up and frightened windows shrink with the level, and every
+3. **Level-specific knowledge.** The planners reach level 2 in 22-37% of games and level
+   3 in at most 3%. Ghosts speed up and frightened windows shrink with the level, and every
    constant in this agent was tuned implicitly on level 1.
 
 #### Three timescales
@@ -2630,22 +2687,20 @@ Everything in §9 says the control is the point, so:
 - **frozen priors against live self-measured priors**, same agent otherwise;
 - **memo against no memo**, measured on calls per game and hit rate as well as score.
 
-And a prediction worth recording before starting, because it follows from everything
-measured so far: **better facts have consistently favoured the arithmetic over the
-models.** Live priors will most likely make `code-planner` better rather than closing the
-model gap. Memory is a fact-supply mechanism, and this project's finding is that the
-facts were always the scarce thing.
+A prediction worth recording before starting: **better facts have helped every agent
+that consumes them**, and the routing fix lifted both models by ~700. Memory is a
+fact-supply mechanism, so live priors should lift `jev-planner` and `code-planner` alike;
+the interesting question is whether they widen or narrow the 812-point gap between them.
 
-Pooled sd is 1,362, so resolving a 10% effect needs ~250 games an arm. Any memory change
+Pooled sd is 1,594, so resolving 10% of the top mean needs ~150 games an arm. Any memory change
 is either validated at that scale or judged on the categorical metrics - level clears,
 level 3, bonus lives - which separate these agents far more cleanly than the mean does.
 
 #### Order of work
 
-1. **Fix the stale-goal bug first.** `jev-planner` holds an already-cleared quadrant for
-   an entire life after the first death - 23 decisions, zero dots, twice in one observed
-   game. It is worth several hundred points and would contaminate any measurement built
-   on top of it.
+1. **Fix the routing bug and re-run the table first.** Done: the "stale goal" was the
+   undirected-distance bug, fixed and re-measured in §9.8.1. [MEMORY.md](MEMORY.md) §9
+   has the full order from here.
 2. **Live self-measured priors** - the one thing prompting never fixed.
 3. **The plan memo** - the latency lever, and the only clean way to settle the Haiku
    question.
