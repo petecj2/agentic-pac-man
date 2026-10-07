@@ -491,6 +491,14 @@ times per 100 commitments against a 1.87 base. The next work keeps the Goal Loop
 and improves the Tactical Loop. Memory resumes afterwards with outcomes of commitments,
 not ghost presence (§5, *Result*).
 
+**And it paid.** One tactic - a corridor race check, charging a move when a killer can
+reach the far end of the corridor before Pac-Man - took `code-planner` from 4,299 to
+**6,226** (+1,928 [+1,376, +2,476]) over 100 matched games, free, beating Jev by 946
+[+418, +1,474]: level clears 31% -> 75%, opening-trap deaths 88 -> 1 (AGENT-LADDER
+§9.10). The largest single gain in the project came from the Tactical Loop. That sets the
+bar for any memory design from here: it is measured against the tactics agent, not
+against the agents it was first proposed for.
+
 **What proof costs.** Pooled sd is 1,594, so resolving 10% of the top mean (517 points)
 needs ~150 games an arm by the eval's `16 sd² / d²`. Any memory change is either validated at that scale or judged on the categorical
 metrics — level clears, level 3, bonus lives, top-quadrant decision share — which separate

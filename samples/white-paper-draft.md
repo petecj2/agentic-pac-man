@@ -558,6 +558,32 @@ forty times cheaper than the per-decision Haiku agent at $0.22 a game. On the or
 router the code planner cost nothing and scored more, which was the awkward part of the
 economics. On directed routing, $0.73 per hundred games buys 812 points.
 
+### The Biggest Gain Came From the Fast Loop
+
+After two memory experiments that changed what the planner was told, a census of 2,408
+deaths over 800 games asked a different question: what does the *executor* keep getting
+wrong? Almost every death was visible - in 80%, the killer was within four tiles and
+closing at Pac-Man's last decision. And 14% of all of them were one collision: on his
+first life, Pac-Man turned into a six-tile corridor while Pinky, a dozen tiles away, was
+heading for its other end. They met in the middle, on the same tile, at the same moment,
+game after game. The router charged for a ghost near a corridor's entrance and had no idea
+a ghost could be racing for its exit.
+
+The fix is one rule a human player applies without thinking: **before committing to a
+corridor, make sure no ghost can reach the far end first.** Added to the executor, with
+the planner untouched:
+
+| | mean | cleared level 1 | reached level 3 | dots/game |
+|---|---|---|---|---|
+| hand-written planner | 4,299 | 31% | 2 | 242 |
+| **same planner, corridor race check** | **6,226** | **75%** | **12** | **355** |
+| typed model planner | 5,280 | 36% | 0 | 258 |
+
++1,928 points [+1,376, +2,476] over 100 matched games, free, and **946 points clear of the
+model** [+418, +1,474]. Deaths at the trap went from 88 first lives to one. It is the
+largest single improvement in the project, and it came from the fast loop - the part
+that was never asked to think.
+
 ## What Ten Games Can and Cannot Tell You
 
 A note on method, because it changed how the later work was done.
@@ -627,7 +653,9 @@ A two-loop agent - a slow planner choosing tactical goals, fast code executing t
 is the first thing in this project to play Pac-Man well. With a typed-decision model
 choosing the goals it averages 5,174, clears level 1 in a third of its games, and beats
 the best hand-written heuristic by 1,418 points over 100 games. Every single-shot LLM
-configuration scored less than half as much.
+configuration scored less than half as much. **And the best agent of all has no model in
+it:** a hand-written planner over an executor that checks corridor races averages 6,226
+and clears level 1 three times in four.
 
 **The model in it earns its place, but only just, and only while it is fast.** Replacing
 it with a hand-written ranking over the same goals and facts costs 812 points; replacing

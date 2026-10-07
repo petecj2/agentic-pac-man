@@ -2537,7 +2537,9 @@ router that works.
 The three planner arms, re-run on the same seeds 1337-1436 at human speed, 5 workers,
 with decision records. `ghost-aware` and `dot-seeker` do not use the shared router, so
 their rows carry forward unchanged from the 500-game run. **This is the canonical results
-table from here on.**
+table from here on.** *Since topped by `code-planner-tactics` (6,226), a Tactical Loop
+change measured in §9.10; the rows below are unchanged, because its flag is off for
+every agent in them.*
 
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | cost |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -2900,6 +2902,57 @@ untouched, tested free on `code-planner`, which hits the trap most often. (2) Th
 ghost-house door as a threat source while ghosts are housed (B, C). (3) A race-aware
 corridor check, once speeds are settled from pixels. One tactic per arm, and every change
 to the shared executor invalidates the canonical table.
+
+#### The corridor race: one tactic, the best agent measured
+
+Replaying `code-planner`'s first lives showed the opening trap was not an opening problem
+but a corridor problem. **340 of the 348 opening-trap deaths came from one commitment:**
+turning DOWN into the six-tile corridor below the tunnel row (screen 21,15) with Pinky
+~12 tiles away (p10-p90 12-13) and closing on its *far end*. They meet head-on at screen
+(21,21). `COMMIT_GAP` charges only a killer within six tiles of the *entrance* - true in 5
+of the 348 - so the router could not see a ghost racing for the exit. (The census charged
+these to the last decision, at (21,21); by then Pinky was on the tile. The commitment that
+killed was the one before.)
+
+**`race_check`** charges a move `RACE_PENALTY` (200) when the nearest killer's distance
+to the far end of the corridor the move commits to is no more than Pac-Man's: the run
+length, plus `DOT_DRAG` (1/8 tile) per dot on the way, plus `RACE_MARGIN` (1 tile).
+Tiles rather than frames, because ghosts measured no slower than Pac-Man in a clear
+corridor. 200 outweighs any detour but sits below `DANGER_OCCUPIED` (500), so a trapped
+Pac-Man still ranks his options. Lost races are recorded as `route.race`. It is a flag
+on the shared router, **off by default**; `code-planner-tactics` is `code-planner` with
+it on, the planner untouched. Pinned by 8 tests on the real trap geometry.
+
+100 games, seeds 1337-1436, free; controls are the instrumented runs from §9.9:
+
+| agent | mean | median | best | cleared L1 | reached L3 | dots/game | bonus | life-1 deaths at the trap | frames/game |
+|---|---|---|---|---|---|---|---|---|---|
+| `code-planner` (control) | 4,299 | 4,020 | 12,200 | 31% | 2 | 242 | 1 | **88** | 4,653 |
+| **`code-planner-tactics`** | **6,226** | **6,170** | **12,920** | **75%** | **12** | **355** | 2 | **1** | **7,327** |
+| `jev-planner` (control) | 5,280 | 5,155 | 9,020 | 36% | 0 | 258 | 0 | 12 | 5,537 |
+
+| comparison | difference | verdict |
+|---|---|---|
+| tactics - `code-planner` | **+1,928 [+1,376, +2,476]** | **distinguishable** |
+| tactics - `jev-planner` | **+946 [+418, +1,474]** | **distinguishable** |
+| dots, tactics - `code-planner` | **+113 [+84, +142]** | **distinguishable** |
+
+**One tactic, +1,928 points, and free code now beats the model by 946.** The trap is
+gone (88 first-life deaths there to 1), first lives earn 2.4x the points, games run 57%
+longer, and level clears more than double - which is more than the opening: the check
+guards every corridor commitment, and the census found 80% of deaths had a killer within
+four tiles and closing. It is the largest single gain in the project, and it came from the
+Tactical Loop with the Goal Loop untouched.
+
+**The check fires broadly.** 28% of decisions charge at least one move, far more than the
+trap alone explains - a ghost that *could* reach a corridor's exit but is heading
+elsewhere still counts. Across games the firing rate correlates weakly with fewer dots
+(r = -0.21), so some caution is probably left on the table. Refinements (threatening or
+closing killers only; a smaller margin) are separate arms.
+
+**Next.** The same flag under Jev, to see whether a model still adds value over a better
+executor; a census of the tactics games for the next killers; and further tactics that
+apply whichever planner chooses.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
