@@ -462,3 +462,10 @@ def test_the_pull_is_off_unless_asked():
 def test_the_tunnel_agent_is_tactics_plus_the_pull():
     a = registry.create("code-planner-tunnel", seed=1)
     assert (a.race_check, a.tunnel_escape, a.wide_threats, a.predict) == (True, True, False, False)
+
+
+def test_jev_planner_tactics_is_jev_planner_with_only_the_race_check():
+    a = registry.create("jev-planner-tactics", seed=1)
+    assert type(a) is JevPlannerAgent
+    assert (a.race_check, a.lookahead, a.graded, a.predict, a.predict_lookahead,
+            a.wide_threats, a.tunnel_escape) == (True, 0, False, False, False, False, False)

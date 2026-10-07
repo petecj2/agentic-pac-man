@@ -430,6 +430,22 @@ def _register_builtins() -> None:
     )
     register(
         AgentSpec(
+            name="jev-planner-tactics",
+            tier=6,
+            summary=(
+                "jev-planner with the corridor race check - the same one-flag Tactical "
+                "Loop change that took code-planner from 4,299 to 6,226. Asks whether a "
+                "model still adds value over the hand-written ranking once the executor "
+                "is good. jev-planner and code-planner-tactics are the controls."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-tactics", race_check=True),
+    )
+    register(
+        AgentSpec(
             name="code-planner-tactics",
             tier=6,
             summary=(

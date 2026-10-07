@@ -3155,6 +3155,26 @@ game down a different path, so much of the seed-by-seed difference is divergence
 the tactic. Ten games cannot separate the two; a 100-game arm follows.
 Run: `runs/2026-10-07T18-39-23-eval`.
 
+**100 games: no measurable difference.**
+
+| 100 games, seeds 1337-1436 | mean | median | best | cleared L1 | reached L3 | bonus lives | dots/game |
+|---|---|---|---|---|---|---|---|
+| `code-planner-tactics` | 6,226 | 6,170 | 12,920 | 75% | 12 | 2 | 355 |
+| `code-planner-tunnel` | 6,035 | 5,695 | 13,740 | 75% | 14 | 8 | 352 |
+
+Score -191 [-854, +467]; dots -3 [-38, +31]. The pull more than doubled tunnel use under
+pursuit (25 -> 58), but those escapes were followed by death within five decisions 7% of
+the time (4 of 58), against 14% for other moves under pursuit - the earlier 0 of 25 was
+partly selection, the tactics agent taking the tunnel only when it was plainly safe.
+Halving the death rate on ~33 extra escapes saves about two deaths per hundred games, far
+too few to move a mean with sd 2,500. The tail is suggestive (bonus lives 8 against 2,
+p ~0.1) and not distinguishable.
+
+**Seven variants, one result.** Lookahead, graded, graded-lookahead, predict, hybrid,
+wide and tunnel: none beats the one-step race check over a full measurement. What remains
+of the trapped deaths is not reached by more caution, by prediction, or by an escape
+route in these forms. Run: `runs/2026-10-07T18-53-00-eval`.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
