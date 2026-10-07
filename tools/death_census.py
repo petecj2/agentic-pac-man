@@ -98,14 +98,27 @@ def census(runs):
                 exposure[key] += 1
                 outcome = r.get("outcome") or {}
                 if outcome.get("died"):
-                    note = r.get("agent") or {}
                     life = killers[died] if died < len(killers) else {}
                     died += 1
                     killer = life.get("killed_by")
-                    ghost = next((g for g in note.get("ghosts") or [] if g["name"] == killer), {})
                     death_tile = tuple(life.get("death_tile") or r["tile"])
+                    # Charge the last commitment made *before* reaching the death
+                    # tile. A decision taken on the death tile is too late to matter:
+                    # the opening trap was charged to (21,21) when the commitment that
+                    # killed was the corridor entered at (21,15), one decision earlier.
+                    j = i
+                    while (j > 0 and tuple(decisions[j]["tile"]) == death_tile
+                           and decisions[j - 1]["life"] == r["life"]):
+                        j -= 1
+                    charged = decisions[j]
+                    key = (tuple(charged["tile"]), charged["chosen"])
+                    note = charged.get("agent") or {}
+                    ghost = next((g for g in note.get("ghosts") or [] if g["name"] == killer), {})
+                    route = note.get("route") or {}
                     deaths.append({
                         "key": key, "agent": row["agent"], "level": level,
+                        "race_fired": bool(route.get("race")),
+                        "race_on_chosen": charged["chosen"] in (route.get("race") or {}),
                         "transit": not outcome.get("dots_eaten"),
                         "kind": note.get("kind") or "none",
                         "killer": killer, "gap": ghost.get("gap"),
@@ -126,6 +139,7 @@ def pct(n, d):
 
 def main() -> int:
     runs = [Path(a) for a in sys.argv[1:]] or RUNS
+    print("runs: " + ", ".join(r.name for r in runs))
     games, exposure, deaths = census(runs)
     n = len(deaths)
     base = n / sum(exposure.values())
@@ -142,6 +156,8 @@ def main() -> int:
         ("<=20 dots left (Blinky's Elroy speed-up)", sum(d["elroy"] for d in deaths)),
         ("died in the tunnel's slow section", sum(d["tunnel"] for d in deaths)),
         ("during a frightened window", sum(d["frightened"] for d in deaths)),
+        ("race check fired at the charged decision", sum(d["race_fired"] for d in deaths)),
+        ("...and charged the move actually taken", sum(d["race_on_chosen"] for d in deaths)),
         ("on level 2+", sum(d["level"] >= 2 for d in deaths)),
     ]
     for label, k in rows:

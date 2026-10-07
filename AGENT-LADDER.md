@@ -2857,6 +2857,28 @@ measurably slower than Pac-Man in a clear corridor**, which contradicts the publ
 against 80%. A race-aware corridor check needs that settled from per-frame pixel
 positions before any speed becomes a router constant.
 
+**Settled from pixels.** `tools/capture_pixel_traces.py` recorded every frame of 20
+realtime `code-planner-tactics` games (9 reached level 2), and
+`tools/measure_pixel_speeds.py` reads them, with ghosts measured only on walkable tiles
+(inside the house they bob slowly, which first dragged Inky and Clyde down). The emulator's
+frame counter is not the 60.6 Hz clock the published percentages assume, so only ratios
+are read:
+
+| ratio | level 1 | level 2 |
+|---|---|---|
+| ghosts / Pac-Man in a clear corridor | **0.96** | **1.02** |
+| Blinky, >20 dots left / Pac-Man clear | 0.97 | 1.02 |
+| Pac-Man eating / Pac-Man clear | 0.93 | 0.96 |
+| ghost in the tunnel / ghost normal | **0.55** | 0.54 |
+
+So: the tunnel nearly halves a ghost; on level 1 a ghost is slightly slower than a
+Pac-Man in a clear corridor and slightly *faster* than one eating dots (0.96 against
+0.93) - the intuition that a ghost gains on you while you eat holds for every ghost, not
+one in particular; and from level 2 ghosts out-run Pac-Man even in a clear corridor.
+Blinky's late-level speed-up is too small to see here. The race check's tile comparison
+and 1/8-tile dot drag are within a few percent of these on level 1; a level-aware ratio
+is a refinement, not a fix.
+
 #### Where the planners die
 
 `tools/death_census.py` charges each death to the **commitment** that led into it - the

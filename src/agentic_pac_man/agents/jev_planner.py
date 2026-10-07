@@ -304,6 +304,21 @@ RACE_MARGIN = 1.0
 DOT_DRAG = 0.125
 
 
+#: The lookahead race (`lookahead`): charged when a move wins its own corridor race
+#: but arrives at a junction from which no onward corridor can be escaped either.
+#:
+#: Over 100 `code-planner-tactics` games, 261 of 302 deaths (86%) came at a decision
+#: where *every* option had already lost the race, and the last decision that still
+#: had a safe option was 1-4 decisions earlier - where Pac-Man took the safe move in
+#: all 302 cases. The race check looked one corridor ahead; the traps were two to four
+#: deep. Below `RACE_PENALTY` because the trap closes a corridor later.
+TRAP_PENALTY = 150.0
+
+#: Onward corridors searched beyond the first. The last way out was at most four
+#: decisions before death, so the first move plus three onward covers it.
+LOOKAHEAD_DEPTH = 3
+
+
 def _percent_of(part: int, whole: int) -> str:
     """Formatted the same way as the occupancy figures, so the two compare."""
     return "unknown" if not whole else f"{part / whole:.0%}"
@@ -357,6 +372,29 @@ def occupancy_sample(view: GameView) -> dict | None:
         "pacman": region_of(view.tile),
         "live": sorted({region_of(g.tile) for g in view.ghosts if g.on_playfield}),
     }
+
+
+def _run_time(run: list[Tile], dots: frozenset) -> float:
+    """Pac-Man's time along a corridor, in tiles: its length plus the dot drag."""
+    return len(run) + DOT_DRAG * sum(1 for tile in run if tile in dots)
+
+
+def _lost(threat: dict, tile: Tile, arrive: float) -> list[float] | None:
+    """[Pac-Man's arrival, the nearest killer's] if a killer reaches ``tile`` no later
+    than Pac-Man (within `RACE_MARGIN`), else None."""
+    ghost = pathing.distance_to_nearest(threat, tile)
+    if ghost == pathing.UNREACHABLE or ghost > arrive + RACE_MARGIN:
+        return None
+    return [round(arrive, 2), float(ghost)]
+
+
+def _heading_into(origin: Tile, run: list[Tile]) -> Direction:
+    """The direction Pac-Man is moving as he arrives at the end of ``run``."""
+    before = run[-2] if len(run) > 1 else origin
+    for direction in maze.STEPS:
+        if maze.step(before, direction) == run[-1]:
+            return direction
+    return Direction.NONE
 
 
 def phase_of(dots_left: int | None) -> str:
@@ -468,6 +506,7 @@ class JevPlannerAgent:
         blocking: bool = False,
         plan_delay_s: float = 0.0,
         race_check: bool = False,
+        lookahead: int = 0,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -475,6 +514,9 @@ class JevPlannerAgent:
         #: and choice are untouched. Off by default, so every measured agent is
         #: unchanged until an arm says otherwise.
         self.race_check = race_check
+        #: Onward corridors to search for a way out after a move's own race is won
+        #: (:data:`TRAP_PENALTY`); 0 is off. Only meaningful with `race_check`.
+        self.lookahead = lookahead
         #: Artificial latency added to every in-game plan call, for the throttle
         #: test: does `jev-planner` fall to `haiku-planner`'s score when it is made
         #: as slow as Haiku? Not applied to priming, which runs in pre-play dead
@@ -1283,6 +1325,7 @@ class JevPlannerAgent:
 
         scored: list[tuple[float, Direction]] = []
         races: dict[str, list[float]] = {}
+        traps: list[str] = []
         for move in moves:
             destination = maze.step(view.tile, move)
             if destination is None:
@@ -1337,10 +1380,16 @@ class JevPlannerAgent:
                             0, len(committed) - COMMIT_FREE
                         )
                 if self.race_check:
-                    lost = self._race(threat, forced_run(view.tile, destination), dots)
+                    run = forced_run(view.tile, destination)
+                    lost = self._race(threat, run, dots)
                     if lost is not None:
                         cost += RACE_PENALTY
                         races[move.name] = lost
+                    elif self.lookahead and not self._escapes(
+                            threat, run[-1], _heading_into(view.tile, run),
+                            _run_time(run, dots), dots, self.lookahead):
+                        cost += TRAP_PENALTY
+                        traps.append(move.name)
             scored.append((cost, move))
 
         if not scored:
@@ -1366,6 +1415,9 @@ class JevPlannerAgent:
             # Moves charged for losing the corridor race: [Pac-Man's time to the
             # far end, the nearest killer's], in tiles. Absent when the check is off.
             **({"race": races} if self.race_check else {}),
+            # Moves whose own race is won but whose far end has no escapable onward
+            # corridor within `lookahead`. Absent when the lookahead is off.
+            **({"trap": traps} if self.lookahead else {}),
         }
         return Instruction.of(chosen)
 
@@ -1382,10 +1434,28 @@ class JevPlannerAgent:
         """
         if not run or not threat:
             return None
-        ghost = pathing.distance_to_nearest(threat, run[-1])
-        if ghost == pathing.UNREACHABLE:
-            return None
-        pac = len(run) + DOT_DRAG * sum(1 for tile in run if tile in dots)
-        if ghost <= pac + RACE_MARGIN:
-            return [round(pac, 2), float(ghost)]
-        return None
+        return _lost(threat, run[-1], _run_time(run, dots))
+
+    @classmethod
+    def _escapes(cls, threat: dict, tile: Tile, heading: Direction, elapsed: float,
+                 dots: frozenset, depth: int) -> bool:
+        """Whether Pac-Man, arriving at ``tile`` after ``elapsed`` tiles of travel,
+        has an onward corridor that wins its race and is itself escapable, down to
+        ``depth`` corridors.
+
+        The ghosts' distance field is held fixed while Pac-Man's time accumulates,
+        which is the same conservative approximation the one-step race makes: a
+        killer's breadth-first distance is the soonest it could be anywhere.
+        """
+        if depth <= 0:
+            return True
+        for move in maze.legal_moves(tile, heading):
+            nxt = maze.step(tile, move)
+            if nxt is None:
+                continue
+            run = forced_run(tile, nxt)
+            arrive = elapsed + _run_time(run, dots)
+            if _lost(threat, run[-1], arrive) is None and cls._escapes(
+                    threat, run[-1], _heading_into(tile, run), arrive, dots, depth - 1):
+                return True
+        return False

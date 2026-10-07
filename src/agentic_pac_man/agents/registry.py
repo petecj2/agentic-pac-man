@@ -101,7 +101,7 @@ def _register_builtins() -> None:
     from .jev_offense import JevOffenseAgent
     from .code_planner import CodePlannerAgent
     from .haiku_planner import HaikuPlannerAgent
-    from .jev_planner import THROTTLE_DELAY_S, JevPlannerAgent
+    from .jev_planner import LOOKAHEAD_DEPTH, THROTTLE_DELAY_S, JevPlannerAgent
     from .llm_stateless import (
         BOARD_PROMPT,
         EXAMPLES_PROMPT,
@@ -446,6 +446,25 @@ def _register_builtins() -> None:
         ),
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-tactics",
                                       race_check=True),
+    )
+
+    register(
+        AgentSpec(
+            name="code-planner-lookahead",
+            tier=6,
+            summary=(
+                "code-planner-tactics plus a lookahead race: a move that wins its own "
+                "corridor race is still charged if every onward corridor from its far "
+                "end loses, searched three corridors deep. 86% of the tactics agent's "
+                "deaths came fully trapped, 1-4 decisions after its last safe choice. "
+                "code-planner-tactics on the same seeds is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-lookahead",
+                                      race_check=True, lookahead=LOOKAHEAD_DEPTH),
     )
 
     def _live(name: str, cls):

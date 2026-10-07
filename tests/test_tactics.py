@@ -121,3 +121,65 @@ def test_the_tactics_agent_is_code_planner_with_the_check_on():
     a = registry.create("code-planner-tactics", seed=1)
     assert a.race_check is True
     assert type(a).__name__ == "CodePlannerAgent"
+
+
+# -- the lookahead race ---------------------------------------------------------
+
+from agentic_pac_man.agents.jev_planner import LOOKAHEAD_DEPTH, TRAP_PENALTY  # noqa: E402
+
+
+def onward_exits():
+    """The far ends of every corridor onward from the trap's exit, arriving DOWN."""
+    exits = []
+    for move in maze.legal_moves(EXIT, Direction.DOWN):
+        run = forced_run(EXIT, maze.step(EXIT, move))
+        exits.append(run[-1])
+    return exits
+
+
+def test_a_junction_whose_every_way_on_is_lost_is_not_escapable():
+    """The 86% case: Pac-Man wins the race to a junction and is trapped there."""
+    exits = onward_exits()
+    assert len(exits) >= 2
+    threat = {tile: 1 for tile in exits}
+    assert not JevPlannerAgent._escapes(threat, EXIT, Direction.DOWN, 6.0, frozenset(), 1)
+
+
+def test_one_way_on_is_enough():
+    exits = onward_exits()
+    threat = {exits[0]: 1}
+    assert JevPlannerAgent._escapes(threat, EXIT, Direction.DOWN, 6.0, frozenset(), 1)
+
+
+def test_time_accumulates_down_the_search():
+    """A killer 12 from an onward exit loses to Pac-Man arriving at 6 + 3, but not to
+    one arriving much later - the elapsed time is what makes depth meaningful."""
+    exits = onward_exits()
+    threat = {tile: 12 for tile in exits}
+    assert JevPlannerAgent._escapes(threat, EXIT, Direction.DOWN, 6.0, frozenset(), 1)
+    assert not JevPlannerAgent._escapes(threat, EXIT, Direction.DOWN, 30.0, frozenset(), 1)
+
+
+def test_depth_zero_is_always_escapable():
+    assert JevPlannerAgent._escapes({EXIT: 0}, EXIT, Direction.DOWN, 99.0, frozenset(), 0)
+
+
+def test_a_won_race_into_a_trap_is_charged(monkeypatch):
+    a = agent(True)
+    a.lookahead = LOOKAHEAD_DEPTH
+    monkeypatch.setattr(JevPlannerAgent, "_escapes", classmethod(lambda *args: False))
+    r = route(a, tile_at(12, TRAP, at_least=10))
+    assert "DOWN" in r["trap"] and "DOWN" not in r["race"]
+    assert r["options"]["DOWN"] >= TRAP_PENALTY
+
+
+def test_the_lookahead_is_off_unless_asked():
+    a = agent(True)
+    r = route(a, tile_at(12, TRAP, at_least=10))
+    assert "trap" not in r
+
+
+def test_the_lookahead_agent_adds_only_the_lookahead():
+    a = registry.create("code-planner-lookahead", seed=1)
+    assert (a.race_check, a.lookahead) == (True, LOOKAHEAD_DEPTH)
+    assert registry.create("code-planner-tactics", seed=1).lookahead == 0
