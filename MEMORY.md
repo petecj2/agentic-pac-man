@@ -483,6 +483,14 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
 6. **Design C(1).** Fitting the constants.
 7. Design C(2) only if C(1) pays.
 
+**Redirected, after Design A.** The largest gains in this project have come from the
+executor, not the chooser, and a death census over 800 games (AGENT-LADDER §9.10) found
+tactical targets far larger than anything left for memory: 14% of all deaths are one
+deterministic first-life collision, and the corridor over the ghost-house door kills 22
+times per 100 commitments against a 1.87 base. The next work keeps the Goal Loop fixed
+and improves the Tactical Loop. Memory resumes afterwards with outcomes of commitments,
+not ghost presence (§5, *Result*).
+
 **What proof costs.** Pooled sd is 1,594, so resolving 10% of the top mean (517 points)
 needs ~150 games an arm by the eval's `16 sd² / d²`. Any memory change is either validated at that scale or judged on the categorical
 metrics — level clears, level 3, bonus lives, top-quadrant decision share — which separate

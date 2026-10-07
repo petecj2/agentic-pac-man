@@ -2829,6 +2829,78 @@ and store stay. [MEMORY.md](MEMORY.md) §5, *Result*, has the full account.
    question.
 4. Checkpointers: skipped, for the reasons above.
 
+### 9.10 The death census: the next gains are tactical
+
+Design A failed by changing the planner's facts; every large gain in this project came
+from the executor and the facts, not the chooser. So the next line keeps the Goal Loop as
+it is and asks what the **Tactical Loop** keeps getting wrong. Two offline tools, no games
+played.
+
+#### Speeds: partly settled
+
+`tools/measure_speeds.py`, over the 100 lockstep ghost-trace games (level 1). Tile-level
+traces sampled every fourth frame cannot give trustworthy *absolute* speeds - per-step
+counting and straight-run windows disagree by ~10 points - but these ratios hold under
+both:
+
+| ratio | per-step | straight runs |
+|---|---|---|
+| ghosts / Pac-Man in a clear corridor | 1.01 | 1.03-1.05 |
+| Pac-Man eating / Pac-Man clear | 0.94 | 0.97 |
+| Blinky late in a level / early | 1.05 | 1.05 |
+| ghost in the tunnel / ghost normal | 0.52 | - |
+
+The tunnel halves ghost speed, as the published tables say. But **ghosts are not
+measurably slower than Pac-Man in a clear corridor**, which contradicts the published 75%
+against 80%. A race-aware corridor check needs that settled from per-frame pixel
+positions before any speed becomes a router constant.
+
+#### Where the planners die
+
+`tools/death_census.py` charges each death to the **commitment** that led into it - the
+last decision's (tile, direction), the directed key routing already uses - and ranks
+commitments by excess deaths over the base rate, not by raw counts. 800 realtime planner
+games on directed routing (lockstep excluded), 2,408 deaths, 128,957 commitments, base
+rate 1.87 deaths per 100.
+
+| signature | share of deaths |
+|---|---|
+| killer closing at the last decision | 94% |
+| killer within 4 tiles at the last decision | 80% |
+| transit (no dots in the final segment) | 63% |
+| during a frightened window | 20% |
+| <=20 dots left (Blinky's speed-up) | 13%, and Blinky caused only 29% of those |
+| killer 10+ tiles away at the last decision | 3% |
+| in the tunnel's slow section | 8 deaths, ~0% |
+
+Almost every death was visible at the last decision - a ghost closing and close - so the
+executor saw the danger and committed anyway or had nowhere left. Nobody dies in the
+tunnel. Pinky kills 44%.
+
+**The opening trap.** **348 deaths - 14% of all of them - are in life 1, on one tile
+(screen 21, 21), about 937 frames in** (p10 876, p90 1,261), after the same opening: 347
+share their first six decisions, and Pinky is the killer almost every time. Ghosts are
+deterministic and the opening is deterministic, so the collision is too. `code-planner`
+walks into it in 85% of games, Jev 19%, throttled Jev 50%, Haiku 10%.
+
+**The corridors that kill beyond the base rate** (screen coordinates):
+
+| | from | dir | deaths / taken | per 100 | transit | likely situation |
+|---|---|---|---|---|---|---|
+| A | (21, 21) | left | 281 / 1,623 | **17.3** | 34% | the opening trap, and escapes into it |
+| B | (12, 12) | right | 153 / 696 | **22.0** | 89% | the corridor over the ghost-house door |
+| C | (9, 12) | right | 100 / 733 | 13.6 | 99% | the same corridor, one junction earlier |
+| D | (6, 15) | right | 99 / 1,176 | 8.4 | 26% | leaving the left tunnel mouth (Inky) |
+| E | (21, 21) | down | 94 / 1,154 | 8.1 | 29% | the opening-trap tile, other exit |
+| F | (26, 27) | left | 68 / 597 | 11.4 | 99% | bottom-right corner, by the energizer |
+
+**Order of work.** (1) An opening pattern, the way human players beat Pac-Man: a
+known-safe opening, in a new agent that improves on `code-planner` with the planner
+untouched, tested free on `code-planner`, which hits the trap most often. (2) The
+ghost-house door as a threat source while ghosts are housed (B, C). (3) A race-aware
+corridor check, once speeds are settled from pixels. One tactic per arm, and every change
+to the shared executor invalidates the canonical table.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
