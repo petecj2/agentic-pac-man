@@ -238,3 +238,72 @@ def test_the_graded_agents_differ_from_tactics_only_by_grading_and_depth():
     assert (g.race_check, g.graded, g.lookahead) == (True, True, 0)
     assert (gl.race_check, gl.graded, gl.lookahead) == (True, True, LOOKAHEAD_DEPTH)
     assert registry.create("code-planner-tactics", seed=1).graded is False
+
+
+# -- the predicted-ghost race ------------------------------------------------------
+
+from agentic_pac_man.agents.jev_planner import GHOST_SPEED, NEAR_RANGE  # noqa: E402
+
+TRAP_RUN = forced_run(TRAP, maze.step(TRAP, Direction.DOWN))      # (6,16)..(6,21)
+
+
+def test_a_ghost_coming_up_the_corridor_meets_pac_man():
+    state = {"blinky": [(6, 24), Direction.UP, 0.0]}
+    _, hit = JevPlannerAgent._advance(state, TRAP, TRAP_RUN, frozenset(), "chase",
+                                      GHOST_SPEED[1])
+    assert hit
+
+
+def test_a_slower_ghost_behind_does_not_catch_him_in_one_corridor():
+    state = {"blinky": [(6, 12), Direction.DOWN, 0.0]}
+    _, hit = JevPlannerAgent._advance(state, TRAP, TRAP_RUN, frozenset(), "chase",
+                                      GHOST_SPEED[1])
+    assert not hit
+
+
+def test_a_scattering_ghost_heading_away_is_not_a_threat():
+    """Worst case would charge any ghost within reach of the exit; the model knows
+    this one is going to its corner, the other way."""
+    state = {"clyde": [(6, 24), Direction.DOWN, 0.0]}
+    _, hit = JevPlannerAgent._advance(state, TRAP, TRAP_RUN, frozenset(), "scatter",
+                                      GHOST_SPEED[1])
+    assert not hit
+
+
+def test_rollouts_do_not_mutate_the_state_they_are_given():
+    state = {"blinky": [(6, 24), Direction.UP, 0.0]}
+    JevPlannerAgent._advance(state, TRAP, TRAP_RUN, frozenset(), "chase", GHOST_SPEED[1])
+    assert state == {"blinky": [(6, 24), Direction.UP, 0.0]}
+
+
+def test_no_ghosts_means_clear_ahead():
+    assert JevPlannerAgent._clear_ahead({}, TRAP_RUN, TRAP, frozenset(), "chase", 1.0, 2)
+
+
+def predictor():
+    a = agent(True)
+    a.predict = True
+    return a
+
+
+def test_a_near_killer_keeps_the_worst_case_race():
+    """Within NEAR_RANGE the model is not trusted: a close killer racing for the exit
+    is charged whatever its predicted path."""
+    a = predictor()
+    near = next(t for t in sorted(maze.all_open_tiles())
+                if 2 <= pathing.distance_field({TRAP}).get(t, 99) <= NEAR_RANGE
+                and pathing.distance_field({EXIT}).get(t, 99) <= 6)
+    r = route(a, near)
+    assert "DOWN" in r["race"]
+
+
+def test_the_record_says_which_mode_was_assumed():
+    r = route(predictor(), tile_at(12, TRAP, at_least=10))
+    assert r["mode"] in ("scatter", "chase")
+    assert "trap" in r
+
+
+def test_the_predict_agent_is_tactics_plus_prediction():
+    a = registry.create("code-planner-predict", seed=1)
+    assert (a.race_check, a.predict, a.lookahead, a.graded) == (True, True, 0, False)
+    assert registry.create("code-planner-tactics", seed=1).predict is False

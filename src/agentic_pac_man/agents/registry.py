@@ -491,6 +491,26 @@ def _register_builtins() -> None:
                 seed=seed, name=n, race_check=True, lookahead=k, graded=True))(name, lookahead),
         )
 
+    register(
+        AgentSpec(
+            name="code-planner-predict",
+            tier=6,
+            summary=(
+                "code-planner-tactics with the corridor race run against predicted "
+                "ghost paths: each killer rolled forward by the arcade targeting logic, "
+                "its target following Pac-Man along the candidate route, two onward "
+                "corridors deep; worst case kept for killers within four tiles. The "
+                "model predicts 94% of ghost turns offline. code-planner-tactics on "
+                "the same seeds is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-predict",
+                                      race_check=True, predict=True),
+    )
+
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
         def factory(seed: int):

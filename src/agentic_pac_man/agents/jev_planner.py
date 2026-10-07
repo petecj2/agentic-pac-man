@@ -92,7 +92,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import config as _config  # noqa: F401  (side effect: loads .env)
-from ..game import maze, pathing
+from ..game import ghost_model, maze, pathing
 from ..game.memory_map import GameMode
 from ..game.state import GameView
 from ..mame.protocol import Direction
@@ -331,6 +331,27 @@ SLACK_SAFE = 1.0
 LOOKAHEAD_DEPTH = 3
 
 
+#: The predicted-ghost race (`predict`): instead of assuming every killer reaches every
+#: junction by its shortest path, roll each killer forward with the arcade targeting
+#: logic (`game/ghost_model.py`), its target recomputed from where Pac-Man will be on
+#: the candidate route, and charge the route if a ghost meets him on it.
+#:
+#: Offline the model places a ghost on the exact tile 78% of the time sixteen tiles
+#: ahead when its target follows Pac-Man's path, where "anywhere within sixteen" allows
+#: 107 tiles - the pessimism that made the worst-case lookahead flag every option at 26%
+#: of decisions. Onward corridors searched beyond the first:
+PREDICT_DEPTH = 2
+
+#: Killers this close keep the worst-case race: the model is ~90% right a few tiles out,
+#: and a miss that close is a death.
+NEAR_RANGE = 4
+
+#: Ghost speed as a fraction of Pac-Man's in a clear corridor, by level, and the
+#: tunnel's further slowdown - measured from per-frame pixels (AGENT-LADDER §9.10).
+GHOST_SPEED = {1: 0.96, 2: 1.02}
+TUNNEL_FACTOR = 0.55
+
+
 def _percent_of(part: int, whole: int) -> str:
     """Formatted the same way as the occupancy figures, so the two compare."""
     return "unknown" if not whole else f"{part / whole:.0%}"
@@ -389,6 +410,11 @@ def occupancy_sample(view: GameView) -> dict | None:
 def _run_time(run: list[Tile], dots: frozenset) -> float:
     """Pac-Man's time along a corridor, in tiles: its length plus the dot drag."""
     return len(run) + DOT_DRAG * sum(1 for tile in run if tile in dots)
+
+
+def _in_tunnel(tile: Tile) -> bool:
+    col, row = tile
+    return row == maze.TUNNEL_ROW and (col <= 5 or col >= 22)
 
 
 def _slack(threat: dict, tile: Tile, arrive: float) -> float:
@@ -529,6 +555,7 @@ class JevPlannerAgent:
         race_check: bool = False,
         lookahead: int = 0,
         graded: bool = False,
+        predict: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -542,6 +569,16 @@ class JevPlannerAgent:
         #: Charge by slack (:data:`SLACK_WEIGHT`) instead of the fixed race and trap
         #: penalties. Only meaningful with `race_check`.
         self.graded = graded
+        #: Race against predicted ghost paths rather than worst-case distances
+        #: (:data:`PREDICT_DEPTH`). Only meaningful with `race_check`.
+        self.predict = predict
+        #: Per ghost, its last tile and heading, for the rollouts.
+        self._ghost_track: dict[str, tuple[Tile, Direction | None]] = {}
+        #: Frames into the current life spent unfrightened, for scatter/chase.
+        self._life_key: tuple | None = None
+        self._life_start = 0
+        self._fright_frames = 0
+        self._seen_frame: int | None = None
         #: Each ghost's tile at the last decision, for the record - so a tactic can be
         #: replayed offline against the real positions, not just the gaps.
         self._ghost_tiles: dict[str, list[int] | None] = {}
@@ -993,6 +1030,8 @@ class JevPlannerAgent:
         self.decisions += 1
         self._last_frame = view.frame
         self._last_sample = occupancy_sample(view)
+        if self.predict:
+            self._track(view)
         # Once per decision, on this thread: `candidates` and `_route` only read
         # the result, so nothing here races the planner thread.
         self._track_ghosts(view)
@@ -1353,6 +1392,15 @@ class JevPlannerAgent:
             core = None
         pull = pathing.directed_field({core}, toll) if core is not None else {}
 
+        if self.predict and view.tile is not None:
+            # Worst case only for killers already close; the model handles the rest.
+            near_tiles = frozenset(
+                tile for tile in killers
+                if pathing.distance_to_nearest(pathing.distance_field({view.tile}), tile)
+                <= NEAR_RANGE)
+            near = pathing.distance_field(near_tiles) if near_tiles else {}
+            mode = ghost_model.mode_at(view.level or 1, self._elapsed(view))
+            speed = GHOST_SPEED[1 if (view.level or 1) <= 1 else 2]
         scored: list[tuple[float, Direction]] = []
         races: dict[str, list[float]] = {}
         traps: list[str] = []
@@ -1410,7 +1458,22 @@ class JevPlannerAgent:
                         cost += COMMIT_WEIGHT * max(
                             0, len(committed) - COMMIT_FREE
                         )
-                if self.race_check and self.graded:
+                if self.race_check and self.predict:
+                    run = forced_run(view.tile, destination)
+                    lost = self._race(near, run, dots) if near else None
+                    if lost is None:
+                        state = self._ghost_state(view)
+                        state, hit = self._advance(state, view.tile, run, dots, mode, speed)
+                        if hit:
+                            lost = ["predicted"]
+                        elif not self._clear_ahead(state, run, view.tile, dots, mode,
+                                                   speed, PREDICT_DEPTH):
+                            cost += TRAP_PENALTY
+                            traps.append(move.name)
+                    if lost is not None:
+                        cost += RACE_PENALTY
+                        races[move.name] = lost
+                elif self.race_check and self.graded:
                     run = forced_run(view.tile, destination)
                     arrive = _run_time(run, dots)
                     slack = min(
@@ -1460,7 +1523,8 @@ class JevPlannerAgent:
             **({"race": races} if self.race_check and not self.graded else {}),
             # Moves whose own race is won but whose far end has no escapable onward
             # corridor within `lookahead`. Absent when the lookahead is off.
-            **({"trap": traps} if self.lookahead and not self.graded else {}),
+            **({"trap": traps} if (self.lookahead and not self.graded) or self.predict else {}),
+            **({"mode": mode} if self.predict else {}),
             # Each move's slack in tiles (killers' time minus Pac-Man's, less the
             # margin), maximin over `lookahead` corridors. Absent when not graded.
             **({"slack": slacks} if self.graded else {}),
@@ -1481,6 +1545,89 @@ class JevPlannerAgent:
         if not run or not threat:
             return None
         return _lost(threat, run[-1], _run_time(run, dots))
+
+    # -- the predicted-ghost race ---------------------------------------------
+
+    def _track(self, view: GameView) -> None:
+        """Ghost headings and time into the life, updated every decision."""
+        key = (view.lives, view.level)
+        if key != self._life_key:
+            self._life_key, self._life_start, self._fright_frames = key, view.frame, 0
+            self._ghost_track = {}
+        if view.frightened and self._seen_frame is not None:
+            self._fright_frames += max(0, view.frame - self._seen_frame)
+        self._seen_frame = view.frame
+        for g in view.ghosts:
+            if not g.on_playfield:
+                self._ghost_track.pop(g.name, None)
+                continue
+            prev = self._ghost_track.get(g.name)
+            heading = prev[1] if prev else None
+            if prev and prev[0] != g.tile:
+                path = pathing.path_to_nearest(prev[0], {g.tile})
+                if len(path) >= 2:
+                    heading = _heading_into(path[-2], [path[-1]])
+            self._ghost_track[g.name] = (g.tile, heading)
+
+    def _elapsed(self, view: GameView) -> int:
+        return max(0, view.frame - self._life_start - self._fright_frames)
+
+    def _ghost_state(self, view: GameView) -> dict:
+        """Each live killer as [tile, heading, progress] for a rollout."""
+        state = {}
+        for g in view.threats:
+            if g.on_playfield and g.name in ghost_model.CORNER:
+                tile, heading = self._ghost_track.get(g.name, (g.tile, None))
+                state[g.name] = [g.tile, heading if tile == g.tile else None, 0.0]
+        return state
+
+    @staticmethod
+    def _advance(state: dict, origin: Tile, run: list[Tile], dots: frozenset,
+                 mode: str, speed: float) -> tuple[dict, bool]:
+        """Walk Pac-Man along ``run`` and the ghosts alongside him; True if one meets
+        him - same tile, adjacent, or swapping tiles through each other."""
+        state = {name: list(v) for name, v in state.items()}
+        prev = origin
+        for tile in run:
+            heading = _heading_into(prev, [tile])
+            dt = 1.0 + (DOT_DRAG if tile in dots else 0.0)
+            positions = {name: v[0] for name, v in state.items()}
+            for name, ghost in state.items():
+                factor = TUNNEL_FACTOR if _in_tunnel(ghost[0]) else 1.0
+                ghost[2] += speed * factor * dt
+                while ghost[2] >= 1.0:
+                    ghost[2] -= 1.0
+                    goal = ghost_model.target(name, mode, positions, tile, heading)
+                    d = ghost_model.choose(ghost[0], ghost[1], goal)
+                    if d is None:
+                        break
+                    was = ghost[0]
+                    ghost[0], ghost[1] = maze.step(was, d), d
+                    positions[name] = ghost[0]
+                    if ghost[0] == prev and was == tile:
+                        return state, True                 # passed through each other
+                if abs(ghost[0][0] - tile[0]) + abs(ghost[0][1] - tile[1]) <= 1:
+                    return state, True
+            prev = tile
+        return state, False
+
+    @classmethod
+    def _clear_ahead(cls, state: dict, run: list[Tile], origin: Tile, dots: frozenset,
+                     mode: str, speed: float, depth: int) -> bool:
+        """Whether some continuation of ``depth`` onward corridors from the end of
+        ``run`` avoids every predicted ghost."""
+        if depth <= 0 or not state:
+            return True
+        end, heading = run[-1], _heading_into(origin, run)
+        for move in maze.legal_moves(end, heading):
+            nxt = maze.step(end, move)
+            if nxt is None:
+                continue
+            onward = forced_run(end, nxt)
+            after, hit = cls._advance(state, end, onward, dots, mode, speed)
+            if not hit and cls._clear_ahead(after, onward, end, dots, mode, speed, depth - 1):
+                return True
+        return False
 
     @classmethod
     def _best_slack(cls, threat: dict, tile: Tile, heading: Direction, elapsed: float,
