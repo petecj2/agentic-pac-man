@@ -72,7 +72,8 @@ def _play_one(job: tuple) -> dict:
     path = Path(run_dir)
     spec = registry.get(agent_name)
     agent = registry.create(agent_name, seed=seed)
-    cfg = BridgeConfig(port=0, window=False, sound=False, speed=speed)
+    cfg = BridgeConfig(port=0, window=False, sound=False, speed=speed,
+                       mechanism=spec.mechanism)
     play_cfg = PlayConfig(step_timeout=cfg.step_timeout)
 
     with BridgeServer(cfg.host, 0) as server:

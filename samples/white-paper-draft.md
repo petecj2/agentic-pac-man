@@ -454,6 +454,13 @@ It also qualifies the typed model's win over the hand-written ranking. Throttled
 typed model is no better than the ranking (−296 [−751, +152]), which answers instantly.
 **A model adds value in the Goal Loop only if it answers fast enough.**
 
+The natural next question is the other end of the curve: if ~58 frames of plan lag
+costs the typed model a thousand points, what do its own ~20 frames cost? The way to ask
+is to pause the game while it answers, so every plan lands on the frame it was requested.
+The harness can do that, and it worked mechanically - zero frames of lag, 45 plans a game
+instead of 30 - but the run measured nothing, for a reason that belongs in the next
+section.
+
 ### The Control, and the Bug That Made It Look Like It Won
 
 The honest reading took three hundred-game runs to reach, and each one reversed the one
@@ -596,13 +603,23 @@ What ten games did resolve reliably was never the score:
 - **mechanism counters** - goals completing rather than timing out went from 7 times in
   ten games to 116; frightened windows that scored nothing went from 7 of 26 to 1 of 26.
 
-Two further lessons the hard way. A benchmark that timed the same payload repeatedly
+Further lessons the hard way. A benchmark that timed the same payload repeatedly
 measured **prompt caching rather than work**, reporting 50 ms for something that takes
 121 ms on varying input. And an offline harness built to test whether a navigation
 heuristic helped **had no ghosts in it** - which removed the only thing the heuristic
 interacted with, so it correctly measured no effect, and the change it justified made
 the agent eight times less efficient in real play. **Isolating a component whose entire
 function is interaction will reliably tell you it does nothing.**
+
+And a third, from the latest run. **Freezing the clock collapsed the sample.** The
+paused run gave a hundred seeds and produced **ten distinct games** - one score appeared
+56 times. Pac-Man's ghosts are deterministic given his inputs, and in real
+time every game diverges only because the agent's latency jitters by a frame or two;
+pause the game and that source of variation disappears with the latency, leaving ten
+genuinely different games counted as a hundred. The earlier paused runs of heuristic
+agents were fine, because those agents draw on the seed themselves. A sample is only a
+sample if something actually varies between its members, and the thing that varied here
+was the very thing the experiment removed.
 
 ## Where It Stands
 

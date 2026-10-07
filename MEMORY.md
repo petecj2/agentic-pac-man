@@ -314,6 +314,15 @@ Design A: tiles you learn to avoid stop generating data. Needs a visit-count den
    at Jev's ~200 ms.** Indistinguishable is not equal - at matched latency Haiku could
    still be ~680 worse or ~460 better - but the point estimate puts all of the gap on
    latency.
+
+   **The zero-latency end did not measure.** `jev-planner-lockstep` pauses the game while
+   Jev answers (`AgentSpec.mechanism = "block"` plus a blocking plan call), and the
+   mechanism worked - plan lag 0, 45.5 plans a game - but **100 seeds produced 10
+   distinct games**, one of them 56 times. The seed does not change the emulated game;
+   in realtime, games diverge only through wall-clock jitter, and lockstep removes it.
+   No score is quoted ($1.08 of Jev credit). A valid zero-latency arm needs a seeded
+   perturbation, such as a seeded direction held for the opening frames. AGENT-LADDER
+   §9.8.1 has the detail.
 4. **Design A.** The one thing prompting never fixed.
 5. **Design D.** Cheap, model-free, and aimed at the failure mode that actually kills.
 6. **Design C(1).** Fitting the constants.

@@ -2623,6 +2623,39 @@ Indistinguishable is not equal: at matched latency Haiku could still be ~680 poi
 than Jev or ~460 better. But the point estimate puts all of the gap on latency, which
 makes the plan memo (§9.9) a latency lever rather than a judgement test.
 
+#### Lockstep: the zero-latency end, and why one run of it measured nothing
+
+The other end of the curve: `jev-planner-lockstep` pauses the game while Jev answers.
+Two pieces, both required. `AgentSpec.mechanism` (new, default `"realtime"`) lets an
+agent declare `"block"`, which the eval passes to the bridge so MAME spins without
+yielding until the agent answers; and `blocking=True` makes `decide()` wait for the plan
+instead of firing it on a thread. `block` alone still runs the plan while emulation
+advances between decisions; `blocking` alone in realtime stalls Pac-Man while the ghosts
+keep coming. A test pins that no other agent leaves `"realtime"`.
+
+The mechanism worked exactly: plan lag 0 frames in every game, no discards, no errors,
+every record header `block`, and 45.5 plans a game against realtime Jev's 30.1, because
+nothing is skipped while a request is in flight. Realtime Jev already accepts 100% of
+its turns, so freezing the executor's own 3-5 ms is not a confound.
+
+**But 100 seeds produced 10 distinct games.** One score, 7,530, appeared 56 times (in
+two variants of identical length, 40 and 16 games); 2,580 thirteen times; 4,420 ten.
+Realtime Jev produced 89 distinct scores on the same seeds. **The seed does not change
+the emulated game.** Pac-Man's ghosts are deterministic given his inputs, and in realtime
+every game diverges only because wall-clock jitter in plan timing moves him a frame or
+two differently. Freeze the clock and that source is gone; what is left is Jev
+occasionally answering the same board differently, which happened about ten times. The
+mean of 6,250 is mostly one game counted 56 times, and a bootstrap over it treats ~10
+samples as 100. **No score from this run is quoted.** It cost $1.08 of Jev credit.
+
+The earlier lockstep tables are not affected: every heuristic agent draws on the seed for
+its own tie-breaks, and their 220-game runs show 135-181 distinct scores (`eval-final`,
+`eval-ladder`, `eval-trigger`). The failure is specific to an agent that does not use
+its seed under a frozen clock - and that is worth stating as a rule: **a lockstep arm is
+only a sample if something seeded perturbs the game.** A valid zero-latency arm needs
+one, e.g. a seeded random direction held for the first few frames of play, after which
+the games diverge on their own.
+
 ### 9.9 Memory as the third loop
 
 **The full proposal is [MEMORY.md](MEMORY.md)** - four designs, the risks in

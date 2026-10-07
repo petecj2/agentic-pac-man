@@ -430,6 +430,24 @@ def _register_builtins() -> None:
     )
     register(
         AgentSpec(
+            name="jev-planner-lockstep",
+            tier=6,
+            summary=(
+                "jev-planner with the game paused while Jev answers: each plan "
+                "blocks, and the bridge freezes emulation until it lands, so a "
+                "plan is adopted on the frame it was requested. The zero-latency "
+                "end of the throttle test - what Jev's ~20 frames of plan lag cost."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+            mechanism="block",
+        ),
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-lockstep",
+                                     blocking=True),
+    )
+    register(
+        AgentSpec(
             name="haiku-planner",
             tier=6,
             summary=(

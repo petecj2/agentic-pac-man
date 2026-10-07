@@ -183,6 +183,12 @@ class AgentSpec:
     #: real mistake, so a policy that claims to read the maze can opt in and have
     #: the runner correct it.
     strict_moves: bool = False
+    #: How the bridge waits for this agent (see `BridgeConfig.mechanism`). Every
+    #: ladder agent plays in "realtime", where emulation keeps running while the
+    #: agent thinks. "block" freezes the game until the agent answers, which
+    #: measures a policy with its latency removed - only for an agent whose point
+    #: is that comparison.
+    mechanism: str = "realtime"
     #: Set when a policy is designed but not written yet, so `agents` can show the
     #: intended ladder rather than only what exists today.
     planned: bool = False

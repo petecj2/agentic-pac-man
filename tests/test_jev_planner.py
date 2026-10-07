@@ -1941,3 +1941,25 @@ def test_the_threat_field_stays_undirected_on_purpose():
     src = inspect.getsource(JevPlannerAgent._route)
     assert "pathing.distance_field(killers)" in src
     assert "directed_field(targets" in src
+
+
+def test_the_lockstep_agent_blocks_and_freezes_the_game():
+    """Both halves are needed. `block` alone still runs the plan on a thread while
+    emulation advances between decisions; `blocking` alone in realtime stalls the
+    executor while the ghosts keep moving."""
+    spec = registry.get("jev-planner-lockstep")
+    assert spec.mechanism == "block"
+    assert JevPlannerAgent(client=StubClient(), occupancy={}, blocking=True).blocking
+
+
+def test_every_other_agent_plays_in_realtime():
+    others = [s.name for s in registry.specs()
+              if s.mechanism != "realtime" and s.name != "jev-planner-lockstep"]
+    assert others == [], f"{others} would be measured with latency removed"
+
+
+def test_a_blocking_plan_is_adopted_on_the_frame_it_was_requested():
+    a, _ = primed(choice="clear_top-left", blocking=True)
+    a.decide(make_view(frame=1000 + MAX_GOAL_FRAMES + 1, ghosts=()))
+    assert a.goal.name == "clear_top-left"
+    assert list(a.plan_lag) == [0]
