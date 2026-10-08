@@ -3377,6 +3377,22 @@ how the router scores a single junction.
    which used the ghost model inside the router, this uses it to choose *when* to
    commit.
 
+   **Checked, half right, built, and it backfired.** Over 200 ranking games with ghost
+   tiles, outside frightened windows, Pac-Man died 3.3x less often per decision in
+   scatter (0.57 per 100) than in chase (1.86). By screen quadrant, scatter against
+   chase: bottom-left 0.30 / 2.27, bottom-right 0.58 / 1.63, top-right 0.86 / 1.41 - and
+   top-left 1.75 / 2.12, because two ghosts' scatter corners are up there (a ghost in it
+   84% of scatter decisions). The ranking spent 81% of its top-right decisions in chase.
+   `code-planner-scatter` (`scatter_timing`) tracks the life's scatter/chase clock
+   (`scatter_left`) and doubles the top-right's value while a scatter phase has 150
+   frames left. Ten games (seeds 1337-1346): 6,249, between the control's two runs of
+   these seeds (5,190 / 6,408). **Top-right decisions in scatter did not rise (64,
+   against 53-63); in chase they rose to 339 (198-250).** Scatter phases are ~320 then
+   ~230 of our frames, and Pac-Man starts each life at the bottom: by the time he is
+   there, chase has resumed, so the bonus sends him to the top-right as the ghosts turn
+   to chase him. Doing it properly means starting the trip before scatter, timed to the
+   distance - more speculative still. Parked. Run: `runs/2026-10-08T16-17-15-eval`.
+
 4. **Respawned ghosts in a frightened window.** 13% of the ranking's deaths and 18-22%
    of Jev's fall inside a frightened window, to a ghost that was eaten and has come back
    lethal. Treat the ghost-house door and any respawned ghost as threats during the
@@ -3540,6 +3556,24 @@ the ranking that costs nothing. Only a winner gets a Jev arm (~$0.90 per 100 gam
 because the race check added +1,928 to the ranking and +40 to Jev: a tactic that helps
 one chooser need not help the other. Suggested order: 5 (offline, free), then 1, 2 and
 6, then 3 and 4.
+
+**Outcome: none of the six beat `code-planner-tactics`.**
+
+| # | tactic | arm | result |
+|---|---|---|---|
+| 1 | Blinky's endgame speed-up | - | no target: 0 of 68 deaths at his second speed-up would have been flagged; not built |
+| 2 | energizers in the endgame | `code-planner-endgame-energizer` | 100 games, -590 [-1,184, +15] |
+| 3 | scatter timing | `code-planner-scatter` | 10 games, level with the control; the mechanism backfired |
+| 4 | respawned ghosts in a window | `code-planner-wide` (earlier) | 10 games, lost; the trigger is rare for this agent |
+| 5 | the bottom-left trap | `code-planner-escape-abort`, `-escape-threat` | 100 games each, -41 and -202; deaths moved, not removed |
+| 6 | the tunnel escape | `code-planner-tunnel`, `-tunnel-8`, `-tunnel-race` | 100 + 10 + 10 games; failed |
+
+Counting the seven router variants before these, **fourteen Tactical Loop changes since
+the race check, and none has beaten it**. Two invariants held across every arm: about
+**3.0 deaths a game**, and **~80% of deaths at a decision where the race check had
+already flagged the move taken** - every exit judged lost. Rules that change where
+Pac-Man goes move his deaths around rather than remove them; the lever that is left is
+what the planner chooses, and when (9.11).
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
