@@ -3188,6 +3188,7 @@ directed routing, seeds 1337-1436, human speed:
 | `code-planner-escape-abort` | 100 | 6,185 | 5,865 | 2,408 | 13,040 | 73% | 10 | 347 | **8** | 2 | $0 |
 | `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
 | `code-planner-escape-threat` | 100 | 6,024 | 5,680 | 2,436 | **15,430** | 72% | 12 | 348 | 4 | 1 | $0 |
+| `code-planner-endgame-energizer` | 100 | 5,636 | 5,480 | 2,103 | 13,360 | 71% | 6 | 320 | 2 | 0 | $0 |
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
 | `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
 | `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
@@ -3219,6 +3220,7 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `code-planner-tunnel` - `code-planner-tactics` | -191 [-854, +467] | not distinguishable |
 | `code-planner-escape-abort` - `code-planner-tactics` | -41 [-673, +593] | not distinguishable |
 | `code-planner-escape-threat` - `code-planner-tactics` | -202 [-840, +444] | not distinguishable |
+| `code-planner-endgame-energizer` - `code-planner-tactics` | -590 [-1,184, +15] | not distinguishable (borderline worse) |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3330,6 +3332,27 @@ how the router scores a single junction.
    what the endgame prompt exposed: `finish_level` is where deaths now land (66 for the
    ranking, 63 for `jev-endgame-tactics`), and level 2 starts with too few lives. A timing
    rule on the existing `energizer` goal; no new goal.
+
+   **Reframed, built, and worse.** Offline, the ranking never needed to *save* one: it
+   reached every endgame with 1-4 energizers left (0 never; 2-3 typically), 46 of its
+   62 `finish_level` deaths came with one on the board, and it could never choose one
+   there - an energizer is worth at most 96 against `finish_level`'s ~400. 41 of 67
+   endgame deaths had at most one decision's warning, too late to fetch a pellet in
+   reaction, so `code-planner-endgame-energizer` (`endgame_energizers`) spends them while
+   calm: once `finish_level` is offered, an energizer within 15 steps is worth 450 less
+   its distance, while no window is open and at most two ghosts are housed. (The first
+   run required none housed; all four were out for only 30 of 138 endgame decisions,
+   so it fired about as often as the control's accidents and was stopped after a few
+   games.)
+
+   100 games: **5,636, -590 [-1,184, +15]**. Endgame energizer plans rose 44 -> 119, but
+   endgame hunts fell 346 -> 284 and points other than dots fell ~240 a game; dots fell
+   355 -> 320, level 3 12 -> 6, `finish_level` deaths 62 -> 72 (with an energizer on the
+   board 46 -> 48), deaths 3.02 a game as in every arm. A pellet fetched at a calm
+   moment is eaten with the ghosts far off or housed, so the window is spent walking;
+   the control's accidental endgame energizers are eaten on its route, often with ghosts
+   near enough to catch. The timing that paid was the one it already had. Parked.
+   Run: `runs/2026-10-08T15-04-02-eval`.
 
 3. **Time the busy half to scatter.** Ghosts alternate scatter and chase on a fixed
    schedule that `ghost_model.py` already has; the planner is never told the phase
