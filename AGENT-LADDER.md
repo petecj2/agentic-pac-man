@@ -3184,6 +3184,7 @@ directed routing, seeds 1337-1436, human speed:
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | life-1 trap deaths | cost |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
+| `code-planner-escape-abort` | 100 | 6,185 | 5,865 | 2,408 | 13,040 | 73% | 10 | 347 | **8** | 2 | $0 |
 | `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
 | `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
@@ -3214,6 +3215,7 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `jev-planner` - `jev-planner-live` | **+457 [+29, +874]** | **distinguishable** |
 | `code-planner` - `code-planner-live` | +445 [-17, +899] | not distinguishable |
 | `code-planner-tunnel` - `code-planner-tactics` | -191 [-854, +467] | not distinguishable |
+| `code-planner-escape-abort` - `code-planner-tactics` | -41 [-673, +593] | not distinguishable |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3396,7 +3398,17 @@ how the router scores a single junction.
    ghost and its threat from another, and (2) had nothing to judge. The pocket is too
    rare at ten games to show either working on it, and a gain from (1) would more
    likely come from ending fruitless escapes everywhere. (1) goes to 100 games; (2) is
-   parked. Run: `runs/2026-10-08T10-02-31-eval`. The measure
+   parked. Run: `runs/2026-10-08T10-02-31-eval`.
+
+   **100 games: no difference.** `code-planner-escape-abort` 6,185 against 6,226,
+   -41 [-673, +593]. The abort fired 78 times and escape fell from 11.9% of decisions to
+   8.8%, but life-1 pocket deaths went only 15 -> 12 and escapes at the trigger 11 -> 7,
+   both inside run-to-run variation - as the offline check predicted, the funnel is
+   closed by the time the tunnel is refused. Deaths moved rather than fell (escape 72 ->
+   67, `finish_level` 66 -> 82; 3.0 a game either way). Bonus lives 8 against 2, the
+   same tail as `code-planner-tunnel` and as undistinguished. The ten-game 7,570 is the
+   third ten-game lead this session to vanish at 100 (after 7,755 and the tunnel's
+   6,473). Parked. Run: `runs/2026-10-08T11-07-59-eval`. The measure
    is life-1 deaths in this pocket, not only the mean: all 15 are worth about a fifth of
    the opening-trap fix (88). Run: `runs/2026-10-07T15-13-46-eval`.
 
