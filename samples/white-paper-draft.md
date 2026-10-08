@@ -602,6 +602,16 @@ not surviving them.** This is the third time an executor change has flipped the 
 "does the model beat the arithmetic", and the third time the flip came from the harness
 rather than the chooser.
 
+**Teaching the model the endgame rule fixed the behaviour and not the score.** One
+paragraph added to the model's prompt - once the board is nearly clear, finish it rather
+than sweep small regions - took its mopping-up share from 2.4% of decisions to 17.4%,
+against the hand-written planner's 19%, and its level-1 clears from 37% to 51%. Over 100
+games it scored **5,335**, +15 [−515, +547] over the same model without the paragraph,
+and still 891 [+310, +1,453] behind the hand-written planner. The extra cleared boards
+arrive with too few lives left to score on the next one, and the points the model gained
+in dots it lost in energizers and ghosts. The endgame was where the gap showed, not where
+it came from: what the hand-written planner has is lives in hand when the endgame starts.
+
 ## What Ten Games Can and Cannot Tell You
 
 A note on method, because it changed how the later work was done.
@@ -621,6 +631,13 @@ The hundred-game order was itself reversed again once the routing bug was fixed,
 model is now ahead - but the ten-game runs were measured on the broken router, where the
 hundred games say the control was ahead. Agreeing with the final answer is not the same
 as having measured it.
+
+It happened again at the end. The endgame prompt's ten-game check averaged 7,755 -
+3,087 points over its control on the same seeds, interval well clear of zero, the best
+ten-game mean of the project. The same ten seeds averaged 5,999 inside the hundred-game
+run, and the hundred games put it level with the control. Fixing the seeds fixes how a
+game starts, not how it goes: when the emulator runs in real time beside the agent, a
+rerun of the same seeds is a fresh sample.
 
 Pooled across the three planner arms on directed routing the standard deviation is about
 1,870, so resolving a 10% effect needs about **210 games per agent**: at 100 games the
@@ -678,8 +695,9 @@ same executor.
 
 **What the model adds depends on the executor beneath it.** Over the original executor the
 typed model beat the hand-written ranking by about 900 points; over the improved one it
-trails by about 900, because the ranking's one endgame rule converts survival into
-cleared boards and the model rarely chooses it. A text model costs about a thousand more
+trails by about 900. The ranking's one endgame rule looked like the difference, since the
+model rarely made that choice; told to make it, the model clears boards half the time and
+still trails by the same 900. A text model costs about a thousand more
 again, and slowing the typed model to the text model's speed costs the same thousand, so
 that gap is latency, not judgement. For most of this project the reading was the
 opposite - that the judgement collapsed into arithmetic and the planner needed no model

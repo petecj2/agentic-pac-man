@@ -3185,6 +3185,7 @@ directed routing, seeds 1337-1436, human speed:
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
 | `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
+| `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
 | `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
 | `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
 | `jev-planner-live`* | 100 | 4,823 | 4,690 | 1,502 | 9,150 | 35% | 0 | 250 | 0 | 19 | $0.70 |
@@ -3206,6 +3207,8 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | race check, under Jev: `jev-planner-tactics` - `jev-planner` | +40 [-436, +539] | not distinguishable |
 | the model, old executor: `jev-planner` - `code-planner` | **+982 [+522, +1,433]** | **distinguishable** |
 | the model, race-check executor: `jev-planner-tactics` - `code-planner-tactics` | **-905 [-1,474, -327]** | **distinguishable** |
+| endgame rule, under Jev: `jev-endgame-tactics` - `jev-planner-tactics` | +15 [-515, +547] | not distinguishable |
+| `jev-endgame-tactics` - `code-planner-tactics` | **-891 [-1,453, -310]** | **distinguishable** |
 | `jev-planner` - `haiku-planner` | **+1,108 [+544, +1,633]** | **distinguishable** |
 | `jev-planner-throttled` - `haiku-planner` | -106 [-683, +462] | not distinguishable |
 | `jev-planner` - `jev-planner-live` | **+457 [+29, +874]** | **distinguishable** |
@@ -3245,6 +3248,54 @@ a decision). **Jev's ceiling is board clearing, not survival.** The race check f
 problem Jev barely had - 12 opening-trap deaths against the ranking's 88 - and the
 ranking's endgame rule is what converts the survival it bought into level clears.
 Run: `runs/2026-10-07T19-51-32-eval`.
+
+#### The endgame rule in Jev's prompt: Jev now finishes boards, and scores the same
+
+`jev-endgame-tactics` is `jev-planner-tactics` with `prompts/jev-planner-endgame.json`:
+the shared prompt plus `the_endgame` (once `finish_level` is offered, prefer it to
+sweeping any quadrant under ~20 dots unless a window is open or a ghost threatens), a
+sharper `finish_level` template and one worked choice. Nothing else changes. The control
+is `jev-planner-tactics`, whose row above reproduces exactly from its stored run.
+
+**The prompt did what it said.** Share of decisions by goal once 60 or fewer dots remain:
+
+| | `finish_level` | `clear_region` | `escape` | `hunt` | `energizer` |
+|---|---|---|---|---|---|
+| `jev-planner-tactics` | 7% | 44% | 30% | 11% | 8% |
+| **`jev-endgame-tactics`** | **61%** | **2%** | 23% | 10% | 4% |
+| `code-planner-tactics` | 64% | 0% | 13% | 23% | - |
+
+(Dots remaining are inferred from each goal's `dots` and `share_of_remaining_dots`, so
+these differ by a few points from the 6% / 58% in the commit that added the arm.) Over
+all decisions `finish_level` goes from 2.4% to 17.4%, against the ranking's 19.1%.
+
+**And the score did not move: +15 [-515, +547].** Level-1 clears rise from 37% to 51%,
+three games reach level 3 against none, and dots per game rise 263 -> 280 - but points
+from everything else fall by about as much (2,690 -> 2,535), and the ranking still leads
+by 891 [+310, +1,453]. Two things absorb the extra clears:
+
+- **The clears come late.** Points scored on level 2 and later rise only from about 620
+  to 730 a game, against the ranking's ~1,610 (sums over decision records, which
+  undercount the final score - read them as a comparison). Jev reaches the next board
+  with too few lives left to use it; deaths per game are 3.0 in all three arms.
+- **Deaths move rather than fall.** Level-1 endgame deaths fall from 1.21 to 0.98 a game
+  (the ranking: 0.68), but deaths while holding `finish_level` rise from 7 to 61, the
+  ranking's 62. Energizer and ghost points fall (`energizer` goes from 18.7% of decisions
+  to 13.6%), and the first life loses about 200 (2,659 -> 2,458) while lives two and three
+  gain about 100 each.
+
+**So the endgame was a symptom, not the whole gap.** "Jev's ceiling is board clearing"
+was half right: Jev now chooses to finish boards nearly as often as the ranking does, and
+over 100 games that alone is worth nothing. The remaining 891 points are about reaching
+the endgame, and level 2, with lives in hand.
+
+**The ten-game check was wrong by 3,000 points.** A separate 10-game run on seeds
+1337-1346 averaged 7,755 - +3,087 [+1,248, +5,010] over the control on the same seeds,
+and the highest 10-game mean of any variant. The same seeds averaged 5,999 in this run.
+Seeds fix the start, not the game: under the realtime mechanism a rerun of the same seeds
+is a fresh sample (`code-planner-tactics` has averaged both 5,190 and 6,408 on them). The
+behavioural change, measured over ~670 endgame decisions, did survive - that is what a
+small run can resolve. Run: `runs/2026-10-07T21-24-44-eval` ($0.87 of Jev credit).
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 

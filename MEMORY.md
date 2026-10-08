@@ -20,6 +20,12 @@ The gap is entirely dots, lost in the endgame: the ranking chooses `finish_level
 of decisions, Jev on 2.4%. The verdict on "model against arithmetic" has now flipped
 three times, each time because of an executor change, not a chooser change.
 
+Giving Jev the ranking's endgame rule in its prompt (`jev-endgame-tactics`, §9.10 "The
+endgame rule in Jev's prompt") moved its `finish_level` share to 17.4% and its level-1
+clears to 51%, and its score not at all: **5,335**, +15 [-515, +547] over its control,
+still 891 [+310, +1,453] behind the ranking. Its later boards arrive with too few lives
+left to pay, so the gap is reaching the endgame with lives in hand, not the endgame.
+
 *History:* on directed routing before the race check, `jev-planner` averaged 5,174 and
 beat `code-planner` (4,362) by 812 [+372, +1,247]; before directed routing, the reading
 was that goal selection was "very nearly arithmetic".
