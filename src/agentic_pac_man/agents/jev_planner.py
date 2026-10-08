@@ -86,6 +86,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import json
+import random
 import threading
 import time
 from dataclasses import dataclass, field
@@ -453,6 +454,24 @@ def region_of(tile: Tile) -> str:
     return ("top" if row < 16 else "bot") + "-" + ("l" if col < 14 else "r")
 
 
+#: Candidate goal kinds (AGENT-LADDER 9.11, step 2): offered only to an exploring
+#: chooser, never to the ranking's own choice, so they collect history without being
+#: scored as an arm. Both are target sets the existing router follows.
+CANDIDATE_KINDS = frozenset({"clear_half", "energizer_sweep"})
+
+#: `energizer_sweep`: the dots within this many steps of the pellet are swept after it.
+SWEEP_RADIUS = 8
+
+
+def half_of(tile: Tile) -> str:
+    """`inner` (towards the centre column) or `outer` (towards the side wall) half of
+    a tile's quadrant. A quadrant is ~60 dots and one goal; halves let a plan take
+    the safer side first."""
+    col, _row = tile
+    outer = col <= 6 if col < 14 else col >= 21
+    return "outer" if outer else "inner"
+
+
 def occupancy_sample(view: GameView) -> dict | None:
     """One sample of the occupancy prior: the level phase, Pac-Man's quadrant and
     every quadrant holding a live ghost, in raw coordinates.
@@ -553,7 +572,7 @@ class Goal:
         ``flashing`` is passed in latched rather than read from the view, so a
         hunting goal is not abandoned and resumed on every flicker.
         """
-        if self.kind == "clear_region":
+        if self.kind in ("clear_region", "clear_half"):
             dots = view.dots or frozenset()
             # Below the floor the region stops being worth crossing the maze for.
             # That is only safe because `finish_level` owns the remnant; without it
@@ -563,6 +582,12 @@ class Goal:
             return not (view.dots or frozenset())
         if self.kind == "energizer":
             return not (self.targets & (view.energizers or frozenset()))
+        if self.kind == "energizer_sweep":
+            pellet = self.targets & maze.ENERGIZER_TILES
+            if pellet & (view.energizers or frozenset()):
+                return False
+            # Swept while the window lasts; once it closes the plan has done its job.
+            return not (self.targets - pellet) & (view.dots or frozenset()) or not view.frightened
         if self.kind == "hunt":
             flash = view.frightened_flashing if flashing is None else flashing
             return not view.frightened or flash
@@ -631,6 +656,8 @@ class JevPlannerAgent:
         endgame_energizers: bool = False,
         scatter_timing: bool = False,
         log_menu: bool = False,
+        explore_rate: float = 0.0,
+        offer_candidates: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -707,6 +734,14 @@ class JevPlannerAgent:
         #: an exploring one sets its own.
         self._last_values: dict[str, float] = {}
         self._last_choice_p = 1.0
+        #: Exploration (AGENT-LADDER 9.11, step 2): with this probability a plan is
+        #: drawn at random - a goal kind uniformly, then a goal of that kind - and
+        #: its probability logged. Read by the code ranking.
+        self.explore_rate = explore_rate
+        self._explore_rng = random.Random(f"explore-{seed}")
+        self._last_explored = False
+        #: Add the `CANDIDATE_KINDS` goals to the menu, for the exploration draw only.
+        self.offer_candidates = offer_candidates
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -943,6 +978,56 @@ class JevPlannerAgent:
                        "dots_on_the_way": len(feeding),
                        "clear_at": ESCAPE_CLEAR},
             ))
+        if self.offer_candidates:
+            goals += self._candidate_goals(view, by_region, phase, threat,
+                                           nearest_killer, threatening, housed, killers)
+        return goals
+
+    def _candidate_goals(self, view: GameView, by_region: dict, phase: str, threat: dict,
+                         nearest_killer: int, threatening: list, housed: list,
+                         killers: frozenset) -> list[Goal]:
+        """The `CANDIDATE_KINDS` goals, with facts in the same shape as their parents'."""
+        dots = view.dots or frozenset()
+        goals: list[Goal] = []
+        for region, tiles in by_region.items():
+            halves: dict[str, set[Tile]] = {"inner": set(), "outer": set()}
+            for tile in tiles:
+                halves[half_of(tile)].add(tile)
+            for half, part in halves.items():
+                if len(part) < REGION_FLOOR:
+                    continue
+                risk, crossed = self._route_risk(view, frozenset(part), threat)
+                goals.append(Goal(
+                    name=f"clear_{SCREEN_REGION[region]}-{half}", kind="clear_half",
+                    targets=frozenset(part),
+                    facts={"region": SCREEN_REGION[region], "half": half,
+                           "dots": len(part),
+                           "share_of_remaining_dots": _percent_of(len(part), len(dots)),
+                           "distance": self._distance(view, part),
+                           "route_danger": risk, "route_crosses": crossed,
+                           "ghosts_now": self._occupancy_now(phase, region),
+                           "ghosts_if_committed": self._occupancy_committed(phase, region),
+                           "deaths": self.deaths.get(region, 0)},
+                ))
+        if view.frightened:
+            return goals
+        for tile in sorted(view.energizers or ()):
+            field = pathing.distance_field({tile})
+            near = frozenset(t for t in dots
+                             if pathing.distance_to_nearest(field, t) <= SWEEP_RADIUS)
+            if not near:
+                continue
+            shown = flip_tile(tile)
+            risk, crossed = self._route_risk(view, frozenset({tile}), threat)
+            goals.append(Goal(
+                name=f"sweep_{shown[0]}_{shown[1]}", kind="energizer_sweep",
+                targets=frozenset({tile}) | near,
+                facts={"tile": shown, "distance": self._distance(view, {tile}),
+                       "sweep_dots": len(near), "ghost_distance": nearest_killer,
+                       "route_danger": risk, "route_crosses": crossed,
+                       "ghosts_housed": len(housed), "ghosts_loose": len(killers),
+                       "ghosts_threatening": threatening},
+            ))
         return goals
 
     @staticmethod
@@ -1123,7 +1208,11 @@ class JevPlannerAgent:
         mode = self._mode(view)
         if self.goal is None:
             return "no_goal"
-        if mode != self._last_mode:
+        if mode != self._last_mode and not (
+                self.goal.kind == "energizer_sweep"
+                and not self.goal.achieved(view, flashing=mode[1])):
+            # A sweep eats its pellet and then works the window that opens, so the
+            # mode change its own pellet causes must not end it.
             return "mode_changed"
         if self.goal.achieved(view, flashing=mode[1]):
             return "achieved"
@@ -1140,6 +1229,7 @@ class JevPlannerAgent:
     def _choose(self, view: GameView, goals: list[Goal]) -> Goal:
         self._last_values = {}
         self._last_choice_p = 1.0
+        self._last_explored = False
         if len(goals) == 1:
             self.goal_kinds[goals[0].kind] += 1
             return goals[0]
@@ -1421,6 +1511,7 @@ class JevPlannerAgent:
             "chooser": self.chooser,
             "chosen": chosen.name if chosen is not None else None,
             "p_chosen": self._last_choice_p,
+            "explored": self._last_explored,
             "confidence": self.confidence[-1] if self.confidence else None,
             "state": {
                 "lives": view.lives, "level": view.level,
@@ -1538,7 +1629,7 @@ class JevPlannerAgent:
         """
         dots = view.dots or frozenset()
         targets = goal.targets
-        if goal.kind in ("clear_region", "finish_level"):
+        if goal.kind in ("clear_region", "clear_half", "finish_level"):
             # Falling back to the *original* targets aimed at tiles that had
             # already been eaten, so a cleared region sent Pac-Man to bare floor.
             # Any remaining dot is a better answer than a remembered one.
@@ -1546,6 +1637,10 @@ class JevPlannerAgent:
         elif goal.kind == "hunt":
             live = frozenset(g.tile for g in view.prey if g.on_playfield)
             targets = live or targets
+        elif goal.kind == "energizer_sweep":
+            # The pellet first, then the dots around it.
+            pellet = targets & (view.energizers or frozenset())
+            targets = pellet or frozenset((targets - maze.ENERGIZER_TILES) & dots) or targets
 
         if self.wide_threats:
             killers = self._killer_tiles(view)
@@ -1579,7 +1674,7 @@ class JevPlannerAgent:
         # exist to *use* one do not. `escape` is exempt as well - eating a pellet
         # while running is the opposite of wasting it.
         toll = None
-        if goal.kind == "clear_region":
+        if goal.kind in ("clear_region", "clear_half"):
             # Not `finish_level`: energizers are not dots, so they are never its
             # targets, and tolling them would leave four pellets uneaten and the
             # level permanently unfinished - the opposite of the point.
@@ -1598,7 +1693,7 @@ class JevPlannerAgent:
 
         # Only `clear_region` needs the pull. The other three goals have a handful
         # of targets, or one, so distance-to-nearest already varies by direction.
-        if goal.kind == "clear_region":
+        if goal.kind in ("clear_region", "clear_half"):
             core = self.region_core(targets)
         elif goal.kind == "finish_level":
             # Without this it had the exact flat-gradient fault `clear_region` had:

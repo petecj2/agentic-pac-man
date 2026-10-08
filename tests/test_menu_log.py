@@ -106,3 +106,107 @@ def test_the_logged_control_plays_as_the_tactics_agent():
     assert [getattr(a, f) for f in flags] == [getattr(b, f) for f in flags]
     view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
     assert a.decide(view) == b.decide(view) and a.goal.name == b.goal.name
+
+
+# -- the exploration arm (9.11 step 2) --------------------------------------------------
+
+import collections  # noqa: E402
+
+from agentic_pac_man.agents.jev_planner import (  # noqa: E402
+    CANDIDATE_KINDS, SWEEP_RADIUS, Goal, half_of)
+from agentic_pac_man.game import maze, pathing  # noqa: E402
+
+
+def explorer(rate=None):
+    a = registry.create("code-planner-explore", seed=1)
+    if rate is not None:
+        a.explore_rate = rate
+    return a
+
+
+def test_candidates_are_on_the_explorer_menu_only():
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    kinds = {g.kind for g in explorer().candidates(view)}
+    assert CANDIDATE_KINDS <= kinds
+    plain = {g.kind for g in registry.create("code-planner-menu", seed=1).candidates(view)}
+    assert not (CANDIDATE_KINDS & plain)
+
+
+def test_the_ranking_never_chooses_a_candidate():
+    a = explorer(rate=0.0)
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    goals = a.candidates(view)
+    chosen = a._choose(view, goals)
+    assert chosen.kind not in CANDIDATE_KINDS and a._last_choice_p == 1.0
+    assert all(a._last_values.get(g.name) is None for g in goals if g.kind in CANDIDATE_KINDS)
+
+
+def test_exploration_draws_kind_first_and_logs_the_probability():
+    a = explorer(rate=1.0)
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    goals = a.candidates(view)
+    by_kind = collections.Counter(g.kind for g in goals)
+    seen = collections.Counter()
+    for _ in range(600):
+        g = a._choose(view, goals)
+        seen[g.kind] += 1
+        assert a._last_explored
+        assert a._last_choice_p == round(1.0 / (len(by_kind) * by_kind[g.kind]), 6)
+    # Kind-first: each kind drawn about equally, however many goals it has.
+    share = {k: n / 600 for k, n in seen.items()}
+    assert set(share) == set(by_kind)
+    assert all(abs(v - 1 / len(by_kind)) < 0.08 for v in share.values())
+
+
+def test_the_chosen_probability_mixes_ranking_and_draw():
+    a = explorer(rate=0.2)
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    goals = a.candidates(view)
+    kinds = collections.Counter(g.kind for g in goals)
+    for _ in range(50):
+        g = a._choose(view, goals)
+        draw = 0.2 / (len(kinds) * kinds[g.kind])
+        best = max((x for x in goals if x.kind not in CANDIDATE_KINDS),
+                   key=lambda x: a._last_values[x.name])
+        expect = (0.8 if g is best else 0.0) + draw
+        assert a._last_choice_p == round(expect, 6)
+
+
+def test_halves_partition_each_quadrant():
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    halves = [g for g in explorer().candidates(view) if g.kind == "clear_half"]
+    assert len(halves) == 8
+    for g in halves:
+        assert {half_of(t) for t in g.targets} == {g.facts["half"]}
+
+
+def sweep_goal(a, view):
+    return next(g for g in a.candidates(view) if g.kind == "energizer_sweep")
+
+
+def test_a_sweep_takes_the_pellet_then_the_dots_near_it():
+    a = explorer(rate=0.0)
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    goal = sweep_goal(a, view)
+    pellet = goal.targets & maze.ENERGIZER_TILES
+    assert len(pellet) == 1
+    field = pathing.distance_field(pellet)
+    assert all(pathing.distance_to_nearest(field, t) <= SWEEP_RADIUS
+               for t in goal.targets - pellet)
+    a.goal, a._goal_frame = goal, 1000
+    a._last_mode = a._mode(view)
+    a.decide(make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1016))
+    assert a._last_route["live_targets"] == 1                  # the pellet alone
+    eaten = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1032,
+                      frightened=True, ghosts=())
+    eaten = dataclasses_replace(eaten, energizers=frozenset(maze.ENERGIZER_TILES) - pellet)
+    assert not goal.achieved(eaten)                            # window open, dots left
+    # Its own pellet's mode change must not end it.
+    assert a._replan_reason(eaten) != "mode_changed"
+    calm = dataclasses_replace(eaten, frightened=False)
+    assert goal.achieved(calm)                                 # window over
+
+
+def dataclasses_replace(view, **kw):
+    import dataclasses
+    return dataclasses.replace(view, **kw)

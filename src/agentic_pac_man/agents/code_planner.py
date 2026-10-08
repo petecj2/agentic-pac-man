@@ -38,7 +38,7 @@ surprising.
 from __future__ import annotations
 
 from ..game.state import GameView
-from .jev_planner import FINISH_DOTS, Goal, JevPlannerAgent
+from .jev_planner import CANDIDATE_KINDS, FINISH_DOTS, Goal, JevPlannerAgent
 
 #: Steps within which a killer makes escaping worth considering. Matches
 #: `ghost-aware`'s DANGER_RADIUS in spirit but applies to whole plans, not tiles,
@@ -152,16 +152,37 @@ class CodePlannerAgent(JevPlannerAgent):
         self.chooser = "ranking"
 
     def _choose(self, view: GameView, goals: list[Goal]) -> Goal:
-        """Rank by the priority the planner's question describes."""
+        """Rank by the priority the planner's question describes.
+
+        With `explore_rate`, a plan is instead drawn at random with that probability:
+        a goal kind uniformly from those on the menu, then a goal of that kind - so
+        the four energizers do not crowd out everything else - and the chosen goal's
+        probability under the whole policy is logged for off-policy estimates.
+        Candidate goals (`CANDIDATE_KINDS`) are on the menu only for that draw.
+        """
         best: tuple[float, Goal] | None = None
         self._last_values = {}
         self._last_choice_p = 1.0
-        for goal in goals:
+        self._last_explored = False
+        eligible = [g for g in goals if g.kind not in CANDIDATE_KINDS] or goals
+        for goal in eligible:
             value = self._value(view, goal)
             self._last_values[goal.name] = round(value, 3)
             if best is None or value > best[0]:
                 best = (value, goal)
         chosen = best[1] if best else goals[0]
+        if self.explore_rate:
+            by_kind: dict[str, list[Goal]] = {}
+            for goal in goals:
+                by_kind.setdefault(goal.kind, []).append(goal)
+            kinds = sorted(by_kind)
+            if self._explore_rng.random() < self.explore_rate:
+                kind = self._explore_rng.choice(kinds)
+                chosen = self._explore_rng.choice(by_kind[kind])
+                self._last_explored = True
+            drawn = self.explore_rate / (len(kinds) * len(by_kind[chosen.kind]))
+            ranked = (1.0 - self.explore_rate) if chosen is best[1] else 0.0
+            self._last_choice_p = round(ranked + drawn, 6)
         self.goal_kinds[chosen.kind] += 1
         # No confidence to record, but keeping the list aligned with `plans` means
         # the two agents' records stay comparable.

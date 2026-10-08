@@ -744,6 +744,25 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-menu",
                                       race_check=True, log_menu=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-explore",
+            tier=6,
+            summary=(
+                "code-planner-menu with 20% of plans drawn at random - a goal kind, "
+                "then a goal of that kind - and two candidate goals on the menu for "
+                "the draw only: half-quadrants and energizer-then-sweep. A data-"
+                "collection arm for AGENT-LADDER 9.11 step 2; its score is not a "
+                "comparison."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-explore",
+                                      race_check=True, log_menu=True, explore_rate=0.2,
+                                      offer_candidates=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
