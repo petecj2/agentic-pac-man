@@ -594,10 +594,10 @@ Nor did anything else. Six more targeted tactics followed - a corrected speed fo
 fastest ghost, spending the last power pellets deliberately, timing risky regions to the
 ghosts' scatter phases, and three fixes for a second recurring trap - and none made an
 appreciable difference over 100 games; the closest was within 41 points of the race
-check, the worst 590 behind it. What they shared is the lesson: every agent died about
-three times a game whatever was changed, usually at a moment when every exit had already
-been judged lost, so a rule that steered Pac-Man away from one way of dying handed the
-death to another. After one large fix, the fast loop had stopped being where the score
+check, the worst 590 behind it. What they shared is the lesson: the rate at which
+Pac-Man died - about one death every 2,200 frames of play - barely moved whatever was
+changed, and most deaths came at a moment when every exit had already been judged lost,
+so a rule that steered Pac-Man away from one way of dying handed the death to another. After one large fix, the fast loop had stopped being where the score
 was decided.
 
 **And the model did not benefit from it.** The same rule under the typed model:

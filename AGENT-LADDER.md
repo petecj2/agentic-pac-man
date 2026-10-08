@@ -3284,7 +3284,8 @@ by 891 [+310, +1,453]. Two things absorb the extra clears:
 - **The clears come late.** Points scored on level 2 and later rise only from about 620
   to 730 a game, against the ranking's ~1,610 (sums over decision records, which
   undercount the final score - read them as a comparison). Jev reaches the next board
-  with too few lives left to use it; deaths per game are 3.0 in all three arms.
+  with too few lives left to use it. (Deaths per game are 3.0 in every arm by the rules -
+  three lives; the rate that differs is deaths per 1,000 frames: 0.567 against 0.511.)
 - **Deaths move rather than fall.** Level-1 endgame deaths fall from 1.21 to 0.98 a game
   (the ranking: 0.68), but deaths while holding `finish_level` rise from 7 to 61, the
   ranking's 62. Energizer and ghost points fall (`energizer` goes from 18.7% of decisions
@@ -3364,7 +3365,7 @@ how the router scores a single junction.
    100 games: **5,636, -590 [-1,184, +15]**. Endgame energizer plans rose 44 -> 119, but
    endgame hunts fell 346 -> 284 and points other than dots fell ~240 a game; dots fell
    355 -> 320, level 3 12 -> 6, `finish_level` deaths 62 -> 72 (with an energizer on the
-   board 46 -> 48), deaths 3.02 a game as in every arm. A pellet fetched at a calm
+   board 46 -> 48), and deaths per 1,000 frames rose 0.444 -> 0.476. A pellet fetched at a calm
    moment is eaten with the ghosts far off or housed, so the window is spent walking;
    the control's accidental endgame energizers are eaten on its route, often with ghosts
    near enough to catch. The timing that paid was the one it already had. Parked.
@@ -3463,7 +3464,7 @@ how the router scores a single junction.
    8.8%, but life-1 pocket deaths went only 15 -> 12 and escapes at the trigger 11 -> 7,
    both inside run-to-run variation - as the offline check predicted, the funnel is
    closed by the time the tunnel is refused. Deaths moved rather than fell (escape 72 ->
-   67, `finish_level` 66 -> 82; 3.0 a game either way). Bonus lives 8 against 2, the
+   67, `finish_level` 66 -> 82; deaths per 1,000 frames 0.444 -> 0.454). Bonus lives 8 against 2, the
    same tail as `code-planner-tunnel` and as undistinguished. The ten-game 7,570 is the
    third ten-game lead this session to vanish at 100 (after 7,755 and the tunnel's
    6,473). Parked. Run: `runs/2026-10-08T11-07-59-eval`.
@@ -3474,7 +3475,8 @@ how the router scores a single junction.
    86 of the control's 533 escape starts, and those were the safe ones (1 followed by
    death within six decisions, against 17% for the rest). Escapes at the trigger fell
    11 -> 6 and life-1 pocket deaths 15 -> 9, but pocket deaths over all lives only
-   25 -> 23 and total deaths are unchanged (304): `clear_region` deaths rose 117 -> 130.
+   25 -> 23 and the death rate is unchanged (0.442 per 1,000 frames against 0.444):
+   `clear_region` deaths rose 117 -> 130.
    Its best game, 15,430, is the highest single game in the project and means nothing
    on its own. Every fix to this trap has moved deaths rather than removed them; the
    trap is parked. Run: `runs/2026-10-08T12-17-40-eval`. The measure
@@ -3569,11 +3571,125 @@ one chooser need not help the other. Suggested order: 5 (offline, free), then 1,
 | 6 | the tunnel escape | `code-planner-tunnel`, `-tunnel-8`, `-tunnel-race` | 100 + 10 + 10 games; failed |
 
 Counting the seven router variants before these, **fourteen Tactical Loop changes since
-the race check, and none has beaten it**. Two invariants held across every arm: about
-**3.0 deaths a game**, and **~80% of deaths at a decision where the race check had
-already flagged the move taken** - every exit judged lost. Rules that change where
+the race check, and none has beaten it**. Two things held across every arm: the death
+rate stayed at **0.44-0.48 per 1,000 frames** of play for the ranking's arms, and **~80% of
+deaths came at a decision where the race check had already flagged the move taken** -
+every exit judged lost. (An earlier draft of these notes cited "3.0 deaths a game" as an
+invariant. It is not evidence of anything: the game ends after three deaths unless a
+bonus life is earned. The rate per frame is the measure.) Rules that change where
 Pac-Man goes move his deaths around rather than remove them; the lever that is left is
 what the planner chooses, and when (9.11).
+
+### 9.11 The planner, from the records: assessment and plan
+
+The planner chooses among **eleven goals** - four quadrants, `finish_level`, four
+energizers, `hunt` and `escape` - by a hand-written ranking (`code_planner._value`) or by
+Jev. Fourteen Tactical Loop changes after the race check moved nothing (9.10, "Next
+steps"), so the next lever is the choice itself. There is now enough history to choose
+from measurements instead of hand-set weights: **2,377 recorded games, 472,417 decisions,
+426,012 of them with the goal and its facts**, across 37 runs and two dozen planners.
+
+#### What the records say about the choice
+
+**Score is scoring rate times survival, and only survival varies much.** Points per 1,000
+frames of play (decision-record sums, which undercount the final score, so compare them
+with each other) are 700-840 for every planner measured; deaths per 1,000 frames range
+from 0.444 to 0.776:
+
+| | points / 1,000 frames | deaths / 1,000 frames |
+|---|---|---|
+| `code-planner-tactics` | 713 | **0.444** |
+| `code-planner-escape-threat` | 700 | 0.442 |
+| `code-planner-escape-abort` | 736 | 0.454 |
+| `code-planner-tunnel` | 726 | 0.474 |
+| `code-planner-endgame-energizer` | 707 | 0.476 |
+| `jev-planner-tactics` | 722 | 0.511 |
+| `jev-endgame-tactics` | **837** | 0.567 |
+| `haiku-planner` | 753 | 0.776 |
+
+`jev-endgame-tactics` scores fastest of all - finishing boards pays - and dies fastest,
+which is why its score did not move. The ranking's lead is a lower death rate, not
+faster scoring.
+
+**Being threatened decides deaths far more than the goal does.** Pooled over the
+race-check family (same executor), with "threatened" meaning a threatening ghost within
+six tiles:
+
+| goal | share of decisions | points / 1,000 f, calm | deaths / 1,000 f, calm | points / 1,000 f, threatened | deaths / 1,000 f, threatened |
+|---|---|---|---|---|---|
+| `clear_region` | 48.7% | 722 | 0.101 | 469 | 1.616 |
+| `finish_level` | 17.2% | 548 | 0.194 | 144 | 2.022 |
+| `energizer` | 6.9% | 510 | 0.297 | 318 | 1.888 |
+| `hunt` | 15.9% | 1,590 | 0.138 | - | - |
+| `escape` | 11.3% | 164 | 0.051 | 256 | **1.329** |
+
+Threatened time is ~21% of play and about three-quarters of deaths, and once threatened
+the goals differ only modestly (escape 1.33 to `finish_level` 2.02). Valued at the
+pooled **1,533 points per death**, escape is the best response to a threat and every
+other goal loses points net. The lever is upstream: **how often a calm choice leads into
+a threat.**
+
+| calm choice | threatened within 3 decisions | dead within 10 |
+|---|---|---|
+| clear top-right | 40.4% | 12.4% |
+| clear top-left | 28.2% | 14.0% |
+| clear bottom-right | 23.7% | 10.4% |
+| clear bottom-left | 14.7% | **5.0%** |
+| `finish_level`, top-right / bottom-left | 30.6% / 14.0% | 13.6% / 6.1% |
+| `energizer`, bottom-left | 27.0% | **21.0%** |
+| `escape` continued while calm, top quadrants | 41-45% | 17-18% |
+
+The ranking's values carry none of this. They are untuned weights in arbitrary units
+("chosen to express the ordering, not fitted to any score"), with no exchange rate
+between points and a life.
+
+**What the records cannot yet support.** Only the *chosen* goal's facts are logged, not
+the alternatives on offer, so a model can learn what a choice returned but not compare it
+with the choices passed over. The choices are not random: the ranking is deterministic
+and Jev is close to it, so "threatened energizer" is mostly the energizer taken when
+cornered, and its 1.89 is partly the corner. And a short-horizon rate rewards avoiding
+the top forever - the occupancy-prior failure of 9.8, which never finished a board -
+because the dots it leaves are still there later.
+
+#### The plan
+
+**Objective, in points.** Value a choice by the points Pac-Man scores **from it until
+this life ends** (a Monte Carlo return; a death ends it, a cleared board and a bonus life
+are in it). That one number prices risk without a hand-set exchange rate, and it charges
+a choice for the dots it leaves behind. A short-horizon alternative - points over the
+next ~300 frames less 1,533 per death - is the comparison, fitted alongside.
+
+1. **Log the menu (code, free).** At every plan, record every goal on offer with its
+   facts and the ranking's value for it, plus the life clock (`scatter_left`), lives,
+   level, dots left and each ghost's tile, gap and flags. Without this nothing below can
+   compare alternatives.
+2. **Explore (free).** `code-planner-explore`: the ranking, but at each plan, with
+   probability 0.2, a goal drawn uniformly from those on offer, the probability logged.
+   200 games (~100 minutes). That gives the counterfactual coverage the deterministic
+   ranking never produces, and propensities for unbiased off-policy estimates.
+3. **Fit and check offline (free).** Per goal kind, models of the life return and of
+   death within the horizon, on the goal's facts plus the global state: interpretable
+   first (binned tables, logistic/linear), gradient-boosted trees second. Train on whole
+   games, test on held-out games. Pass bar before any arm runs: calibrated death
+   predictions, and on held-out exploration data an inverse-propensity estimate showing
+   the model's choices return more than the ranking's.
+4. **The learned planner (free).** `code-planner-learned` picks the goal with the
+   highest predicted life return. 100 games against `code-planner-tactics`. Success: the
+   score interval clears zero, or the death rate falls at an unchanged scoring rate.
+5. **Give Jev the evidence (~$1).** The predicted return and death risk for each goal on
+   offer become facts in Jev's prompt - "from 2,377 recorded games, from states like
+   this one". This is the MEMORY.md §1 test exactly: it supplies something the agent
+   cannot compute from the current frame. `jev-endgame-tactics` with the facts against
+   without, 100 games, within the ~$2.70 of credit left.
+6. **Iterate.** Each new arm's games are new, better-covered data; refit and repeat
+   while the held-out estimate keeps improving.
+
+**Risks.** Realtime play does not reproduce a seed, which is more data rather than less
+but means held-out splits must be by game. Life returns are high-variance; 426,000
+decisions should carry it for the common choices, not for rare ones (threatened `hunt`
+has almost no samples). Levels 3+ are thin. A model that learns "the top is dangerous"
+without the dots it strands is the known failure, which is what the life-return target
+is for.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
