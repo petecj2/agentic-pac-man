@@ -709,6 +709,24 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-endgame-energizer",
                                       race_check=True, endgame_energizers=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-scatter",
+            tier=6,
+            summary=(
+                "code-planner-tactics timing the top-right quadrant to scatter: while a "
+                "scatter phase has time left, clearing it is worth twice as much. Deaths "
+                "there run 0.86 per 100 decisions in scatter against 1.41 in chase, but "
+                "81% of its top-right decisions were in chase. code-planner-tactics is "
+                "the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-scatter",
+                                      race_check=True, scatter_timing=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

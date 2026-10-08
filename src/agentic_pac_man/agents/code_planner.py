@@ -93,6 +93,16 @@ ENDGAME_ENERGIZER_REACH = 15
 #: none housed left the rule firing about as often as the control's accidents.
 ENDGAME_MAX_HOUSED = 2
 
+#: With `scatter_timing`: the screen quadrant whose clearing is timed to scatter, the
+#: factor on its value while a scatter phase has at least `SCATTER_MIN_FRAMES` (ours)
+#: left. Over 200 ranking games with ghost tiles, outside frightened windows, Pac-Man
+#: died 0.86 times per 100 decisions in the top-right during scatter against 1.41
+#: during chase, yet spent 81% of his top-right decisions in chase. The top-left is
+#: excluded: it holds two ghosts' scatter corners and read 1.75 against 2.12. Untuned.
+SCATTER_REGION = "top-right"
+SCATTER_BONUS = 2.0
+SCATTER_MIN_FRAMES = 150
+
 
 def _route_factor(facts: dict) -> float:
     """How much of a goal's value survives the trip to it.
@@ -218,4 +228,7 @@ class CodePlannerAgent(JevPlannerAgent):
         # the prior alone made the two top ones the plan 1.7% of the time while they
         # held 110 of 239 dots.
         value = density * occupancy * (1.0 + SHARE_WEIGHT * share)
+        if (self.scatter_timing and facts.get("region") == SCATTER_REGION
+                and self.scatter_left(view) >= SCATTER_MIN_FRAMES):
+            value *= SCATTER_BONUS
         return value * _route_factor(facts)

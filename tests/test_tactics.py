@@ -721,3 +721,52 @@ def test_the_endgame_energizer_setting_is_off_unless_asked():
     assert registry.create("code-planner-tactics", seed=1).endgame_energizers is False
     a = registry.create("code-planner-endgame-energizer", seed=1)
     assert (a.race_check, a.endgame_energizers, a.escape_same_ghost) == (True, True, False)
+
+
+# -- scatter timing ---------------------------------------------------------------------
+
+from agentic_pac_man.agents.code_planner import (  # noqa: E402
+    SCATTER_BONUS, SCATTER_MIN_FRAMES, SCATTER_REGION)
+from agentic_pac_man.game import ghost_model  # noqa: E402
+
+
+def clocked(elapsed, frightened=False, name="code-planner-scatter"):
+    a = registry.create(name, seed=1)
+    a._life_key, a._life_start, a._fright_frames = (3, 1), 1000, 0
+    view = make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000 + elapsed,
+                     ghosts=(), frightened=frightened)
+    return a, view
+
+
+def test_scatter_left_follows_the_schedule():
+    first = ghost_model.SCHEDULE[1][0]
+    a, view = clocked(0)
+    assert a.scatter_left(view) == first
+    a, view = clocked(first + 10)               # into the first chase
+    assert a.scatter_left(view) == 0
+    a, view = clocked(10, frightened=True)
+    assert a.scatter_left(view) == 0
+
+
+def region_value(name, elapsed, region=SCATTER_REGION):
+    a, view = clocked(elapsed, name=name)
+    goal = Goal(kind="clear_region", name=f"clear_{region}", targets=frozenset(),
+                facts={"region": region, "dots": 20, "distance": 5,
+                       "ghosts_if_committed": "40%", "share_of_remaining_dots": "25%",
+                       "route_danger": -1})
+    return a._value(view, goal)
+
+
+def test_scatter_doubles_the_top_right_only_with_time_left():
+    base = region_value("code-planner-tactics", 0)
+    assert region_value("code-planner-scatter", 0) == SCATTER_BONUS * base
+    late = ghost_model.SCHEDULE[1][0] - SCATTER_MIN_FRAMES + 1
+    assert region_value("code-planner-scatter", late) == base
+    assert region_value("code-planner-scatter", 0, region="top-left") == region_value(
+        "code-planner-tactics", 0, region="top-left")
+
+
+def test_scatter_timing_is_off_unless_asked():
+    assert registry.create("code-planner-tactics", seed=1).scatter_timing is False
+    a = registry.create("code-planner-scatter", seed=1)
+    assert (a.race_check, a.scatter_timing, a.endgame_energizers) == (True, True, False)

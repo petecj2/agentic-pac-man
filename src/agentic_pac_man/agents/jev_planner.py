@@ -629,6 +629,7 @@ class JevPlannerAgent:
         escape_ignores_trailing: bool = False,
         escape_same_ghost: bool = False,
         endgame_energizers: bool = False,
+        scatter_timing: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -686,6 +687,9 @@ class JevPlannerAgent:
         #: Spend the remaining energizers early in the endgame, while the board is
         #: calm (read by the code ranking; see its `ENDGAME_ENERGIZER_VALUE`).
         self.endgame_energizers = endgame_energizers
+        #: Track the scatter/chase clock so the code ranking can time the top-right
+        #: quadrant to scatter (see :meth:`scatter_left` and its `SCATTER_BONUS`).
+        self.scatter_timing = scatter_timing
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -1152,7 +1156,7 @@ class JevPlannerAgent:
         self.decisions += 1
         self._last_frame = view.frame
         self._last_sample = occupancy_sample(view)
-        if self.predict or self.predict_lookahead:
+        if self.predict or self.predict_lookahead or self.scatter_timing:
             self._track(view)
         if self.wide_threats:
             self._watch_window(view)
@@ -1848,6 +1852,23 @@ class JevPlannerAgent:
 
     def _elapsed(self, view: GameView) -> int:
         return max(0, view.frame - self._life_start - self._fright_frames)
+
+    def scatter_left(self, view: GameView) -> int:
+        """Frames (ours) left in the current scatter phase; 0 in chase or a window.
+
+        The clock is `_elapsed` - from the life's first decision, frightened time
+        excluded, as the arcade pauses the schedule - against `ghost_model.SCHEDULE`,
+        which fits recorded ghost turns 94% of the time.
+        """
+        if view.frightened:
+            return 0
+        elapsed = self._elapsed(view)
+        t = 0
+        for i, length in enumerate(ghost_model.SCHEDULE[1 if (view.level or 1) <= 1 else 2]):
+            t += length
+            if elapsed < t:
+                return t - elapsed if i % 2 == 0 else 0
+        return 0
 
     def _ghost_state(self, view: GameView) -> dict:
         """Each live killer as [tile, heading, progress] for a rollout."""
