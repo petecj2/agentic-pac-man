@@ -25,14 +25,14 @@ def first_plan(agent):
 
 def test_no_menu_unless_asked():
     _, _, note = first_plan(registry.create("code-planner-tactics", seed=1))
-    assert note is not None and "menu" not in note
+    assert note is not None and "menus" not in note
 
 
 def test_the_ranking_logs_its_whole_menu_once():
     a = registry.create("code-planner-tactics", seed=1)
     a.log_menu = True
     a, view, note = first_plan(a)
-    menu = note["menu"]
+    (menu,) = note["menus"]
     offered = [g.name for g in a.candidates(view)]
     assert [g["name"] for g in menu["goals"]] == offered
     assert menu["chosen"] == a.goal.name and menu["chosen"] in offered
@@ -45,14 +45,14 @@ def test_the_ranking_logs_its_whole_menu_once():
     json.dumps(menu)
     # The next decision, with no new plan, carries no menu.
     a.decide(make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1016))
-    assert "menu" not in a.note()
+    assert "menus" not in a.note()
 
 
 def test_a_model_chooser_logs_no_values():
     a = JevPlannerAgent(client=StubClient(), occupancy={}, blocking=True,
                         deaths=dict.fromkeys(REGIONS, 0), log_menu=True)
     _, _, note = first_plan(a)
-    menu = note["menu"]
+    (menu,) = note["menus"]
     assert menu["chooser"] == "model"
     assert all(g["value"] is None for g in menu["goals"])
     assert menu["confidence"] == 0.7
@@ -64,8 +64,14 @@ def test_priming_logs_the_opening_menu():
     a.prime(make_view(tile=(14, 24), heading=Direction.NONE, frame=400,
                       mode=GameMode.ATTRACT))
     assert a.primed
-    menu = a._menu_note
-    assert menu["reason"] == "primed" and menu["chosen"] == a.goal.name
+    primed = a.goal.name
+    # The first decision plans again (the mode changes as play starts); the opening
+    # menu must survive it - the first functional check lost it.
+    a._last_mode = None
+    a.decide(make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000))
+    menus = a.note()["menus"]
+    assert [m["reason"] for m in menus] == ["primed", "mode_changed"]
+    assert menus[0]["chosen"] == primed
 
 
 def test_a_threaded_plan_logs_its_menu_when_adopted():
@@ -80,12 +86,12 @@ def test_a_threaded_plan_logs_its_menu_when_adopted():
     first_plan(a)                                    # synchronous: no goal yet
     stale = 1000 + MAX_GOAL_FRAMES + 1
     a.decide(make_view(tile=(9, 24), heading=Direction.RIGHT, frame=stale))
-    assert "menu" not in a.note()                    # requested, not yet adopted
+    assert "menus" not in a.note()                   # requested, not yet adopted
     deadline = time.time() + 2
     while a._inflight and time.time() < deadline:
         time.sleep(0.01)
     a.decide(make_view(tile=(9, 24), heading=Direction.RIGHT, frame=stale + 16))
-    menu = a.note()["menu"]
+    (menu,) = a.note()["menus"]
     assert menu["reason"] == "stale" and menu["adopted"] is True
     assert menu["lag_frames"] == 16 and menu["frame"] == stale
 

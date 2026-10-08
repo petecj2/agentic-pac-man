@@ -696,8 +696,10 @@ class JevPlannerAgent:
         #: the goal chosen and its probability, and the state it was chosen in. Play
         #: is unchanged; it only writes. See :meth:`_menu`.
         self.log_menu = log_menu
-        #: The menu waiting to be written into the next decision record.
-        self._menu_note: dict | None = None
+        #: Menus waiting to be written into the next decision record. A list, not a
+        #: slot: the opening plan is chosen before play and the first decision
+        #: usually plans again, which overwrote it in the first functional check.
+        self._menu_notes: list[dict] = []
         #: Built when a plan is chosen, written when it is adopted or discarded.
         self._pending_menu: dict | None = None
         #: The chooser's value for each goal at the last choice, by name, and the
@@ -1240,8 +1242,8 @@ class JevPlannerAgent:
         self.prime_attempts += 1
         chosen = self._choose_or_keep(view, goals)
         if self.log_menu:
-            self._menu_note = self._menu(view, goals, "primed", chosen) | {
-                "adopted": chosen is not None, "lag_frames": 0}
+            self._menu_notes.append(self._menu(view, goals, "primed", chosen) | {
+                "adopted": chosen is not None, "lag_frames": 0})
         if chosen is not None:
             self.goal = chosen
             self._goal_frame = view.frame
@@ -1273,7 +1275,8 @@ class JevPlannerAgent:
         lag = view.frame - frame
         stale = lag > PLAN_MAX_AGE_FRAMES or mode != self._mode(view)
         if self.log_menu and self._pending_menu is not None:
-            self._menu_note = self._pending_menu | {"adopted": not stale, "lag_frames": lag}
+            self._menu_notes.append(
+                self._pending_menu | {"adopted": not stale, "lag_frames": lag})
             self._pending_menu = None
         if stale:
             self.plans_discarded += 1
@@ -1394,13 +1397,14 @@ class JevPlannerAgent:
             "occupancy": self._last_sample,
             # Which prior-derived facts on the current goal were self-measured.
             "prior_sources": self.goal.sources or None,
-            # The whole menu of the plan that took effect at this decision, once.
-            **({"menu": self._take_menu()} if self.log_menu and self._menu_note else {}),
+            # The whole menu of every plan that took effect since the last record,
+            # each written once, oldest first.
+            **({"menus": self._take_menus()} if self.log_menu and self._menu_notes else {}),
         }
 
-    def _take_menu(self) -> dict | None:
-        menu, self._menu_note = self._menu_note, None
-        return menu
+    def _take_menus(self) -> list[dict]:
+        menus, self._menu_notes = self._menu_notes, []
+        return menus
 
     def _menu(self, view: GameView, goals: list[Goal], reason: str,
               chosen: Goal | None) -> dict:
