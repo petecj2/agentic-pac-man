@@ -689,7 +689,7 @@ def test_a_near_threatening_ghost_still_licenses_an_escape():
 import dataclasses  # noqa: E402
 
 from agentic_pac_man.agents.code_planner import (  # noqa: E402
-    ENDGAME_ENERGIZER_REACH, FINISH_VALUE)
+    ENDGAME_ENERGIZER_REACH, ENDGAME_MAX_HOUSED, FINISH_VALUE)
 
 
 def endgame_value(name="code-planner-endgame-energizer", dots=40, frightened=False,
@@ -712,7 +712,8 @@ def test_an_endgame_energizer_outranks_finishing():
 def test_no_endgame_energizer_outside_the_endgame_or_the_rules():
     assert endgame_value(dots=100) < FINISH_VALUE
     assert endgame_value(frightened=True) < FINISH_VALUE
-    assert endgame_value(housed=1) < FINISH_VALUE
+    assert endgame_value(housed=ENDGAME_MAX_HOUSED + 1) < FINISH_VALUE
+    assert endgame_value(housed=ENDGAME_MAX_HOUSED) > FINISH_VALUE
     assert endgame_value(distance=ENDGAME_ENERGIZER_REACH + 1) < FINISH_VALUE
 
 

@@ -698,7 +698,7 @@ def _register_builtins() -> None:
             summary=(
                 "code-planner-tactics spending its remaining energizers in the endgame: "
                 "once finish_level is offered, a near energizer outranks it while no "
-                "window is open and no ghost is housed. The ranking reached every "
+                "window is open and at most two ghosts are housed. The ranking reached every "
                 "endgame with 1-4 energizers left and could never choose one there. "
                 "code-planner-tactics is the control."
             ),

@@ -79,14 +79,19 @@ FINISH_VALUE = 400.0
 
 #: With `endgame_energizers`: once `finish_level` is offered, an energizer within
 #: `ENDGAME_ENERGIZER_REACH` steps is worth this less its distance - just above
-#: `FINISH_VALUE`, below `escape` and `hunt` - provided no window is open and no ghost
-#: is in the house. Over 100 `code-planner-tactics` games the endgame began with 1-4
+#: `FINISH_VALUE`, below `escape` and `hunt` - provided no window is open and at most
+#: `ENDGAME_MAX_HOUSED` ghosts are in the house. Over 100 `code-planner-tactics` games the endgame began with 1-4
 #: energizers still on the board every time (0 never), 46 of 62 `finish_level`
 #: deaths came with one still there, and 41 of 67 endgame deaths had at most one
 #: decision's warning - too late to fetch one in reaction, so they are spent while the
 #: board is calm. Untuned, chosen to express the ordering.
 ENDGAME_ENERGIZER_VALUE = 450.0
 ENDGAME_ENERGIZER_REACH = 15
+#: At most this many ghosts in the house, so a window still frightens two. In the
+#: endgame all four were on the board for only 30 of 138 `finish_level` decisions -
+#: usually ghosts eaten in an earlier window, on their way back out - and requiring
+#: none housed left the rule firing about as often as the control's accidents.
+ENDGAME_MAX_HOUSED = 2
 
 
 def _route_factor(facts: dict) -> float:
@@ -185,7 +190,7 @@ class CodePlannerAgent(JevPlannerAgent):
                 return -1.0
             if (self.endgame_energizers and not view.frightened
                     and 0 < len(view.dots or ()) <= FINISH_DOTS
-                    and int(facts.get("ghosts_housed", 0)) == 0
+                    and int(facts.get("ghosts_housed", 0)) <= ENDGAME_MAX_HOUSED
                     and distance <= ENDGAME_ENERGIZER_REACH):
                 return (ENDGAME_ENERGIZER_VALUE - distance) * _route_factor(facts)
             # Valuable in proportion to how close trouble is, and discounted by how
