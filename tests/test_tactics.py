@@ -459,6 +459,76 @@ def test_the_pull_is_off_unless_asked():
     assert "tunnel_pull" not in chased(False)
 
 
+def test_no_pull_beyond_the_reach():
+    """At the mouth the tunnel is a few tiles off; a reach shorter than that turns the
+    pull off, so the reach is the only thing `code-planner-tunnel-8` changes."""
+    from agentic_pac_man.agents.jev_planner import _tunnel_field
+    from agentic_pac_man.game import pathing
+    reach = pathing.directed_cost(_tunnel_field(), MOUTH, Direction.UP)
+    assert 0 < reach <= 8
+    a = agent(True)
+    a.tunnel_escape, a.tunnel_reach = True, reach - 1
+    for i, g in enumerate(((9, 9), (9, 11), (9, 12))):
+        a.decide(make_view(tile=MOUTH, heading=Direction.UP, frame=1001 + 16 * i,
+                           ghosts=(("blinky", g),)))
+    assert a._last_route["tunnel_pull"] == 0
+    assert chased(True)["tunnel_pull"] > 0
+
+
+def test_the_tunnel_8_agent_differs_only_in_reach():
+    a, b = (registry.create(n, seed=1) for n in ("code-planner-tunnel-8", "code-planner-tunnel"))
+    assert (a.tunnel_reach, b.tunnel_reach) == (8, 12)
+    assert (a.race_check, a.tunnel_escape, a.wide_threats, a.predict) == (True, True, False, False)
+
+
+def raced(ghost_path, race=True):
+    a = agent(True)
+    a.tunnel_escape, a.tunnel_race = True, race
+    for i, g in enumerate(ghost_path):
+        a.decide(make_view(tile=MOUTH, heading=Direction.UP, frame=1001 + 16 * i,
+                           ghosts=(("blinky", g),)))
+    return a
+
+
+def test_the_race_pulls_towards_an_entrance_won():
+    """Blinky closes from above, behind Pac-Man's way out: the left entrance is won."""
+    a = raced(((9, 9), (9, 11), (9, 12)))
+    assert a._last_route["tunnel_pull"] > 0
+    assert a._last_route["tunnel_side"] == "left"
+
+
+def test_no_pull_with_the_killer_between_pacman_and_the_tunnel():
+    """Blinky comes along the tunnel row from the left entrance: that race is lost, so
+    the ordinary pull would fire and the raced one does not."""
+    path = ((5, 15), (6, 15), (7, 15))
+    assert chased(True, ghost_path=path)["tunnel_pull"] > 0
+    a = raced(path)
+    assert a._last_route["tunnel_pull"] == 0
+    assert a._last_route["tunnel_side"] is None
+
+
+def test_an_escape_is_held_once_begun():
+    """With no fresh pull, an escape under way keeps its side and its pull."""
+    a = raced(((9, 9), (9, 11), (9, 12)))
+    held = a._last_route["tunnel_pull"]
+    view = make_view(tile=MOUTH, heading=Direction.UP, frame=2000, ghosts=())
+    pull, field = a._tunnel_escape_race(view, {}, 0.0)
+    assert (pull, a._tunnel_side) == (held, "left")
+
+
+def test_a_frightened_window_ends_the_escape():
+    a = raced(((9, 9), (9, 11), (9, 12)))
+    view = make_view(tile=MOUTH, heading=Direction.UP, frame=2000, ghosts=(), frightened=True)
+    assert a._tunnel_escape_race(view, {}, 0.0)[0] == 0
+    assert a._tunnel_side is None
+
+
+def test_the_tunnel_race_agent_is_tunnel_plus_the_race():
+    a = registry.create("code-planner-tunnel-race", seed=1)
+    assert (a.race_check, a.tunnel_escape, a.tunnel_race, a.tunnel_reach) == (True, True, True, 12)
+    assert registry.create("code-planner-tunnel", seed=1).tunnel_race is False
+
+
 def test_the_tunnel_agent_is_tactics_plus_the_pull():
     a = registry.create("code-planner-tunnel", seed=1)
     assert (a.race_check, a.tunnel_escape, a.wide_threats, a.predict) == (True, True, False, False)

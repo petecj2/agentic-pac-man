@@ -3297,6 +3297,120 @@ is a fresh sample (`code-planner-tactics` has averaged both 5,190 and 6,408 on t
 behavioural change, measured over ~670 endgame decisions, did survive - that is what a
 small run can resolve. Run: `runs/2026-10-07T21-24-44-eval` ($0.87 of Jev credit).
 
+#### Next steps: six tactics
+
+Tactics are what have moved scores - one race check was worth +1,928 to the ranking -
+and memory in either loop has not yet earned a place (§1 of MEMORY.md). The candidates
+below come from the death census (`tools/death_census.py`) over the 100-game runs of
+`code-planner-tactics` (302 deaths), `jev-planner-tactics` (301) and
+`jev-endgame-tactics` (301).
+
+**What the census says first.** In 81% of the ranking's deaths the race check had
+already flagged the move taken (77% for `jev-endgame-tactics`): every exit looked
+dangerous and one had to be picked. Lookahead, graded, predict, wide and tunnel all
+attacked that cornering inside the router, and none beat the one-step check. So the
+first three candidates below change *when and how much* danger Pac-Man takes on, not
+how the router scores a single junction.
+
+1. **Blinky's endgame speed-up in the race check.** Blinky speeds up once few dots
+   remain ("Cruise Elroy"); `ghost_model.py` does not model it, so the race check gives
+   him his ordinary speed. 16% of the ranking's deaths are at 20 or fewer dots, and
+   Blinky causes 21 of those 47 (45%) against about a third elsewhere. Under Jev the same
+   zone holds 18% of deaths but Blinky only 12 of 53, so expect this to help the ranking
+   more. Same kind of change as the race check itself: a corrected speed, no new
+   behaviour.
+
+2. **Save an energizer for the endgame.** Hold the last energizer until about 30 dots
+   remain, then clear the stragglers under it - the standard human play. It targets
+   what the endgame prompt exposed: `finish_level` is where deaths now land (66 for the
+   ranking, 63 for `jev-endgame-tactics`), and level 2 starts with too few lives. A timing
+   rule on the existing `energizer` goal; no new goal.
+
+3. **Time the busy half to scatter.** Ghosts alternate scatter and chase on a fixed
+   schedule that `ghost_model.py` already has; the planner is never told the phase
+   (`base.py`: chase/scatter is not exposed). Expose "frames until chase resumes" as a
+   fact, and start top-half work at the start of a scatter phase. Unlike `predict`,
+   which used the ghost model inside the router, this uses it to choose *when* to
+   commit.
+
+4. **Respawned ghosts in a frightened window.** 13% of the ranking's deaths and 18-22%
+   of Jev's fall inside a frightened window, to a ghost that was eaten and has come back
+   lethal. Treat the ghost-house door and any respawned ghost as threats during the
+   window, and stop hunting near the house as it ages.
+
+5. **Diagnose the new worst corridor before writing a tactic.** With the opening trap
+   fixed, the ranking's top excess killer is screen (1, 30) right - the 11-tile corridor
+   along the bottom-left edge: 24 deaths in 327 entries, all in transit (no dots eaten
+   in the final segment), Inky in 20, and an `energizer` goal in 14. The opening trap
+   was solved by replaying the deaths offline first; this costs nothing and says whether
+   it is a race the check cannot see or a goal choice.
+
+6. **A gentler tunnel escape (`code-planner-tunnel-lite`).** `code-planner-tunnel`
+   scored -191 [-854, +467] against the tactics control but had the better tail - best
+   13,740, 14 games to level 3, 8 bonus lives against 2 (p ~0.1, not distinguishable) -
+   at a higher sd (2,573 against 2,205). The aim is to keep the escapes that work and
+   drop the pulls that do not. Rebuilding the 987 pull episodes from
+   `runs/2026-10-07T18-53-00-eval` (an episode is a run of consecutive decisions with
+   `tunnel_pull > 0`; outcome is death within five decisions of its end; entry is a
+   decision at screen (6, 15) LEFT or (21, 15) RIGHT):
+
+   | pull episodes | n | died within 5 | dots per episode |
+   |---|---|---|---|
+   | never reached the tunnel | 903 | 12% | 2.1 |
+   | ...tunnel 5-8 tiles away | 145 | **25%** | **0.6** |
+   | ...pursuer 1-2 tiles away | 121 | **38%** | 0.8 |
+   | ...pursuer 5-6 tiles away | 503 | 7% | 2.9 |
+   | reached the tunnel | 84 | 23% | 2.9 |
+   | ...pursuer 3-4 tiles away | 24 | 8% | 1.8 |
+   | ...tunnel 5-8 tiles away | 22 | 5% | 2.2 |
+   | ...pursuer 1-2 tiles away | 30 | **47%** | 4.8 |
+
+   **91% of pulls never reach the tunnel.** They bend the route without completing the
+   escape, and the half-finished ones from mid-range are the worst bucket in the table.
+   With the pursuer one or two tiles away the outcome is poor whether or not Pac-Man
+   gets there: too late for the tunnel to help. The successful escapes are
+   mid-range, with a pursuer three to four tiles away. So the lite version pulls only
+   when the escape can finish:
+   - no pull at a gap of 1-2 (leave it to the race check);
+   - tunnel reach of 8, not 12;
+   - pull only when the route to the tunnel mouth wins its own race against every
+     threatening ghost, so the pursuer is behind Pac-Man and not between him and the tunnel;
+   - once pulled, hold the escape to the tunnel instead of re-deciding each junction
+     (half-finished pulls are the costly ones).
+
+   Caveats: these definitions differ from the 9.10 tunnel count (58 escapes, 7%), the
+   buckets are small, and the better tail is itself not established - the measurement
+   is whether the lite arm keeps `code-planner-tactics`' mean while beating its
+   level-3 and bonus-life counts.
+
+   **Tried at ten games, then parked.** Two arms, seeds 1337-1346, against
+   `code-planner-tunnel` (6,473 / 5,112 in two runs of these seeds) and
+   `code-planner-tactics` (5,190 / 6,408):
+
+   | | mean | pull episodes | reached the tunnel | died within 5 | tunnel entries |
+   |---|---|---|---|---|---|
+   | `code-planner-tunnel-8` (`tunnel_reach=8`) | 5,439 | 37 | 6 | 22% | 39 |
+   | `code-planner-tunnel-race` (`tunnel_race`) | 4,753 | 33 | 1 | 3% | 30 |
+
+   The reach cut removed the wrong pulls: those from 9-12 tiles that fell short were the
+   *safest* bucket (10%, 2.5 dots), and every 5-8 pull was kept. The race version pulls
+   only towards the entrance Pac-Man reaches first and wins (the far side can be "won"
+   through the wraparound past a guarded near side), and holds the escape once begun.
+   Its escapes lasted 1-3 decisions and one reached the tunnel; tunnel use fell to the
+   tactics agent's level. Traced, they end for two reasons: a ghost overtakes Pac-Man to
+   the entrance (the race doing its job - a winnable tunnel rarely stays winnable), or
+   the pull, capped at 1.5 a tile so it "steers and never overrides", is worth about a
+   point one tile from the entrance against danger terms near 100 (seed 1337: UP 105,
+   into the tunnel 111). Both settings stay, off by default. Runs:
+   `runs/2026-10-08T09-09-20-eval`, `runs/2026-10-08T09-39-54-eval`.
+
+**How to test them.** Each as its own arm on `code-planner-tactics`, one tactic per arm,
+100 games straight away - two 10-game screens in a row have pointed the wrong way. On
+the ranking that costs nothing. Only a winner gets a Jev arm (~$0.90 per 100 games),
+because the race check added +1,928 to the ranking and +40 to Jev: a tactic that helps
+one chooser need not help the other. Suggested order: 5 (offline, free), then 1, 2 and
+6, then 3 and 4.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:

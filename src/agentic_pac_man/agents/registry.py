@@ -603,6 +603,43 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-tunnel",
                                       race_check=True, tunnel_escape=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-tunnel-8",
+            tier=6,
+            summary=(
+                "code-planner-tunnel with the pull's reach cut from twelve tiles to "
+                "eight. Over 100 games 91% of pull episodes never reached the tunnel, "
+                "and those starting 5-8 tiles out that fell short were followed by "
+                "death 25% of the time. code-planner-tunnel and code-planner-tactics "
+                "are the controls."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-tunnel-8",
+                                      race_check=True, tunnel_escape=True, tunnel_reach=8),
+    )
+    register(
+        AgentSpec(
+            name="code-planner-tunnel-race",
+            tier=6,
+            summary=(
+                "code-planner-tunnel, pulling only towards a tunnel entrance Pac-Man "
+                "wins the race to, and once pulled, holding that side until he is in, "
+                "the race there is lost, or it is out of reach. 91% of the original "
+                "pulls never reached the tunnel. code-planner-tunnel and "
+                "code-planner-tactics are the controls."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-tunnel-race",
+                                      race_check=True, tunnel_escape=True,
+                                      tunnel_race=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

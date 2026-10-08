@@ -377,8 +377,29 @@ TUNNEL_WEIGHT = 1.5
 PURSUIT_RADIUS = 6
 #: Beyond this many tiles the pull would drag Pac-Man across the board, through
 #: whatever else is out there; the race check still vetoes losing corridors either way.
+#: The default for `tunnel_reach`. Over 100 `code-planner-tunnel` games, 91% of pull
+#: episodes never reached the tunnel, and those that started 5-8 tiles out and fell
+#: short were followed by death within five decisions 25% of the time.
 TUNNEL_REACH = 12
 _TUNNEL_FIELD: dict | None = None
+
+#: The tunnel's two sides (raw), each by the tile Pac-Man enters it at. With
+#: `tunnel_race`, the pull is aimed at one side only: the side whose entrance
+#: Pac-Man wins the race to, so the pursuer is behind him and not between him and
+#: the way out. Over 100 `code-planner-tunnel` games 91% of pull episodes never
+#: reached the tunnel, and those that started 5-8 tiles out and fell short were
+#: followed by death within five decisions 25% of the time.
+TUNNEL_SIDES = {
+    "left": (frozenset(t for t in TUNNEL_TILES if t[0] <= 5), (5, maze.TUNNEL_ROW)),
+    "right": (frozenset(t for t in TUNNEL_TILES if t[0] >= 22), (22, maze.TUNNEL_ROW)),
+}
+_SIDE_FIELDS: dict[str, dict] = {}
+
+
+def _side_field(side: str) -> dict:
+    if side not in _SIDE_FIELDS:
+        _SIDE_FIELDS[side] = pathing.directed_field(TUNNEL_SIDES[side][0])
+    return _SIDE_FIELDS[side]
 
 
 def _tunnel_field() -> dict:
@@ -595,6 +616,8 @@ class JevPlannerAgent:
         predict_lookahead: bool = False,
         wide_threats: bool = False,
         tunnel_escape: bool = False,
+        tunnel_reach: int = TUNNEL_REACH,
+        tunnel_race: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -625,6 +648,16 @@ class JevPlannerAgent:
         self.wide_threats = wide_threats
         #: Pull towards the tunnel while chased (:data:`TUNNEL_WEIGHT`).
         self.tunnel_escape = tunnel_escape
+        #: Furthest the tunnel may be, in directed tiles, for the pull to apply.
+        self.tunnel_reach = tunnel_reach
+        #: Pull only towards a tunnel entrance Pac-Man wins the race to, and once
+        #: pulled, keep pulling to that side until he is in, the race there is lost,
+        #: or it is out of reach (:data:`TUNNEL_SIDES`). Only meaningful with
+        #: `tunnel_escape`.
+        self.tunnel_race = tunnel_race
+        #: With `tunnel_race`: the side being escaped to, and the pull it began with.
+        self._tunnel_side: str | None = None
+        self._tunnel_hold = 0.0
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -1077,6 +1110,7 @@ class JevPlannerAgent:
             # lives. Spend it choosing the opening plan, so the first junction of
             # the life does not stall waiting for one. The board here is the real
             # starting board, and nothing is moving, so the call is free.
+            self._tunnel_side = None
             self.prime(view)
             return Instruction.HOLD
 
@@ -1428,8 +1462,11 @@ class JevPlannerAgent:
             gap = min((c for c in closing if c is not None), default=None)
             reach = pathing.directed_cost(_tunnel_field(), view.tile, view.heading)
             if (gap is not None and gap <= PURSUIT_RADIUS
-                    and reach != pathing.UNREACHABLE and reach <= TUNNEL_REACH):
+                    and reach != pathing.UNREACHABLE and reach <= self.tunnel_reach):
                 tunnel_pull = TUNNEL_WEIGHT * (PURSUIT_RADIUS + 1 - gap) / PURSUIT_RADIUS
+        tunnel_field = _tunnel_field()
+        if self.tunnel_race and self.tunnel_escape:
+            tunnel_pull, tunnel_field = self._tunnel_escape_race(view, threat, tunnel_pull)
 
         # Dot-clearing routes pay to cross an uneaten energizer; the goals that
         # exist to *use* one do not. `escape` is exempt as well - eating a pellet
@@ -1497,7 +1534,7 @@ class JevPlannerAgent:
                 if any(tile in toll for tile in crossed):
                     cost += ENERGIZER_TOLL
             if tunnel_pull:
-                towards = pathing.directed_cost(_tunnel_field(), destination, move)
+                towards = pathing.directed_cost(tunnel_field, destination, move)
                 if towards != pathing.UNREACHABLE:
                     cost += tunnel_pull * towards
             if pull:
@@ -1619,11 +1656,54 @@ class JevPlannerAgent:
             **({"mode": mode} if self.predict or self.predict_lookahead else {}),
             # Per-tile pull towards the tunnel this decision; 0 when not chased.
             **({"tunnel_pull": round(tunnel_pull, 2)} if self.tunnel_escape else {}),
+            # The side being escaped to, when `tunnel_race` has committed to one.
+            **({"tunnel_side": self._tunnel_side} if self.tunnel_race else {}),
             # Each move's slack in tiles (killers' time minus Pac-Man's, less the
             # margin), maximin over `lookahead` corridors. Absent when not graded.
             **({"slack": slacks} if self.graded else {}),
         }
         return Instruction.of(chosen)
+
+    def _tunnel_escape_race(self, view: GameView, threat: dict,
+                            fresh: float) -> tuple[float, dict]:
+        """The pull and the field it is measured on, under `tunnel_race`.
+
+        ``fresh`` is this decision's ordinary pull: non-zero only while a closing,
+        threatening killer is within `PURSUIT_RADIUS` and the tunnel within reach.
+        A fresh pull starts an escape only towards a side whose entrance Pac-Man
+        reaches before every killer (`_lost`, the race check's own test); an escape
+        already under way keeps its side and at least its starting pull, so a pull
+        is not dropped halfway because the pursuer's gap briefly opened. It ends when
+        Pac-Man is in the tunnel, the side is out of reach, the race to its entrance
+        is lost, or a frightened window opens.
+        """
+        if view.frightened or view.tile is None:
+            self._tunnel_side = None
+            return 0.0, _tunnel_field()
+        reach = {side: pathing.directed_cost(_side_field(side), view.tile, view.heading)
+                 for side in TUNNEL_SIDES}
+
+        def open_(side: str) -> bool:
+            # Only the side reached first: the tunnel wraps, so the way to the far
+            # side can run through the near one - past whatever is guarding it.
+            r = reach[side]
+            return (r != pathing.UNREACHABLE and 0 < r <= self.tunnel_reach
+                    and r <= min(reach.values())
+                    and _lost(threat, TUNNEL_SIDES[side][1], r) is None)
+
+        side = self._tunnel_side
+        if side is not None and not open_(side):
+            side = None
+        if side is None and fresh > 0:
+            winnable = [s for s in TUNNEL_SIDES if open_(s)]
+            if winnable:
+                side = min(winnable, key=lambda s: (reach[s], s))
+                self._tunnel_hold = fresh
+        self._tunnel_side = side
+        if side is None:
+            return 0.0, _tunnel_field()
+        self._tunnel_hold = max(self._tunnel_hold, fresh)
+        return self._tunnel_hold, _side_field(side)
 
     @staticmethod
     def _race(threat: dict, run: list[Tile], dots: frozenset) -> list[float] | None:
