@@ -727,6 +727,23 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-scatter",
                                       race_check=True, scatter_timing=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-menu",
+            tier=6,
+            summary=(
+                "code-planner-tactics with every plan's whole menu logged - each goal on "
+                "offer, its facts and the ranking's value, the choice and its "
+                "probability, and the state (AGENT-LADDER 9.11, step 1). Plays exactly "
+                "as code-planner-tactics; the logged control for the exploration arm."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-menu",
+                                      race_check=True, log_menu=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

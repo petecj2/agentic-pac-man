@@ -630,6 +630,7 @@ class JevPlannerAgent:
         escape_same_ghost: bool = False,
         endgame_energizers: bool = False,
         scatter_timing: bool = False,
+        log_menu: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -690,6 +691,20 @@ class JevPlannerAgent:
         #: Track the scatter/chase clock so the code ranking can time the top-right
         #: quadrant to scatter (see :meth:`scatter_left` and its `SCATTER_BONUS`).
         self.scatter_timing = scatter_timing
+        #: Record every plan's whole menu in the decision record (AGENT-LADDER 9.11,
+        #: step 1): each goal on offer with its facts and the chooser's value for it,
+        #: the goal chosen and its probability, and the state it was chosen in. Play
+        #: is unchanged; it only writes. See :meth:`_menu`.
+        self.log_menu = log_menu
+        #: The menu waiting to be written into the next decision record.
+        self._menu_note: dict | None = None
+        #: Built when a plan is chosen, written when it is adopted or discarded.
+        self._pending_menu: dict | None = None
+        #: The chooser's value for each goal at the last choice, by name, and the
+        #: probability the chosen goal had. A deterministic chooser has 1.0;
+        #: an exploring one sets its own.
+        self._last_values: dict[str, float] = {}
+        self._last_choice_p = 1.0
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -1117,7 +1132,12 @@ class JevPlannerAgent:
             return "stale"
         return None
 
+    #: Who makes the choice, for the menu record.
+    chooser = "model"
+
     def _choose(self, view: GameView, goals: list[Goal]) -> Goal:
+        self._last_values = {}
+        self._last_choice_p = 1.0
         if len(goals) == 1:
             self.goal_kinds[goals[0].kind] += 1
             return goals[0]
@@ -1156,7 +1176,7 @@ class JevPlannerAgent:
         self.decisions += 1
         self._last_frame = view.frame
         self._last_sample = occupancy_sample(view)
-        if self.predict or self.predict_lookahead or self.scatter_timing:
+        if self.predict or self.predict_lookahead or self.scatter_timing or self.log_menu:
             self._track(view)
         if self.wide_threats:
             self._watch_window(view)
@@ -1219,6 +1239,9 @@ class JevPlannerAgent:
         self.plans += 1
         self.prime_attempts += 1
         chosen = self._choose_or_keep(view, goals)
+        if self.log_menu:
+            self._menu_note = self._menu(view, goals, "primed", chosen) | {
+                "adopted": chosen is not None, "lag_frames": 0}
         if chosen is not None:
             self.goal = chosen
             self._goal_frame = view.frame
@@ -1248,7 +1271,11 @@ class JevPlannerAgent:
             return
         goal, frame, mode = pending
         lag = view.frame - frame
-        if lag > PLAN_MAX_AGE_FRAMES or mode != self._mode(view):
+        stale = lag > PLAN_MAX_AGE_FRAMES or mode != self._mode(view)
+        if self.log_menu and self._pending_menu is not None:
+            self._menu_note = self._pending_menu | {"adopted": not stale, "lag_frames": lag}
+            self._pending_menu = None
+        if stale:
             self.plans_discarded += 1
             return
         self.goal = goal
@@ -1277,15 +1304,15 @@ class JevPlannerAgent:
         frame, mode = view.frame, self._mode(view)
 
         if wait or self.blocking:
-            self._work(view, goals, frame, mode)
+            self._work(view, goals, frame, mode, reason)
             self._adopt_pending(view)
             return
         threading.Thread(
-            target=self._work, args=(view, goals, frame, mode), daemon=True
+            target=self._work, args=(view, goals, frame, mode, reason), daemon=True
         ).start()
 
     def _work(self, view: GameView, goals: list[Goal], frame: int,
-              mode: tuple[bool, bool]) -> None:
+              mode: tuple[bool, bool], reason: str = "") -> None:
         """Runs off the executor's thread. Must never raise into it."""
         try:
             if self.plan_delay_s:
@@ -1299,8 +1326,10 @@ class JevPlannerAgent:
             with self._lock:
                 self._inflight = False
         if chosen is not None:
+            menu = self._menu(view, goals, reason, chosen) if self.log_menu else None
             with self._lock:
                 self._pending = (chosen, frame, mode)
+                self._pending_menu = menu
 
     def _choose_or_keep(self, view: GameView, goals: list[Goal]) -> Goal | None:
         """Ask for a plan, or return None meaning "carry on with the current one".
@@ -1365,6 +1394,45 @@ class JevPlannerAgent:
             "occupancy": self._last_sample,
             # Which prior-derived facts on the current goal were self-measured.
             "prior_sources": self.goal.sources or None,
+            # The whole menu of the plan that took effect at this decision, once.
+            **({"menu": self._take_menu()} if self.log_menu and self._menu_note else {}),
+        }
+
+    def _take_menu(self) -> dict | None:
+        menu, self._menu_note = self._menu_note, None
+        return menu
+
+    def _menu(self, view: GameView, goals: list[Goal], reason: str,
+              chosen: Goal | None) -> dict:
+        """One plan's whole menu, for AGENT-LADDER 9.11.
+
+        Menu-agnostic on purpose: a list of whatever goals were offered, so a new
+        goal kind needs no change here. `value` is the chooser's own score for the
+        goal - the ranking's `_value`, or None for a model - and `p_chosen` the
+        probability the chosen goal had, so off-policy estimates can be unbiased.
+        """
+        return {
+            "frame": view.frame,
+            "reason": reason,
+            "chooser": self.chooser,
+            "chosen": chosen.name if chosen is not None else None,
+            "p_chosen": self._last_choice_p,
+            "confidence": self.confidence[-1] if self.confidence else None,
+            "state": {
+                "lives": view.lives, "level": view.level,
+                "dots_left": len(view.dots or ()),
+                "energizers_left": len(view.energizers or ()),
+                "frightened": view.frightened,
+                "elapsed": self._elapsed(view),
+                "scatter_left": self.scatter_left(view),
+                "threatening": sorted(self._threatening),
+                "gaps": dict(sorted(self._gaps.items())),
+            },
+            "goals": [
+                {"name": g.name, "kind": g.kind, "facts": g.facts,
+                 "value": self._last_values.get(g.name)}
+                for g in goals
+            ],
         }
 
     def stats(self) -> dict:

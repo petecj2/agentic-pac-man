@@ -147,12 +147,18 @@ class CodePlannerAgent(JevPlannerAgent):
         # is noise in the comparison rather than a fairer version of it.
         kwargs.setdefault("blocking", True)
         super().__init__(seed=seed, name=name, **kwargs)
+        # A label for the menu record, set here so the class overrides nothing but
+        # the choice (see test_only_the_choice_is_overridden).
+        self.chooser = "ranking"
 
     def _choose(self, view: GameView, goals: list[Goal]) -> Goal:
         """Rank by the priority the planner's question describes."""
         best: tuple[float, Goal] | None = None
+        self._last_values = {}
+        self._last_choice_p = 1.0
         for goal in goals:
             value = self._value(view, goal)
+            self._last_values[goal.name] = round(value, 3)
             if best is None or value > best[0]:
                 best = (value, goal)
         chosen = best[1] if best else goals[0]
