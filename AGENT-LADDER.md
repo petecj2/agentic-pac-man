@@ -3186,6 +3186,7 @@ directed routing, seeds 1337-1436, human speed:
 | **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
 | `code-planner-escape-abort` | 100 | 6,185 | 5,865 | 2,408 | 13,040 | 73% | 10 | 347 | **8** | 2 | $0 |
 | `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
+| `code-planner-escape-threat` | 100 | 6,024 | 5,680 | 2,436 | **15,430** | 72% | 12 | 348 | 4 | 1 | $0 |
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
 | `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
 | `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
@@ -3216,6 +3217,7 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `code-planner` - `code-planner-live` | +445 [-17, +899] | not distinguishable |
 | `code-planner-tunnel` - `code-planner-tactics` | -191 [-854, +467] | not distinguishable |
 | `code-planner-escape-abort` - `code-planner-tactics` | -41 [-673, +593] | not distinguishable |
+| `code-planner-escape-threat` - `code-planner-tactics` | -202 [-840, +444] | not distinguishable |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3408,7 +3410,18 @@ how the router scores a single junction.
    67, `finish_level` 66 -> 82; 3.0 a game either way). Bonus lives 8 against 2, the
    same tail as `code-planner-tunnel` and as undistinguished. The ten-game 7,570 is the
    third ten-game lead this session to vanish at 100 (after 7,755 and the tunnel's
-   6,473). Parked. Run: `runs/2026-10-08T11-07-59-eval`. The measure
+   6,473). Parked. Run: `runs/2026-10-08T11-07-59-eval`.
+
+   **The escape rule's two-ghost mismatch, fixed: no difference either.**
+   `code-planner-escape-threat` (`escape_same_ghost`: pressure from the nearest
+   *threatening* ghost) scored 6,024, -202 [-840, +444]. Offline it would have blocked
+   86 of the control's 533 escape starts, and those were the safe ones (1 followed by
+   death within six decisions, against 17% for the rest). Escapes at the trigger fell
+   11 -> 6 and life-1 pocket deaths 15 -> 9, but pocket deaths over all lives only
+   25 -> 23 and total deaths are unchanged (304): `clear_region` deaths rose 117 -> 130.
+   Its best game, 15,430, is the highest single game in the project and means nothing
+   on its own. Every fix to this trap has moved deaths rather than removed them; the
+   trap is parked. Run: `runs/2026-10-08T12-17-40-eval`. The measure
    is life-1 deaths in this pocket, not only the mean: all 15 are worth about a fifth of
    the opening-trap fix (88). Run: `runs/2026-10-07T15-13-46-eval`.
 
