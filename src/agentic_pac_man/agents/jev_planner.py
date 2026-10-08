@@ -627,6 +627,7 @@ class JevPlannerAgent:
         tunnel_race: bool = False,
         escape_tunnel_abort: bool = False,
         escape_ignores_trailing: bool = False,
+        escape_same_ghost: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -675,6 +676,12 @@ class JevPlannerAgent:
         #: Pac-Man, outside `HOLDING_GAP`, and making no new low (read by the code
         #: ranking; see :meth:`only_trailing`).
         self.escape_ignores_trailing = escape_ignores_trailing
+        #: Measure an escape's pressure from the nearest *threatening* killer, not the
+        #: nearest killer of any kind (read by the code ranking). The rule took its
+        #: distance from one ghost and its threat from another: in the bottom-left
+        #: trap an escape was licensed by Blinky at 6, not threatening, while the
+        #: threatening ghost was Pinky at 12.
+        self.escape_same_ghost = escape_same_ghost
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()

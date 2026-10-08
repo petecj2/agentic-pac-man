@@ -655,3 +655,30 @@ def test_the_escape_fixes_are_off_unless_asked():
     c = registry.create("code-planner-escape-trailing", seed=1)
     assert (b.race_check, b.escape_tunnel_abort, b.escape_ignores_trailing) == (True, True, False)
     assert (c.race_check, c.escape_tunnel_abort, c.escape_ignores_trailing) == (True, False, True)
+
+
+def escape_goal(nearest, threatening):
+    return Goal(kind="escape", name="escape", targets=TUNNEL_TILES,
+                facts={"ghost_distance": nearest, "ghosts_threatening": threatening})
+
+
+def test_escape_pressure_comes_from_the_threatening_ghost():
+    """Blinky at 6 not threatening, Pinky at 12 threatening: the old rule escaped on
+    Blinky's distance; with escape_same_ghost the pressure is Pinky's, beyond reach."""
+    old = registry.create("code-planner-tactics", seed=1)
+    new = registry.create("code-planner-escape-threat", seed=1)
+    for a in (old, new):
+        a._gaps = {"blinky": 6, "pinky": 12}
+    view = make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000, ghosts=())
+    goal = escape_goal(6, ["pinky"])
+    assert old._value(view, goal) > 0
+    assert new._value(view, goal) == -1.0
+
+
+def test_a_near_threatening_ghost_still_licenses_an_escape():
+    new = registry.create("code-planner-escape-threat", seed=1)
+    new._gaps = {"blinky": 4, "pinky": 12}
+    view = make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000, ghosts=())
+    assert new._value(view, escape_goal(4, ["blinky"])) == 500.0 - 4
+    assert new.escape_same_ghost and not registry.create(
+        "code-planner-tactics", seed=1).escape_same_ghost

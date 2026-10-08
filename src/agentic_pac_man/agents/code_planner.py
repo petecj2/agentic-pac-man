@@ -145,6 +145,10 @@ class CodePlannerAgent(JevPlannerAgent):
 
         if goal.kind == "escape":
             pressure = facts.get("ghost_distance", -1)
+            if self.escape_same_ghost:
+                gaps = [self._gaps[name] for name in facts.get("ghosts_threatening") or ()
+                        if name in self._gaps]
+                pressure = min(gaps) if gaps else -1
             if pressure < 0 or pressure > ESCAPE_RADIUS:
                 return -1.0
             # Only worth it if something is actually near or gaining. Escape used

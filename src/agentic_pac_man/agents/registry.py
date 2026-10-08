@@ -674,6 +674,23 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-escape-trailing",
                                       race_check=True, escape_ignores_trailing=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-escape-threat",
+            tier=6,
+            summary=(
+                "code-planner-tactics with the escape rule's distance taken from the "
+                "nearest threatening ghost, not the nearest ghost: the rule licensed "
+                "escapes on one ghost's distance and another's threat. "
+                "code-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-escape-threat",
+                                      race_check=True, escape_same_ghost=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""
