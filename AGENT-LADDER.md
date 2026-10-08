@@ -3327,6 +3327,22 @@ how the router scores a single junction.
    more. Same kind of change as the race check itself: a corrected speed, no new
    behaviour.
 
+   **Checked offline: nothing to fix.** The premise was wrong. The race check does not
+   give Blinky his ordinary speed; it treats every ghost as exactly as fast as Pac-Man
+   plus `RACE_MARGIN`, which on the arcade's published speeds (level 1: Pac-Man 80%,
+   ghosts 75%, Elroy 80% at 20 dots left and 85% at 10) already *is* Blinky's first
+   speed-up. Only the second exceeds it, by ~6%. Over 914 deaths in three 100-game
+   ranking runs with ghost tiles (`runs/2026-10-08T11-07-59-eval`, `...12-17-40-eval`,
+   `...15-04-02-eval`), 68 came at Blinky's second speed-up: 57 on a move the race had
+   already flagged (cornered), 3 with Blinky off the board, and 8 inside a frightened
+   window, where `GameView.threats` is empty and no race is run (item 4's ground). **In
+   none would a 6%-faster Blinky have flagged the move taken.** Not built.
+
+   (Recording note: the decision record's `window_age_frames` holds the frame the
+   window *opened* (`_window_opened`), not its age; the age is `frame_start` minus it -
+   median 172 frames, p90 355, max 928. Read raw, it looks like windows lasting 60-150
+   seconds.)
+
 2. **Save an energizer for the endgame.** Hold the last energizer until about 30 dots
    remain, then clear the stragglers under it - the standard human play. It targets
    what the endgame prompt exposed: `finish_level` is where deaths now land (66 for the
