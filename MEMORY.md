@@ -12,13 +12,17 @@ Designs for giving the planner memory, and what each one could plausibly buy.
 
 ## 1. The test any design has to pass
 
-On directed routing, over 100 matched games an arm, `jev-planner` averages **5,174** and
-beats `code-planner`'s **4,362** by 812 points [+372, +1,247]. Haiku sits at 4,172,
-indistinguishable from `code-planner` (canonical table: AGENT-LADDER §9.8.1, *"The
-rerun"*). The earlier reading, that goal selection here is "very nearly arithmetic" and
-neither model beat a 1.9-microsecond ranking, was measured on a router that minimised
-distances Pac-Man could not travel. With that fixed, the typed-decision model's judgement
-is worth something.
+**Current state (canonical table: AGENT-LADDER §9.10, "The 2x2").** Over the original
+executor Jev beats the hand-written ranking by 982. Add one Tactical Loop rule - a
+corridor race check - and the ranking jumps to **6,226** while Jev stays at 5,321: the
+ranking now leads by 905 [+327, +1,474], clearing level 1 75% of the time against 37%.
+The gap is entirely dots, lost in the endgame: the ranking chooses `finish_level` on 19%
+of decisions, Jev on 2.4%. The verdict on "model against arithmetic" has now flipped
+three times, each time because of an executor change, not a chooser change.
+
+*History:* on directed routing before the race check, `jev-planner` averaged 5,174 and
+beat `code-planner` (4,362) by 812 [+372, +1,247]; before directed routing, the reading
+was that goal selection was "very nearly arithmetic".
 
 But it is judgement over facts the agent already computes exactly, every decision. So the
 bar is not "does this add memory" but:

@@ -584,6 +584,24 @@ model** [+418, +1,474]. Deaths at the trap went from 88 first lives to one. It i
 largest single improvement in the project, and it came from the fast loop - the part
 that was never asked to think.
 
+**And the model did not benefit from it.** The same rule under the typed model:
+
+| | without the race check | with it |
+|---|---|---|
+| hand-written planner | 4,299 | **6,226** |
+| typed model planner | 5,280 | 5,321 |
+
++40 [−436, +539] for the model, against +1,928 for the hand-written planner, which now
+leads it by **905 [+327, +1,474]**. The rule helped the model's first life by a thousand
+points, and its later lives lost almost exactly that. Every one of the 905 points is
+dots - points from energizers, ghosts and fruit are equal - and they are lost in the
+endgame: the hand-written planner spends 19% of its decisions mopping up the last
+scattered dots, the model 2.4%. A longer first life eats the easy dots; the later lives
+inherit a remnant the model never chooses to clear. **Its ceiling was finishing boards,
+not surviving them.** This is the third time an executor change has flipped the answer to
+"does the model beat the arithmetic", and the third time the flip came from the harness
+rather than the chooser.
+
 ## What Ten Games Can and Cannot Tell You
 
 A note on method, because it changed how the later work was done.
@@ -655,12 +673,15 @@ choosing the goals it averages 5,174, clears level 1 in a third of its games, an
 the best hand-written heuristic by 1,418 points over 100 games. Every single-shot LLM
 configuration scored less than half as much. **And the best agent of all has no model in
 it:** a hand-written planner over an executor that checks corridor races averages 6,226
-and clears level 1 three times in four.
+and clears level 1 three times in four - 905 points clear of the typed model over the
+same executor.
 
-**The model in it earns its place, but only just, and only while it is fast.** Replacing
-it with a hand-written ranking over the same goals and facts costs 812 points; replacing
-it with a text model costs about a thousand - and slowing the typed model to the text
-model's speed costs the same thousand, so that gap is latency, not judgement. For most of this project the reading was the
+**What the model adds depends on the executor beneath it.** Over the original executor the
+typed model beat the hand-written ranking by about 900 points; over the improved one it
+trails by about 900, because the ranking's one endgame rule converts survival into
+cleared boards and the model rarely chooses it. A text model costs about a thousand more
+again, and slowing the typed model to the text model's speed costs the same thousand, so
+that gap is latency, not judgement. For most of this project the reading was the
 opposite - that the judgement collapsed into arithmetic and the planner needed no model
 at all - and that reading was produced by two harness problems, one in what the arms
 were shown and one in how the shared executor measured distance. The architecture was

@@ -2537,9 +2537,8 @@ router that works.
 The three planner arms, re-run on the same seeds 1337-1436 at human speed, 5 workers,
 with decision records. `ghost-aware` and `dot-seeker` do not use the shared router, so
 their rows carry forward unchanged from the 500-game run. **This is the canonical results
-table from here on.** *Since topped by `code-planner-tactics` (6,226), a Tactical Loop
-change measured in §9.10; the rows below are unchanged, because its flag is off for
-every agent in them.*
+table from here on.** *Superseded as the canonical table by the eleven-arm table in
+§9.10, "The 2x2"; the rows below remain a record of these runs.*
 
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | cost |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -3174,6 +3173,78 @@ p ~0.1) and not distinguishable.
 wide and tunnel: none beats the one-step race check over a full measurement. What remains
 of the trapped deaths is not reached by more caution, by prediction, or by an escape
 route in these forms. Run: `runs/2026-10-07T18-53-00-eval`.
+
+#### The 2x2: the race check, the model, and the canonical table
+
+`jev-planner-tactics` is `jev-planner` with `race_check=True` and nothing else, which
+completes a two-by-two: planner (ranking or Jev) by executor (with or without the race
+check). **This is the canonical results table from here on** - every 100-game arm on
+directed routing, seeds 1337-1436, human speed:
+
+| agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | life-1 trap deaths | cost |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
+| `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
+| `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
+| `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
+| `jev-planner-live`* | 100 | 4,823 | 4,690 | 1,502 | 9,150 | 35% | 0 | 250 | 0 | 19 | $0.70 |
+| `code-planner`* | 100 | 4,299 | 4,020 | 1,719 | 12,200 | 31% | 2 | 242 | 1 | 88 | $0 |
+| `haiku-planner` | 100 | 4,172 | 3,635 | 2,345 | 13,140 | 22% | 3 | 227 | 5 | 1 | $6.80 |
+| `jev-planner-throttled` | 100 | 4,066 | 3,905 | 1,781 | 9,920 | 25% | 0 | 215 | 0 | 38 | $0.56 |
+| `code-planner-live`* | 100 | 3,854 | 3,115 | 1,586 | 9,590 | 24% | 1 | 220 | 0 | 90 | $0 |
+| `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 9,910 | 8% | 0 | 194 | 0 | 0 | $0 |
+| `dot-seeker` | 100 | 3,102 | 2,840 | 1,071 | 6,870 | 33% | 1 | 240 | 0 | 1 | $0 |
+
+\* Instrumented runs of 2026-10-07; instrumentation did not change play (the `jev-planner`
+control reproduced its earlier run within +106 [-340, +549]). `ghost-aware` and
+`dot-seeker` do not use the shared router and carry forward. Costs are Jev credit except
+Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top mean.
+
+| comparison | difference | verdict |
+|---|---|---|
+| race check, under the ranking: `code-planner-tactics` - `code-planner` | **+1,928 [+1,376, +2,476]** | **distinguishable** |
+| race check, under Jev: `jev-planner-tactics` - `jev-planner` | +40 [-436, +539] | not distinguishable |
+| the model, old executor: `jev-planner` - `code-planner` | **+982 [+522, +1,433]** | **distinguishable** |
+| the model, race-check executor: `jev-planner-tactics` - `code-planner-tactics` | **-905 [-1,474, -327]** | **distinguishable** |
+| `jev-planner` - `haiku-planner` | **+1,108 [+544, +1,633]** | **distinguishable** |
+| `jev-planner-throttled` - `haiku-planner` | -106 [-683, +462] | not distinguishable |
+| `jev-planner` - `jev-planner-live` | **+457 [+29, +874]** | **distinguishable** |
+| `code-planner` - `code-planner-live` | +445 [-17, +899] | not distinguishable |
+| `code-planner-tunnel` - `code-planner-tactics` | -191 [-854, +467] | not distinguishable |
+| `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
+| `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
+
+| | old executor | + race check | the race check's effect |
+|---|---|---|---|
+| hand-written ranking | 4,299 | **6,226** | **+1,928** |
+| Jev | 5,280 | 5,321 | +40 |
+| **the model's effect** | **+982** | **-905** | |
+
+**The verdict on the model reverses a third time.** Over the old executor Jev beat the
+ranking by 982; over the better one the ranking beats Jev by 905 and clears level 1 twice
+as often. Prompt parity, directed routing and now a corridor race check have each flipped
+"model against arithmetic" - three executor-side changes, each moving the answer more than
+the choice of chooser did.
+
+**Why the race check did nothing for Jev.** It fires on 28% of Jev's decisions, as for the
+ranking, and Jev's first life improves by a thousand points (1,630 -> 2,659). The later
+lives lose almost exactly that (life 2: 2,178 -> 1,414; life 3: 1,472 -> 1,235):
+
+| | score | from dots | everything else | `finish_level` share | `energizer` share | cleared L1 |
+|---|---|---|---|---|---|---|
+| `code-planner-tactics` | 6,226 | 3,552 | 2,674 | **19.1%** | 4.0% | 75% |
+| `jev-planner-tactics` | 5,321 | 2,631 | 2,690 | **2.4%** | **18.7%** | 37% |
+| `jev-planner` | 5,280 | 2,579 | 2,701 | 2.2% | 15.2% | 36% |
+
+**The whole 905-point gap is dots**; points from energizers, ghosts and fruit are equal
+across all three. And the dots are lost in the endgame: the ranking spends 19% of its
+decisions on `finish_level` - mop up the scattered remnant - and Jev 2.4%. A longer first
+life eats the easy dots; the later lives inherit a scattered remnant that needs a
+`finish_level` goal Jev almost never chooses, and drift (escape goals average 0.28 dots
+a decision). **Jev's ceiling is board clearing, not survival.** The race check fixed a
+problem Jev barely had - 12 opening-trap deaths against the ranking's 88 - and the
+ranking's endgame rule is what converts the survival it bought into level clears.
+Run: `runs/2026-10-07T19-51-32-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
