@@ -3345,6 +3345,61 @@ how the router scores a single junction.
    was solved by replaying the deaths offline first; this costs nothing and says whether
    it is a race the check cannot see or a goal choice.
 
+   **Diagnosed: a second opening trap, and it is a goal choice.** In raw coordinates the
+   commitment is (26, 30) RIGHT - the corner, where RIGHT is the only legal move, as it
+   is at (26, 27) and (21, 27). 20 of the 21 deaths charged to it follow the same three
+   real choices, (21, 21) DOWN, (21, 24) DOWN, (24, 27) LEFT, and by the first of them
+   every alternative had already lost its race: a funnel three choices deep, the race
+   check steering down the only winnable corridor into the bottom-left pocket, whose exit
+   Inky reaches first. At (24, 27) itself both moves lost the race in 212 visits and
+   Pac-Man survived 194 of them, so the alarm there does not discriminate.
+
+   - **15 of 100 games die here in life 1, all sharing one opening** of 34-51 decisions;
+     no survivor shares more than 39. Every race-check arm has it: 9 life-1 deaths for
+     `code-planner-tunnel`, 8 for `jev-planner-tactics`, 7 for `jev-endgame-tactics`.
+   - **The trigger is an `escape` at decision 35**, raw (6, 6), with Blinky six tiles
+     behind and closing. 11 of the 15 fatal games switched to `escape` there; none of the
+     71 survivors that reached the same decision did (67 kept clearing a region, 4 took an
+     energizer). Realtime jitter decides which happens - the fatal example reached
+     decision 33 at frame 1,343, a survivor at 1,406 - but arrival frame alone does not
+     separate the groups.
+   - **The escape never ends.** It ends at a gap of `ESCAPE_CLEAR` (8); Blinky holds
+     station at 6-8 for fifteen decisions and the goal changes only at (24, 27), inside
+     the pocket.
+   - **The tunnel was refused on the way.** At decision 42, on the tunnel row, the move
+     into the tunnel lost its race (13 tiles against 8); from there the escape had no
+     destination and drifted seven decisions into the corner.
+   - **Long escapes are not deadly in general.** Escapes of 10+ decisions are followed
+     by death within three decisions 22% of the time against 21% for 1-2 - and eat 16
+     dots an episode - so "end long escapes" would be the wrong fix.
+
+   Candidate fixes, narrowest first: (1) end an escape when its way into the tunnel
+   loses the race, so the planner re-chooses instead of drifting; (2) do not start one
+   for a pursuer behind Pac-Man that is holding station; (3) check whether the race
+   undercounts ghosts in the tunnel (0.55 speed, modelled only by `predict`) - this run
+   has no ghost tiles, so whether decision 42 was winnable needs a replay. Checked
+   offline before building (1): in the 11 escape-triggered deaths, the real choices left
+   after the tunnel refusal number 16 in all, and only 5 had more than one race-won
+   move - every other move carried the 200-point race penalty against goal terms of
+   ~10-60, so a re-plan there would rarely change the route. The free choices are at
+   decisions 35-40, where the escape steered for the tunnel row unopposed and the
+   survivors diverged; that is where (2) acts.
+
+   **Both built, ten games each** (seeds 1337-1346; `code-planner-tactics` 5,190 /
+   6,408 in two runs of them, 1-2 life-1 pocket deaths, ~11% of decisions in escape):
+   `code-planner-escape-abort` (1, `escape_tunnel_abort`, escape off the menu for
+   `ESCAPE_BLOCK_FRAMES` = 120 after a refusal) scored 7,570, fired 10 times, cut escape
+   to 7.4% of decisions, and had no life-1 pocket death; `code-planner-escape-trailing`
+   (2, `escape_ignores_trailing`) scored 5,083 and still escaped at the trigger once -
+   there the escape was licensed by Blinky at 6 (not threatening) while the threatening
+   ghost was Pinky at 12, so the ranking's escape rule can take its distance from one
+   ghost and its threat from another, and (2) had nothing to judge. The pocket is too
+   rare at ten games to show either working on it, and a gain from (1) would more
+   likely come from ending fruitless escapes everywhere. (1) goes to 100 games; (2) is
+   parked. Run: `runs/2026-10-08T10-02-31-eval`. The measure
+   is life-1 deaths in this pocket, not only the mean: all 15 are worth about a fifth of
+   the opening-trap fix (88). Run: `runs/2026-10-07T15-13-46-eval`.
+
 6. **A gentler tunnel escape (`code-planner-tunnel-lite`).** `code-planner-tunnel`
    scored -191 [-854, +467] against the tactics control but had the better tail - best
    13,740, 14 games to level 3, 8 bonus lives against 2 (p ~0.1, not distinguishable) -

@@ -573,3 +573,85 @@ def test_only_the_endgame_agent_reads_the_endgame_prompt():
     assert a.race_check and "the_endgame" in a.doc["instructions"]
     for name in ("jev-planner", "jev-planner-tactics"):
         assert "the_endgame" not in registry.create(name, seed=1).doc["instructions"]
+
+
+# -- the bottom-left trap: two escape fixes ---------------------------------------------
+
+from agentic_pac_man.agents.code_planner import ESCAPE_RADIUS  # noqa: E402
+from agentic_pac_man.agents.jev_planner import ESCAPE_BLOCK_FRAMES  # noqa: E402
+
+
+def trailed(path, heading=Direction.LEFT, tile=(12, 6)):
+    """Pac-Man at ``tile`` heading ``heading``, Blinky stepping along ``path``."""
+    a = agent(True)
+    for i, g in enumerate(path):
+        view = make_view(tile=tile, heading=heading, frame=1001 + 16 * i,
+                         ghosts=(("blinky", g),))
+        a.decide(view)
+    return a, view
+
+
+def test_a_pursuer_holding_station_behind_is_only_trailing():
+    # Raw (12,6) heading LEFT came from (11,6). Blinky follows along row 6, its gap
+    # flickering 6, 7, 6, 6 - threatening only because 6 < the window's 7, as in the
+    # bottom-left trap - and never below its earlier low.
+    a, view = trailed([(6, 6), (5, 6), (6, 6), (6, 6)])
+    assert a._gaps["blinky"] == 6 and "blinky" in a._threatening
+    assert a.only_trailing(view, ESCAPE_RADIUS)
+
+
+def test_a_pursuer_making_a_new_low_is_not_trailing():
+    a, view = trailed([(5, 6), (5, 6), (5, 6), (6, 6)])
+    assert a._gaps["blinky"] == 6 and "blinky" in a._threatening
+    assert not a.only_trailing(view, ESCAPE_RADIUS)
+
+
+def test_a_pursuer_ahead_is_not_trailing():
+    # The same flicker at the same gap, on the side Pac-Man is heading towards.
+    a, view = trailed([(18, 6), (19, 6), (18, 6), (18, 6)])
+    assert a._gaps["blinky"] == 6 and "blinky" in a._threatening
+    assert not a.only_trailing(view, ESCAPE_RADIUS)
+
+
+def test_a_close_pursuer_is_never_trailing():
+    a, view = trailed([(7, 6), (8, 6), (7, 6), (7, 6)])
+    assert a._gaps["blinky"] <= 5
+    assert not a.only_trailing(view, ESCAPE_RADIUS)
+
+
+def test_a_refused_tunnel_blocks_the_escape():
+    """An escape whose move into the tunnel loses its race is dropped at the next
+    decision, and escape is not re-offered for ESCAPE_BLOCK_FRAMES."""
+    a = agent(True)
+    a.escape_tunnel_abort = True
+    a.goal = Goal(kind="escape", name="escape", targets=TUNNEL_TILES, facts={})
+    a._goal_frame = 2000
+    # Raw (21,15): LEFT runs into the right-hand slow section; Inky waits beyond it.
+    a.decide(make_view(tile=(21, 15), heading=Direction.LEFT, frame=2000,
+                       ghosts=(("inky", (3, 15)),)))
+    assert "LEFT" in a._last_route["race"]
+    assert a._escape_blocked_until == 2000 + ESCAPE_BLOCK_FRAMES
+    # Next decision: a ghost still near enough that the escape is not achieved.
+    near = make_view(tile=(21, 18), frame=2016, ghosts=(("inky", (21, 21)),))
+    a._last_mode = a._mode(near)
+    assert not a.goal.achieved(near)
+    assert a._replan_reason(near) == "escape_blocked"
+
+
+def test_an_unrefused_escape_is_not_blocked():
+    a = agent(True)
+    a.escape_tunnel_abort = True
+    a.goal = Goal(kind="escape", name="escape", targets=TUNNEL_TILES, facts={})
+    a.decide(make_view(tile=(21, 15), heading=Direction.LEFT, frame=2000,
+                       ghosts=(("inky", (14, 27)),)))
+    assert "LEFT" not in (a._last_route.get("race") or {})
+    assert a._escape_blocked_until == -1
+
+
+def test_the_escape_fixes_are_off_unless_asked():
+    a = registry.create("code-planner-tactics", seed=1)
+    assert (a.escape_tunnel_abort, a.escape_ignores_trailing) == (False, False)
+    b = registry.create("code-planner-escape-abort", seed=1)
+    c = registry.create("code-planner-escape-trailing", seed=1)
+    assert (b.race_check, b.escape_tunnel_abort, b.escape_ignores_trailing) == (True, True, False)
+    assert (c.race_check, c.escape_tunnel_abort, c.escape_ignores_trailing) == (True, False, True)

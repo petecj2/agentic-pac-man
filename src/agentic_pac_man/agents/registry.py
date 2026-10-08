@@ -640,6 +640,40 @@ def _register_builtins() -> None:
                                       race_check=True, tunnel_escape=True,
                                       tunnel_race=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-escape-abort",
+            tier=6,
+            summary=(
+                "code-planner-tactics, ending an escape once its move into the tunnel "
+                "loses the race and not re-choosing one for ~2 seconds. 11 of 15 life-1 "
+                "deaths in the bottom-left pocket were an escape that ran on after the "
+                "tunnel was refused. code-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-escape-abort",
+                                      race_check=True, escape_tunnel_abort=True),
+    )
+    register(
+        AgentSpec(
+            name="code-planner-escape-trailing",
+            tier=6,
+            summary=(
+                "code-planner-tactics, not starting an escape from a pursuer that is only "
+                "trailing - behind Pac-Man, beyond five tiles, making no new low. The "
+                "bottom-left trap began with an escape from Blinky holding six tiles "
+                "behind; no survivor escaped there. code-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-escape-trailing",
+                                      race_check=True, escape_ignores_trailing=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

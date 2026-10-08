@@ -152,6 +152,10 @@ class CodePlannerAgent(JevPlannerAgent):
             # that ended in it with dots still on the board.
             if not facts.get("ghosts_threatening"):
                 return -1.0
+            if self.escape_tunnel_abort and view.frame < self._escape_blocked_until:
+                return -1.0
+            if self.escape_ignores_trailing and self.only_trailing(view, ESCAPE_RADIUS):
+                return -1.0
             return 500.0 - pressure
 
         if goal.kind == "finish_level":

@@ -263,6 +263,13 @@ HOLDING_GAP = 5
 #: for one decision does not read as having given up.
 TREND_WINDOW = 4
 
+#: With `escape_tunnel_abort`: once an escape's move into the tunnel loses its race, the
+#: escape is dropped and not re-chosen for this many frames (~2 seconds). Over 100
+#: `code-planner-tactics` games, 11 of the 15 life-1 deaths in the bottom-left pocket
+#: were an escape that kept running after the tunnel was refused (AGENT-LADDER 9.10,
+#: "Next steps", item 5).
+ESCAPE_BLOCK_FRAMES = 120
+
 #: A killer within this many steps makes a committed corridor dangerous.
 COMMIT_GAP = 6
 
@@ -618,6 +625,8 @@ class JevPlannerAgent:
         tunnel_escape: bool = False,
         tunnel_reach: int = TUNNEL_REACH,
         tunnel_race: bool = False,
+        escape_tunnel_abort: bool = False,
+        escape_ignores_trailing: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -658,6 +667,14 @@ class JevPlannerAgent:
         #: With `tunnel_race`: the side being escaped to, and the pull it began with.
         self._tunnel_side: str | None = None
         self._tunnel_hold = 0.0
+        #: End an escape whose move into the tunnel loses its race, and keep it off
+        #: the menu for :data:`ESCAPE_BLOCK_FRAMES` (read by the code ranking).
+        self.escape_tunnel_abort = escape_tunnel_abort
+        self._escape_blocked_until = -1
+        #: Do not start an escape from a pursuer that is only trailing: behind
+        #: Pac-Man, outside `HOLDING_GAP`, and making no new low (read by the code
+        #: ranking; see :meth:`only_trailing`).
+        self.escape_ignores_trailing = escape_ignores_trailing
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -1078,6 +1095,9 @@ class JevPlannerAgent:
             return "mode_changed"
         if self.goal.achieved(view, flashing=mode[1]):
             return "achieved"
+        if (self.escape_tunnel_abort and self.goal.kind == "escape"
+                and view.frame < self._escape_blocked_until):
+            return "escape_blocked"
         if view.frame - self._goal_frame > MAX_GOAL_FRAMES:
             return "stale"
         return None
@@ -1626,6 +1646,14 @@ class JevPlannerAgent:
                         traps.append(move.name)
             scored.append((cost, move))
 
+        if self.escape_tunnel_abort and goal.kind == "escape":
+            for name in races:
+                destination = maze.step(view.tile, Direction[name])
+                if destination is not None and any(
+                        _in_tunnel(tile) for tile in forced_run(view.tile, destination)):
+                    self._escape_blocked_until = view.frame + ESCAPE_BLOCK_FRAMES
+                    break
+
         if not scored:
             self._last_route = {"targets": len(targets), "live_targets": 0,
                                 "nearest": None, "cost": None, "stranded": True}
@@ -1663,6 +1691,36 @@ class JevPlannerAgent:
             **({"slack": slacks} if self.graded else {}),
         }
         return Instruction.of(chosen)
+
+    def only_trailing(self, view: GameView, radius: int) -> bool:
+        """Whether every threatening killer within ``radius`` is merely trailing.
+
+        Trailing means outside `HOLDING_GAP`, no closer than at any of its last
+        `TREND_WINDOW` decisions, and nearer the tile behind Pac-Man than Pac-Man
+        himself - following, not converging. In the bottom-left trap Blinky held a
+        gap of 6-7 for nine decisions before the escape began; "closing" was set
+        only on the ticks from 7 back to 6. False when nothing qualifies, so the
+        caller's other escape conditions still decide.
+        """
+        if view.tile is None or view.heading is Direction.NONE:
+            return False
+        behind = maze.step(view.tile, view.heading.opposite)
+        if behind is None:
+            return False
+        from_behind = pathing.distance_field({behind})
+        relevant = [g for g in view.threats if g.on_playfield and g.tile is not None
+                    and g.name in self._threatening
+                    and self._gaps.get(g.name, pathing.UNREACHABLE) <= radius]
+        if not relevant:
+            return False
+        for g in relevant:
+            gap = self._gaps[g.name]
+            earlier = list(self._history.get(g.name, ()))[:-1]
+            if gap <= HOLDING_GAP or not earlier or gap < min(earlier):
+                return False
+            if pathing.distance_to_nearest(from_behind, g.tile) >= gap:
+                return False
+        return True
 
     def _tunnel_escape_race(self, view: GameView, threat: dict,
                             fresh: float) -> tuple[float, dict]:
