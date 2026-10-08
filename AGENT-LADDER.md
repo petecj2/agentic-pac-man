@@ -3659,22 +3659,50 @@ are in it). That one number prices risk without a hand-set exchange rate, and it
 a choice for the dots it leaves behind. A short-horizon alternative - points over the
 next ~300 frames less 1,533 per death - is the comparison, fitted alongside.
 
+**Two levers, kept apart.** Picking the existing goals better is one; a richer menu -
+more, and more precise, goals - is the other. The same data answers which one limits
+the score, so the plan collects for both and decides at step 3.
+
 1. **Log the menu (code, free).** At every plan, record every goal on offer with its
-   facts and the ranking's value for it, plus the life clock (`scatter_left`), lives,
-   level, dots left and each ghost's tile, gap and flags. Without this nothing below can
-   compare alternatives.
+   facts and the ranking's value for it, which goal was chosen and with what
+   probability, plus the life clock (`scatter_left`), lives, level, dots left and each
+   ghost's tile, gap and flags. The format is menu-agnostic - a list of whatever goals
+   were offered - so new goal kinds slot in without changing it. Without this nothing
+   below can compare alternatives.
 2. **Explore (free).** `code-planner-explore`: the ranking, but at each plan, with
    probability 0.2, a goal drawn uniformly from those on offer, the probability logged.
    200 games (~100 minutes). That gives the counterfactual coverage the deterministic
-   ranking never produces, and propensities for unbiased off-policy estimates.
-3. **Fit and check offline (free).** Per goal kind, models of the life return and of
-   death within the horizon, on the goal's facts plus the global state: interpretable
-   first (binned tables, logistic/linear), gradient-boosted trees second. Train on whole
-   games, test on held-out games. Pass bar before any arm runs: calibrated death
-   predictions, and on held-out exploration data an inverse-propensity estimate showing
-   the model's choices return more than the ranking's.
-4. **The learned planner (free).** `code-planner-learned` picks the goal with the
-   highest predicted life return. 100 games against `code-planner-tactics`. Success: the
+   ranking never produces, and propensities for unbiased off-policy estimates. **The
+   exploration menu also carries one or two cheap candidate goals** - new target sets
+   the existing router can already follow, so no new executor behaviour: half-quadrants
+   (a quadrant is ~60 dots and one goal; the planner cannot choose the safe side first),
+   and an energizer-then-sweep goal (the pellet and the stragglers near it as one plan;
+   as separate goals the window was spent walking, 9.10 item 2). They are offered only
+   to the exploration draw, never to the ranking, so they collect history without
+   being scored as an arm. A learned planner cannot value a goal it has never seen
+   chosen; this is where new goals get their first data.
+3. **Fit, check offline, and decide which lever (free).** Per goal kind, models of the
+   life return and of death within the horizon, on the goal's facts plus the global
+   state: interpretable first (binned tables, logistic/linear), gradient-boosted trees
+   second. Train on whole games, test on held-out games. Pass bar before any arm runs:
+   calibrated death predictions, and on held-out exploration data an inverse-propensity
+   estimate showing the model's choices return more than the ranking's. Then measure
+   the two headrooms:
+   - **choice regret** - in each state, the predicted return of the best goal on offer
+     minus that of the goal chosen;
+   - **menu exhaustion** - the share of deaths (and of lost return) in states where
+     *every* goal on offer is predicted to go badly, which no picking can fix.
+
+   If exhaustion dominates, a richer menu comes before the learned planner: first the
+   cheap candidates from step 2, judged on their own logged returns; and only if those
+   do not close it, goals that need new executor behaviour - **hold** (wait in a safe
+   loop for scatter, a passing ghost or a window's end; the scatter rule failed for
+   want of it, 9.10 item 3) and **lure** (draw ghosts out of a quadrant, then double
+   back). Those are new tactical sections, and after fourteen failed executor changes
+   they have to earn their place on this evidence.
+4. **The learned planner (free).** If choice regret dominates - or once the menu is
+   settled - `code-planner-learned` picks the goal with the highest predicted life
+   return. 100 games against `code-planner-tactics`. Success: the
    score interval clears zero, or the death rate falls at an unchanged scoring rate.
 5. **Give Jev the evidence (~$1).** The predicted return and death risk for each goal on
    offer become facts in Jev's prompt - "from 2,377 recorded games, from states like
