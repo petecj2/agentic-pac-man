@@ -469,3 +469,37 @@ def test_jev_planner_tactics_is_jev_planner_with_only_the_race_check():
     assert type(a) is JevPlannerAgent
     assert (a.race_check, a.lookahead, a.graded, a.predict, a.predict_lookahead,
             a.wide_threats, a.tunnel_escape) == (True, 0, False, False, False, False, False)
+
+
+# -- the endgame prompt -----------------------------------------------------------------
+
+import json  # noqa: E402
+
+from agentic_pac_man.agents.jev_planner import (  # noqa: E402
+    ENDGAME_PLANNER_FILE, PLANNER_FILE, load_planner)
+
+
+def test_the_endgame_prompt_only_adds():
+    """Every key of the shared prompt survives unchanged except the three edits, so a
+    difference in play is the endgame rule and nothing else."""
+    base, endgame = load_planner(PLANNER_FILE), load_planner(ENDGAME_PLANNER_FILE)
+    added = set(endgame["instructions"]) - set(base["instructions"])
+    assert added == {"the_endgame"}
+    for key, value in base["instructions"].items():
+        if key == "worked_choices":
+            assert endgame["instructions"][key].startswith(value)
+            assert "### 8. An uneven endgame" in endgame["instructions"][key]
+        else:
+            assert endgame["instructions"][key] == value, key
+    for kind, template in base["criteria_templates"].items():
+        if kind != "finish_level":
+            assert endgame["criteria_templates"][kind] == template, kind
+    assert endgame["criteria_templates"]["finish_level"]["what"] == \
+        base["criteria_templates"]["finish_level"]["what"]
+
+
+def test_only_the_endgame_agent_reads_the_endgame_prompt():
+    a = registry.create("jev-endgame-tactics", seed=1)
+    assert a.race_check and "the_endgame" in a.doc["instructions"]
+    for name in ("jev-planner", "jev-planner-tactics"):
+        assert "the_endgame" not in registry.create(name, seed=1).doc["instructions"]

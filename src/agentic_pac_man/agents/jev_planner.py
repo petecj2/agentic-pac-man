@@ -108,6 +108,9 @@ from .jev import JevClient, jev_state
 Tile = tuple[int, int]
 
 PLANNER_FILE = Path(__file__).resolve().parents[3] / "prompts" / "jev-planner.json"
+#: The endgame variant, for `jev-endgame-tactics` only: `jev-planner.json` plus
+#: `the_endgame`, a sharper `finish_level` template and one worked choice.
+ENDGAME_PLANNER_FILE = PLANNER_FILE.with_name("jev-planner-endgame.json")
 OCCUPANCY_FILE = (
     Path(__file__).resolve().parents[3] / "samples" / "ghost-occupancy.json"
 )

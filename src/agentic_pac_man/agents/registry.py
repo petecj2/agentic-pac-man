@@ -101,7 +101,8 @@ def _register_builtins() -> None:
     from .jev_offense import JevOffenseAgent
     from .code_planner import CodePlannerAgent
     from .haiku_planner import HaikuPlannerAgent
-    from .jev_planner import LOOKAHEAD_DEPTH, THROTTLE_DELAY_S, JevPlannerAgent
+    from .jev_planner import (ENDGAME_PLANNER_FILE, LOOKAHEAD_DEPTH, THROTTLE_DELAY_S,
+                              JevPlannerAgent, load_planner)
     from .llm_stateless import (
         BOARD_PROMPT,
         EXAMPLES_PROMPT,
@@ -427,6 +428,24 @@ def _register_builtins() -> None:
         ),
         lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-throttled",
                                      plan_delay_s=THROTTLE_DELAY_S),
+    )
+    register(
+        AgentSpec(
+            name="jev-endgame-tactics",
+            tier=6,
+            summary=(
+                "jev-planner-tactics with an endgame rule in Jev's prompt: once "
+                "finish_level is offered, prefer it to sweeping any quadrant of fewer "
+                "than ~20 dots. Over 100 games Jev chose finish_level on 6% of endgame "
+                "decisions to the ranking's 58%, and cleared level 1 in 37% of games "
+                "to its 75%. jev-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-endgame-tactics", race_check=True,
+                                     planner=load_planner(ENDGAME_PLANNER_FILE)),
     )
     register(
         AgentSpec(
