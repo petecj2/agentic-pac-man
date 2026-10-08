@@ -691,6 +691,24 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-escape-threat",
                                       race_check=True, escape_same_ghost=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-endgame-energizer",
+            tier=6,
+            summary=(
+                "code-planner-tactics spending its remaining energizers in the endgame: "
+                "once finish_level is offered, a near energizer outranks it while no "
+                "window is open and no ghost is housed. The ranking reached every "
+                "endgame with 1-4 energizers left and could never choose one there. "
+                "code-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-endgame-energizer",
+                                      race_check=True, endgame_energizers=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

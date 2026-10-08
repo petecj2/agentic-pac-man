@@ -628,6 +628,7 @@ class JevPlannerAgent:
         escape_tunnel_abort: bool = False,
         escape_ignores_trailing: bool = False,
         escape_same_ghost: bool = False,
+        endgame_energizers: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -682,6 +683,9 @@ class JevPlannerAgent:
         #: trap an escape was licensed by Blinky at 6, not threatening, while the
         #: threatening ghost was Pinky at 12.
         self.escape_same_ghost = escape_same_ghost
+        #: Spend the remaining energizers early in the endgame, while the board is
+        #: calm (read by the code ranking; see its `ENDGAME_ENERGIZER_VALUE`).
+        self.endgame_energizers = endgame_energizers
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()

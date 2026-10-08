@@ -682,3 +682,41 @@ def test_a_near_threatening_ghost_still_licenses_an_escape():
     assert new._value(view, escape_goal(4, ["blinky"])) == 500.0 - 4
     assert new.escape_same_ghost and not registry.create(
         "code-planner-tactics", seed=1).escape_same_ghost
+
+
+# -- energizers in the endgame ----------------------------------------------------------
+
+import dataclasses  # noqa: E402
+
+from agentic_pac_man.agents.code_planner import (  # noqa: E402
+    ENDGAME_ENERGIZER_REACH, FINISH_VALUE)
+
+
+def endgame_value(name="code-planner-endgame-energizer", dots=40, frightened=False,
+                  housed=0, distance=8):
+    a = registry.create(name, seed=1)
+    view = make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000, ghosts=(),
+                     frightened=frightened)
+    view = dataclasses.replace(view, dots=frozenset(sorted(ALL_DOTS)[:dots]))
+    goal = Goal(kind="energizer", name="energizer_1_24", targets=frozenset({(26, 24)}),
+                facts={"distance": distance, "ghost_distance": 20,
+                       "ghosts_housed": housed, "route_danger": -1})
+    return a._value(view, goal)
+
+
+def test_an_endgame_energizer_outranks_finishing():
+    assert endgame_value() > FINISH_VALUE
+    assert endgame_value(name="code-planner-tactics") < FINISH_VALUE
+
+
+def test_no_endgame_energizer_outside_the_endgame_or_the_rules():
+    assert endgame_value(dots=100) < FINISH_VALUE
+    assert endgame_value(frightened=True) < FINISH_VALUE
+    assert endgame_value(housed=1) < FINISH_VALUE
+    assert endgame_value(distance=ENDGAME_ENERGIZER_REACH + 1) < FINISH_VALUE
+
+
+def test_the_endgame_energizer_setting_is_off_unless_asked():
+    assert registry.create("code-planner-tactics", seed=1).endgame_energizers is False
+    a = registry.create("code-planner-endgame-energizer", seed=1)
+    assert (a.race_check, a.endgame_energizers, a.escape_same_ghost) == (True, True, False)

@@ -38,7 +38,7 @@ surprising.
 from __future__ import annotations
 
 from ..game.state import GameView
-from .jev_planner import Goal, JevPlannerAgent
+from .jev_planner import FINISH_DOTS, Goal, JevPlannerAgent
 
 #: Steps within which a killer makes escaping worth considering. Matches
 #: `ghost-aware`'s DANGER_RADIUS in spirit but applies to whole plans, not tiles,
@@ -76,6 +76,17 @@ SHARE_WEIGHT = 3.0
 #: Value of clearing the board, which restarts it full. Above every region's
 #: density so that `finish_level`, when offered at all, wins.
 FINISH_VALUE = 400.0
+
+#: With `endgame_energizers`: once `finish_level` is offered, an energizer within
+#: `ENDGAME_ENERGIZER_REACH` steps is worth this less its distance - just above
+#: `FINISH_VALUE`, below `escape` and `hunt` - provided no window is open and no ghost
+#: is in the house. Over 100 `code-planner-tactics` games the endgame began with 1-4
+#: energizers still on the board every time (0 never), 46 of 62 `finish_level`
+#: deaths came with one still there, and 41 of 67 endgame deaths had at most one
+#: decision's warning - too late to fetch one in reaction, so they are spent while the
+#: board is calm. Untuned, chosen to express the ordering.
+ENDGAME_ENERGIZER_VALUE = 450.0
+ENDGAME_ENERGIZER_REACH = 15
 
 
 def _route_factor(facts: dict) -> float:
@@ -172,6 +183,11 @@ class CodePlannerAgent(JevPlannerAgent):
             ghost = facts.get("ghost_distance", -1)
             if distance < 0:
                 return -1.0
+            if (self.endgame_energizers and not view.frightened
+                    and 0 < len(view.dots or ()) <= FINISH_DOTS
+                    and int(facts.get("ghosts_housed", 0)) == 0
+                    and distance <= ENDGAME_ENERGIZER_REACH):
+                return (ENDGAME_ENERGIZER_VALUE - distance) * _route_factor(facts)
             # Valuable in proportion to how close trouble is, and discounted by how
             # far the energizer is. A pellet eaten while safe is 50 points wasted.
             urgency = 0.0 if ghost < 0 else max(0.0, ESCAPE_RADIUS * 2 - ghost)
