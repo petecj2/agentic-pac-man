@@ -3173,6 +3173,7 @@ p ~0.1) and not distinguishable.
 wide and tunnel: none beats the one-step race check over a full measurement. What remains
 of the trapped deaths is not reached by more caution, by prediction, or by an escape
 route in these forms. Run: `runs/2026-10-07T18-53-00-eval`.
+Two gentler follow-ups also failed; the verdict is under "Next steps", item 6.
 
 #### The 2x2: the race check, the model, and the canonical table
 
@@ -3483,6 +3484,16 @@ how the router scores a single junction.
    point one tile from the entrance against danger terms near 100 (seed 1337: UP 105,
    into the tunnel 111). Both settings stay, off by default. Runs:
    `runs/2026-10-08T09-09-20-eval`, `runs/2026-10-08T09-39-54-eval`.
+
+   **Verdict: the tunnel escape has failed.** Three forms, none better than the
+   one-step race check: the original pull over 100 games (-191 [-854, +467]), a shorter
+   reach (removed the harmless pulls and kept the costly ones) and a raced, committed
+   pull (1 of 33 escapes reached the tunnel). The ghosts are slow inside the tunnel,
+   but a chase in which the tunnel is reachable rarely stays that way long enough to use
+   it, and a pull strong enough to finish the escape would override the danger terms
+   that keep Pac-Man alive. Its one promising signal - more bonus lives, 8 against 2 -
+   was never distinguishable, and the escape-abort arm showed the same tail without a
+   tunnel. Not to be revisited without a new mechanism.
 
 **How to test them.** Each as its own arm on `code-planner-tactics`, one tactic per arm,
 100 games straight away - two 10-game screens in a row have pointed the wrong way. On

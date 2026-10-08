@@ -584,6 +584,12 @@ model** [+418, +1,474]. Deaths at the trap went from 88 first lives to one. It i
 largest single improvement in the project, and it came from the fast loop - the part
 that was never asked to think.
 
+The obvious next tactic did not follow. Using the warp tunnel as an escape - the one
+place ghosts move at little more than half speed - was tried three ways, and none beat
+the race check: over 100 games the plain version scored −191 [−854, +467], and the
+gentler versions either cut the wrong pulls or almost never reached the tunnel. A chase
+in which the tunnel is within reach rarely stays that way long enough to use it.
+
 **And the model did not benefit from it.** The same rule under the typed model:
 
 | | without the race check | with it |
