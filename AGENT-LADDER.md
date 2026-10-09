@@ -3185,6 +3185,7 @@ directed routing, seeds 1337-1436, human speed:
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | life-1 trap deaths | cost |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `code-planner-no-escape` | 100 | **6,565** | 6,145 | 2,767 | **18,330** | 72% | 11 | **356** | **9** | 3 | $0 |
+| `code-planner-learned` | 100 | 6,302 | **6,250** | 2,224 | 14,320 | **77%** | 11 | **371** | 6 | 0 | $0 |
 | **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
 | `code-planner-escape-abort` | 100 | 6,185 | 5,865 | 2,408 | 13,040 | 73% | 10 | 347 | **8** | 2 | $0 |
 | `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
@@ -3225,6 +3226,8 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `code-planner-endgame-energizer` - `code-planner-tactics` | -590 [-1,184, +15] | not distinguishable (borderline worse) |
 | `code-planner-threat-energizer` - `code-planner-tactics` | **-1,725 [-2,354, -1,090]** | **distinguishable (worse)** |
 | `code-planner-no-escape` - `code-planner-tactics` | +339 [-324, +1,033] | not distinguishable |
+| `code-planner-learned` - `code-planner-no-escape` | -262 [-964, +416] | not distinguishable |
+| `code-planner-learned` - `code-planner-tactics` | +76 [-515, +686] | not distinguishable |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3880,6 +3883,50 @@ ended against the ranking's 1,197 when calm on the board, inside each other's in
 models are too weak or too myopic to choose by, and the death model is good enough to try
 as a chooser. Step 4 is a `code-planner-safest` arm on top of `code-planner-no-escape`;
 it needs the death model inside the agent, which the project cannot yet load.
+
+#### Step 4: the learned planner moves the trade-off, not the score
+
+**The shippable model.** `agents/death_model.py` holds the one feature definition (the
+fitting tools import it) and evaluates boosted trees exported to JSON in pure Python - no
+numpy, scikit-learn or pickle at play time; `tools/export_death_model.py` checks the
+export against scikit-learn exactly. Held-out AUC at 300 frames: full trees 0.813, 150
+depth-4 trees 0.799, 80 depth-3 0.789, logistic regression 0.741.
+
+**The 300-frame model has the energizer blind spot too.** Re-estimated with the shippable
+model, "choose the safest option" fell to 1,194 [890, 1,639] with no fewer deaths (17.6%
+against 17.3%), and its picks were mostly energizers (1,618) and sweeps (1,142) of 6,100:
+a pellet is safe for its window and the cost of spending it comes after. So the shipped
+model predicts death within **1,200 frames** (AUC 0.658, Brier 7.5% better than the 59.5%
+base rate). Its safer picks are half-quadrants and quadrants, and the off-policy
+estimates were the best of the project:
+
+| policy (1,200-frame model) | points until life ends | died within 1,200 f | agrees with ranking |
+|---|---|---|---|
+| ranking | 1,108 [1,007, 1,199] | 59.0% | 100% |
+| safest option | 1,378 [1,025, 1,822] | 54.2% | 14% |
+| **ranking unless an option is >= 10 points safer** | **1,465 [1,113, 1,891]** | **53.3%** | 67% |
+| ranking unless an option is >= 20 points safer | 1,287 [1,029, 1,584] | 55.8% | 94% |
+
+`code-planner-learned` (`death_model`, `safety_margin` 0.10): `code-planner-no-escape`
+with half-quadrants and sweeps on the menu and that rule; 0.7 ms a plan for 20 goals. It
+overrode the ranking on 31% of plans in play (972 of 3,430; the estimate said 33%).
+
+100 games: **6,302, -262 [-964, +416] against `code-planner-no-escape`**, +76 [-515, +686]
+against `code-planner-tactics`. It did what it was built to do - the death rate fell back
+from no-escape's 0.458 to 0.435 per 1,000 frames, and level-1 clears (77%), dots per game
+(371) and the median (6,250) are the best of any arm - but the scoring rate fell from 773
+to 705 points per 1,000 frames, and the two cancel. The overridden plans were predicted
+at 48.4% risk against 63.3% for the ranking's picks they replaced, and died within 1,200
+frames 52.3% of the time - about calibrated, so the model chose what it meant to; safer
+simply scored slower. The +357 off-policy estimate is the fourth small-sample lead this
+session not to survive a full run.
+
+**What steps 1-4 established.** The ranking sits on a flat optimum of a trade-off between
+scoring and survival: every planner change since the race check has moved along it -
+no-escape towards scoring, the learned model towards survival - and none has moved off
+it. The menu is rarely the constraint (3% exhausted), and the information the planner
+lacks is not about which goal is safer: the model knows that, and acting on it costs
+exactly what it saves. Run: `runs/2026-10-09T13-39-25-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
