@@ -3193,6 +3193,7 @@ directed routing, seeds 1337-1436, human speed:
 | `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
 | `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
 | `jev-planner-live`* | 100 | 4,823 | 4,690 | 1,502 | 9,150 | 35% | 0 | 250 | 0 | 19 | $0.70 |
+| `code-planner-threat-energizer` | 100 | 4,501 | 4,215 | 2,312 | 13,320 | 39% | 4 | 259 | 2 | 0 | $0 |
 | `code-planner`* | 100 | 4,299 | 4,020 | 1,719 | 12,200 | 31% | 2 | 242 | 1 | 88 | $0 |
 | `haiku-planner` | 100 | 4,172 | 3,635 | 2,345 | 13,140 | 22% | 3 | 227 | 5 | 1 | $6.80 |
 | `jev-planner-throttled` | 100 | 4,066 | 3,905 | 1,781 | 9,920 | 25% | 0 | 215 | 0 | 38 | $0.56 |
@@ -3221,6 +3222,7 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `code-planner-escape-abort` - `code-planner-tactics` | -41 [-673, +593] | not distinguishable |
 | `code-planner-escape-threat` - `code-planner-tactics` | -202 [-840, +444] | not distinguishable |
 | `code-planner-endgame-energizer` - `code-planner-tactics` | -590 [-1,184, +15] | not distinguishable (borderline worse) |
+| `code-planner-threat-energizer` - `code-planner-tactics` | **-1,725 [-2,354, -1,090]** | **distinguishable (worse)** |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3783,6 +3785,28 @@ range to pay for it. With the energizer the scoring rate mostly returns, at the 
 of these death rates, with 15 energizer plans begun under threat. Neither beats the
 control at ten games; `code-planner-threat-energizer` goes to 100. Asking only helps if
 the planner has a good answer. Run: `runs/2026-10-08T21-09-55-eval`.
+
+**100 games: clearly worse.** `code-planner-threat-energizer` 4,501 against 6,226,
+**-1,725 [-2,354, -1,090]** - the first distinguishable result since the race check, the
+wrong way. Level-1 clears 75% -> 39%, dots 355 -> 259, deaths per 1,000 frames 0.433 ->
+0.575, points per 1,000 frames 708 -> 678. Asked at threat onset, the ranking chose
+`escape` 922 times and an energizer (one within 12 steps) 149:
+
+| chosen at threat onset | plans | died within 300 frames | net over 300 frames |
+|---|---|---|---|
+| `escape` | 922 | **43.1%** | -548 |
+| `energizer` | 149 | 18.1% | -149 |
+
+Against the control, which keeps its calm plan: after a threat appears,
+`code-planner-tactics` dies within 300 frames **28.0%** of the time (376 of 1,343 onsets),
+the trigger arm 39.6% (424 of 1,071). **Keeping the plan through a threat is safer than
+switching** - the executor's danger-aware routing inside a dot-clearing goal handles a
+threat better than `escape`, which runs for the tunnel row through whatever is in the way.
+The random-energizer lead did not survive: those 20 picks were far pellets (median 24
+steps) drawn at stale and mode-change replans, not at onset. What step 3 found is real -
+71% of warned deaths had no plan in between - but the planner's answer to a threat is
+worse than not asking it. That makes `escape` itself the suspect.
+Run: `runs/2026-10-08T21-43-27-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
