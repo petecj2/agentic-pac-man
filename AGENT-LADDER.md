@@ -3192,6 +3192,8 @@ directed routing, seeds 1337-1436, human speed:
 | `code-planner-escape-threat` | 100 | 6,024 | 5,680 | 2,436 | **15,430** | 72% | 12 | 348 | 4 | 1 | $0 |
 | `code-planner-endgame-energizer` | 100 | 5,636 | 5,480 | 2,103 | 13,360 | 71% | 6 | 320 | 2 | 0 | $0 |
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
+| `jev-planner-noescape` | 100 | 5,644 | 5,575 | 2,039 | 13,290 | 50% | 3 | 290 | 3 | 1 | $0.66 |
+| `jev-planner-tactics` (rerun, menus logged) | 100 | 5,517 | 5,205 | 2,039 | 11,750 | 34% | 0 | 260 | 1 | 0 | $0.83 |
 | `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
 | `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
 | `jev-planner-live`* | 100 | 4,823 | 4,690 | 1,502 | 9,150 | 35% | 0 | 250 | 0 | 19 | $0.70 |
@@ -3228,6 +3230,10 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `code-planner-no-escape` - `code-planner-tactics` | +339 [-324, +1,033] | not distinguishable |
 | `code-planner-learned` - `code-planner-no-escape` | -262 [-964, +416] | not distinguishable |
 | `code-planner-learned` - `code-planner-tactics` | +76 [-515, +686] | not distinguishable |
+| escape off, under Jev: `jev-planner-noescape` - `jev-planner-tactics` (rerun) | +127 [-426, +685] | not distinguishable |
+| `jev-planner-tactics`, rerun - 2026-10-07 run | +196 [-355, +745] | not distinguishable (reproduces) |
+| the model, race-check executor, rerun: `jev-planner-tactics` - `code-planner-tactics` | **-709 [-1,277, -120]** | **distinguishable** |
+| the model, no escape: `jev-planner-noescape` - `code-planner-no-escape` | **-921 [-1,616, -266]** | **distinguishable** |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3927,6 +3933,39 @@ no-escape towards scoring, the learned model towards survival - and none has mov
 it. The menu is rarely the constraint (3% exhausted), and the information the planner
 lacks is not about which goal is safer: the model knows that, and acting on it costs
 exactly what it saves. Run: `runs/2026-10-09T13-39-25-eval`.
+
+#### Escape off under Jev, and Jev's choices read from its menus
+
+`jev-planner-noescape` is `jev-planner-tactics` with `offer_escape=False`; both now log
+their menus (play unchanged), and the control was rerun beside it. 100 games each,
+$1.49 of Jev credit for the pair:
+
+| 100 games | mean | cleared L1 | dots / game | points / 1,000 f | deaths / 1,000 f | plans / game |
+|---|---|---|---|---|---|---|
+| `jev-planner-tactics` (2026-10-07) | 5,321 | 37% | 263 | 722 | 0.511 | 34 |
+| `jev-planner-tactics` (rerun) | 5,517 | 34% | 260 | 782 | 0.527 | 34 |
+| `jev-planner-noescape` | **5,644** | **50%** | **290** | 790 | 0.529 | 27 |
+
+The rerun reproduces the original (+196 [-355, +745]). Escape off: **+127 [-426, +685]**,
+not distinguishable - the same direction as under the ranking (+339) and the same
+signature, more level clears and dots at an unchanged death rate. The model still trails
+the arithmetic: -709 [-1,277, -120] with escape, -921 [-1,616, -266] without. As before,
+the gap is survival: Jev scores as fast (782-790 points per 1,000 frames against the
+ranking's 708-773) and dies faster (0.53 against 0.43-0.46).
+
+**What Jev chooses**, from its logged menus, scored by the 1,200-frame death model:
+
+| | `clear_region` | `escape` | `energizer` | `hunt` | `finish_level` | predicted risk of the choice |
+|---|---|---|---|---|---|---|
+| `jev-planner-tactics` | 37% | **28%** | 17% | 15% | **2%** | 61.3% |
+| `jev-planner-noescape` | 54% | - | **21%** | 20% | **6%** | 60.6% |
+| `code-planner-no-escape` | 41% | - | 11% | 21% | **27%** | 57.8% |
+
+Jev escapes on 28% of its plans (the ranking's escape held 12% of decisions), finishes
+boards on 2-6% against the ranking's 27% - the endgame gap of 9.10, still there - and
+takes twice the ranking's share of energizers. By the death model its picks run about
+three points riskier than the ranking's on similar menus, and sit 6.9-7.5 points above
+the safest option on offer against the ranking's 6.0. Run: `runs/2026-10-09T16-24-55-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 

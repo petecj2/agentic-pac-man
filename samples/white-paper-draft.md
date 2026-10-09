@@ -633,6 +633,12 @@ out to sit on a flat ridge between scoring and staying alive: removing `escape` 
 one way, the learned model the other, and nothing in the planner moved it off. A model of
 which goal is safer does not help much when the safer goal is also the slower one.
 
+The typed model took the same change the same way: with escape removed it rose 127
+points, not yet distinguishable, and still trailed the hand-written planner by about 900 -
+the whole of it in how fast it died. Its logged menus show the choices behind that: it
+ran on 28% of its plans, finished boards on a few percent where the ranking did on 27%,
+and took power pellets twice as often.
+
 **And the model did not benefit from it.** The same rule under the typed model:
 
 | | without the race check | with it |
