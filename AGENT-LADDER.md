@@ -3719,6 +3719,48 @@ has almost no samples). Levels 3+ are thin. A model that learns "the top is dang
 without the dots it strands is the known failure, which is what the life-return target
 is for.
 
+#### Steps 1-3, run: the planner is not asked when it matters
+
+**Step 1** (`log_menu`, `code-planner-menu`): every plan's whole menu in the record. The
+first 3-game check lost each game's opening menu - the first decision plans again and
+overwrote it - so menus are queued; re-checked, menus equal plans in every game.
+**Step 2** (`code-planner-explore`): 200 games, 6,100 plans, all with menus, **1,189 drawn
+at random** (19.5%), every goal kind covered - `clear_region` 263, `clear_half` 252,
+`energizer` 247, `escape` 187, `energizer_sweep` 134, `finish_level` 106, `hunt` 46 (only
+offered in windows). 606 deaths, all attributed to a plan. Its score is not a
+comparison. Run: `runs/2026-10-08T17-42-30-eval`; dataset: `tools/plan_dataset.py`, one
+row per plan with its menu, the state, and what it returned.
+
+**Step 3, model-free first.** A random pick is independent of the outcome given the
+situation, so per situation the random picks of each kind are unbiased against the
+ranking's own picks. Outcomes: net points over the next 300 frames, with a death at the
+pooled 1,533 points a life, and the points scored until the life ended:
+
+| situation | ranking: net 5 s / died within 5 s / life return | best random kind |
+|---|---|---|
+| calm, board | -7 / 14.7% / 1,197 | `energizer_sweep` +91 [-38, +204] / 11.5% / 1,224 |
+| calm, endgame (60 dots or fewer) | -71 / 14.0% / 1,037 | `energizer` +56, `escape` +29, `finish_level` -16 - intervals overlap |
+| **threatened, board** | **-237 / 29.0% / 948** | **`energizer` +226 [-16, +424] / 5.0% (1 death in 20) / 1,426** |
+| threatened, endgame | -367 / 30.0% / 758 | `finish_level` -167 (n = 17) |
+
+Calm, nothing beats the ranking clearly. Threatened, a random energizer did far better
+than the ranking's choice - usually `escape`, since an energizer is worth at most 96
+against escape's ~500. The pooled table above said the opposite (threatened energizers
+dying at 1.89 per 1,000 frames); those were energizers the ranking took when already
+cornered, and the random picks remove that selection. Twenty samples: a lead, not a
+result.
+
+**And the bigger finding: the planner is rarely asked.** Of the 606 deaths, 472 came
+after a threat was flagged, and in **398 of those (84%) no plan was made between the
+threat appearing and the death** - the plan in force had been chosen while calm (378 of
+the 472) and simply continued, leaving the danger to the executor. Onset to death took a
+median of ~200 frames (p25 184, p75 239), ample for a choice that costs microseconds;
+threat onset is just not a replan trigger (`_replan_reason`: no goal, mode change,
+achieved, stale at 240 frames). So the first lever step 3 found is neither better
+picking nor a richer menu but **when the planner is consulted**. The fitted models and the
+regret/exhaustion split are deferred until that is measured: neither can matter for
+choices the planner is never offered.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
