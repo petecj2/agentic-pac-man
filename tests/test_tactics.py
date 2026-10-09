@@ -842,3 +842,38 @@ def test_jev_noescape_is_jev_tactics_without_escape():
                      ghosts=(("blinky", (9, 6)),))
     assert "escape" in {g.kind for g in b.candidates(view)}
     assert "escape" not in {g.kind for g in a.candidates(view)}
+
+
+# -- Jev given the death model's risks (9.11 step 5) ------------------------------------
+
+from agentic_pac_man.agents.jev_planner import RISK_PLANNER_FILE  # noqa: E402
+
+
+def test_the_risk_prompt_only_adds():
+    base, risk = load_planner(PLANNER_FILE), load_planner(RISK_PLANNER_FILE)
+    assert set(risk["instructions"]) == set(base["instructions"]) | {"the_death_risk"}
+    for key, text in base["instructions"].items():
+        assert risk["instructions"][key] == text
+    for kind, template in base["criteria_templates"].items():
+        r = risk["criteria_templates"][kind]
+        assert r["when"] == template["when"] and r["not_for"] == template["not_for"]
+        assert r["what"].startswith(template["what"].rstrip()) and "{death_risk}" in r["what"]
+
+
+def test_jev_risk_sees_each_goals_risk():
+    a = registry.create("jev-planner-risk", seed=1)
+    a.client = StubClient()
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    a.decide(view)
+    goals = a.candidates(view)
+    a._choose(view, goals)
+    assert all(g.facts["death_risk"].endswith("%") for g in goals)
+    question = a._question(goals)
+    assert all("Measured chance of dying" in c["what"] and c["what"].count("%") >= 1
+               for c in question["criteria"].values())
+    control = registry.create("jev-planner-noescape", seed=1)
+    control.client = StubClient()
+    cgoals = control.candidates(view)
+    control._choose(view, cgoals)
+    assert all("death_risk" not in g.facts for g in cgoals)
+    assert (a.offer_escape, a.race_check, a.risk_facts) == (False, True, True)

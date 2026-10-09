@@ -112,6 +112,9 @@ PLANNER_FILE = Path(__file__).resolve().parents[3] / "prompts" / "jev-planner.js
 #: The endgame variant, for `jev-endgame-tactics` only: `jev-planner.json` plus
 #: `the_endgame`, a sharper `finish_level` template and one worked choice.
 ENDGAME_PLANNER_FILE = PLANNER_FILE.with_name("jev-planner-endgame.json")
+#: The risk variant, for `jev-planner-risk` only: `jev-planner.json` plus `the_death_risk`
+#: and a `{death_risk}` sentence in each template.
+RISK_PLANNER_FILE = PLANNER_FILE.with_name("jev-planner-risk.json")
 OCCUPANCY_FILE = (
     Path(__file__).resolve().parents[3] / "samples" / "ghost-occupancy.json"
 )
@@ -669,6 +672,7 @@ class JevPlannerAgent:
         offer_escape: bool = True,
         death_model: str | None = None,
         safety_margin: float = 0.10,
+        risk_facts: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -772,6 +776,10 @@ class JevPlannerAgent:
             self.death_model = DeathModel.load(DEFAULT_PATH if death_model == "default"
                                                else death_model)
         self.safety_margin = safety_margin
+        #: Give the model chooser each goal's predicted `death_risk` as a fact, from
+        #: `death_model` (AGENT-LADDER 9.11, step 5). Needs a prompt whose templates
+        #: use it (`RISK_PLANNER_FILE`).
+        self.risk_facts = risk_facts
         self._last_risks: dict[str, float] = {}
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
@@ -1274,6 +1282,12 @@ class JevPlannerAgent:
         self._last_risks = {}
         self._last_choice_p = 1.0
         self._last_explored = False
+        if self.risk_facts and self.death_model is not None:
+            state = self.plan_state(view)
+            for g in goals:
+                risk = self.death_model.risk(g.kind, g.facts, state)
+                self._last_risks[g.name] = round(risk, 4)
+                g.facts["death_risk"] = f"{round(risk * 100)}%"
         if len(goals) == 1:
             self.goal_kinds[goals[0].kind] += 1
             return goals[0]
