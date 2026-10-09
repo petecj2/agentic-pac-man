@@ -798,6 +798,23 @@ def _register_builtins() -> None:
                                       race_check=True, log_menu=True, threat_replan=True,
                                       threat_energizer=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-no-escape",
+            tier=6,
+            summary=(
+                "code-planner-tactics with escape off the menu: a threat is left to the "
+                "executor inside the plan in force. Escape begun at threat onset died "
+                "within 300 frames 43% of the time, against 28% for keeping the calm "
+                "plan. Menus logged. code-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-no-escape",
+                                      race_check=True, log_menu=True, offer_escape=False),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

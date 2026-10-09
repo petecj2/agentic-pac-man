@@ -666,6 +666,7 @@ class JevPlannerAgent:
         offer_candidates: bool = False,
         threat_replan: bool = False,
         threat_energizer: bool = False,
+        offer_escape: bool = True,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -756,6 +757,10 @@ class JevPlannerAgent:
         self._was_threatened = False
         #: Under a threat, value a near energizer above escape (read by the ranking).
         self.threat_energizer = threat_energizer
+        #: Offer `escape` at all. Begun at threat onset it died within 300 frames 43%
+        #: of the time, against 28% for keeping the calm plan (AGENT-LADDER 9.11);
+        #: off, a threat is left to the executor inside whatever plan is in force.
+        self.offer_escape = offer_escape
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -977,7 +982,7 @@ class JevPlannerAgent:
                        "flashing": bool(view.frightened_flashing)},
             ))
 
-        if killers:
+        if killers and self.offer_escape:
             # The tunnel row, which ghosts traverse slowly - but preferring the
             # stretches of it that still have dots, so breaking contact is not
             # automatically a pause in scoring.

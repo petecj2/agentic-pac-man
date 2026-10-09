@@ -817,3 +817,17 @@ def test_under_threat_a_near_energizer_outranks_escape():
     b = registry.create("code-planner-threat-replan", seed=1)
     b._threatening, b._gaps = a._threatening, a._gaps
     assert b._value(view, energizer) < b._value(view, escape)
+
+
+# -- escape off the menu ----------------------------------------------------------------
+
+def test_no_escape_on_the_menu_when_asked():
+    view = make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000,
+                     ghosts=(("blinky", (9, 6)),))
+    with_escape = registry.create("code-planner-tactics", seed=1)
+    without = registry.create("code-planner-no-escape", seed=1)
+    assert "escape" in {g.kind for g in with_escape.candidates(view)}
+    kinds = {g.kind for g in without.candidates(view)}
+    assert "escape" not in kinds and "clear_region" in kinds
+    assert with_escape.offer_escape and not without.offer_escape
+    assert (without.race_check, without.threat_replan) == (True, False)
