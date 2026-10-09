@@ -3751,15 +3751,38 @@ cornered, and the random picks remove that selection. Twenty samples: a lead, no
 result.
 
 **And the bigger finding: the planner is rarely asked.** Of the 606 deaths, 472 came
-after a threat was flagged, and in **398 of those (84%) no plan was made between the
-threat appearing and the death** - the plan in force had been chosen while calm (378 of
-the 472) and simply continued, leaving the danger to the executor. Onset to death took a
+after a threat was flagged, and in **333 of those (71%) no plan was made from the
+decision the threat appeared to the death** - the plan in force had been chosen while
+calm (378 of the 472) and simply continued, leaving the danger to the executor. (First
+reported as 398, 84%: that count excluded a plan made on the onset decision itself,
+which is exactly where a threat trigger acts.) Onset to death took a
 median of ~200 frames (p25 184, p75 239), ample for a choice that costs microseconds;
 threat onset is just not a replan trigger (`_replan_reason`: no goal, mode change,
 achieved, stale at 240 frames). So the first lever step 3 found is neither better
 picking nor a richer menu but **when the planner is consulted**. The fitted models and the
 regret/exhaustion split are deferred until that is measured: neither can matter for
 choices the planner is never offered.
+
+#### Asking the planner when a threat appears
+
+`threat_replan`: the decision on which a threatening ghost first comes within six
+steps triggers a plan, once per threat. `threat_energizer` adds the random picks' lead:
+under a threat, an energizer within 12 steps is worth 520 less its distance, above
+`escape`. Ten games each, seeds 1337-1346 (`code-planner-tactics` twice on them):
+
+| | mean | median | points / 1,000 f | deaths / 1,000 f | plans / game | asked before a warned death |
+|---|---|---|---|---|---|---|
+| `code-planner-tactics` | 5,190 / 6,408 | 5,065 / 6,840 | 778 / 783 | 0.585 / 0.452 | 27 / 35 | 19% / 14% |
+| `code-planner-threat-replan` | 4,969 | 4,490 | **668** | 0.500 | 39 | **100%** |
+| `code-planner-threat-energizer` | 5,898 | 6,115 | 732 | 0.473 | 43 | **100%** |
+
+Both triggers work - the planner is now asked before every warned death, for 10-13 more
+plans a game. **Asking alone costs scoring**: consulted under threat the ranking chooses
+`escape`, which scores little, and the death rate does not fall outside the control's
+range to pay for it. With the energizer the scoring rate mostly returns, at the lowest
+of these death rates, with 15 energizer plans begun under threat. Neither beats the
+control at ten games; `code-planner-threat-energizer` goes to 100. Asking only helps if
+the planner has a good answer. Run: `runs/2026-10-08T21-09-55-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
