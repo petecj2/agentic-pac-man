@@ -210,3 +210,70 @@ def test_a_sweep_takes_the_pellet_then_the_dots_near_it():
 def dataclasses_replace(view, **kw):
     import dataclasses
     return dataclasses.replace(view, **kw)
+
+
+# -- the learned planner (9.11 step 4) --------------------------------------------------
+
+from agentic_pac_man.agents.death_model import FEATURES, DeathModel  # noqa: E402
+
+
+class FixedRisk:
+    """A death model stub: risk by goal kind."""
+
+    def __init__(self, by_kind, default=0.5):
+        self.by_kind, self.default = by_kind, default
+
+    def risk(self, kind, facts, state):
+        return self.by_kind.get(kind, self.default)
+
+
+def learned_choice(by_kind, margin=0.10):
+    a = registry.create("code-planner-learned", seed=1)
+    a.death_model, a.safety_margin = FixedRisk(by_kind), margin
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    goals = a.candidates(view)
+    ranked = registry.create("code-planner-no-escape", seed=1)
+    ranked_pick = ranked._choose(view, [g for g in goals if g.kind not in CANDIDATE_KINDS])
+    return a, a._choose(view, goals), ranked_pick
+
+
+def test_the_ranking_stands_unless_another_option_is_much_safer():
+    # Every option equally risky: the ranking's pick stands.
+    a, chosen, ranked = learned_choice({}, margin=0.10)
+    assert chosen.name == ranked.name
+    # Half-quadrants 15 points safer than everything else: the safest half is taken.
+    a, chosen, ranked = learned_choice({"clear_half": 0.35})
+    assert chosen.kind == "clear_half"
+    # Only 5 points safer, under the margin: the ranking's pick stands.
+    a, chosen, ranked = learned_choice({"clear_half": 0.45})
+    assert chosen.name == ranked.name
+
+
+def test_the_learned_menu_logs_each_risk():
+    a = registry.create("code-planner-learned", seed=1)
+    a, view, note = first_plan(a)
+    (menu,) = note["menus"]
+    assert all(0.0 <= g["risk"] <= 1.0 for g in menu["goals"])
+    assert {"lives", "dots_left", "scatter_left", "gaps"} <= set(menu["state"])
+
+
+def test_the_shipped_model_loads_and_is_fast():
+    import time
+
+    model = DeathModel.load()
+    assert model.meta["horizon_frames"] == 1200 and len(model.trees) > 0
+    a = registry.create("code-planner-learned", seed=1)
+    view = make_view(tile=(9, 24), heading=Direction.RIGHT, frame=1000)
+    a.decide(view)
+    goals = a.candidates(view)
+    t = time.perf_counter()
+    for _ in range(20):
+        a._choose(view, goals)
+    per_plan_ms = (time.perf_counter() - t) / 20 * 1000
+    assert per_plan_ms < 8, per_plan_ms        # a plan must fit well inside a frame
+
+
+def test_a_model_on_other_features_is_refused():
+    import pytest
+    with pytest.raises(ValueError):
+        DeathModel({"features": list(FEATURES)[:-1], "baseline": 0.0, "trees": []})

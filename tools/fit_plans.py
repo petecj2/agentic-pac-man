@@ -20,62 +20,17 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.model_selection import GroupKFold
 
 LIFE_VALUE = 1533
-KINDS = ("clear_region", "clear_half", "finish_level", "energizer", "energizer_sweep",
-         "hunt", "escape")
-REGIONS = ("top-left", "top-right", "bot-left", "bot-right")
 FOLDS = 5
 
-
-def _pct(value) -> float:
-    if isinstance(value, str) and value.endswith("%"):
-        try:
-            return float(value[:-1]) / 100
-        except ValueError:
-            return np.nan
-    return np.nan
-
-
-def _num(value) -> float:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else np.nan
-
-
-def features(kind: str, facts: dict, state: dict) -> list[float]:
-    """One goal in one state. Missing facts are NaN, which the trees handle natively."""
-    facts = facts or {}
-    gaps = state.get("gaps") or {}
-    threatening = state.get("threatening") or []
-    tgaps = [gaps[n] for n in threatening if n in gaps]
-    danger = _num(facts.get("route_danger"))
-    region = facts.get("region")
-    prey = facts.get("prey_distances") or []
-    return [
-        *(1.0 if kind == k else 0.0 for k in KINDS),
-        *(1.0 if region == r else 0.0 for r in REGIONS),
-        1.0 if facts.get("half") == "outer" else 0.0 if facts.get("half") else np.nan,
-        _num(facts.get("distance")),
-        _num(facts.get("dots")),
-        _pct(facts.get("share_of_remaining_dots")),
-        np.nan if np.isnan(danger) or danger < 0 else danger,
-        _pct(facts.get("ghosts_if_committed")),
-        _pct(facts.get("ghosts_now")),
-        _num(facts.get("sweep_dots")),
-        _num(facts.get("ghosts_housed")),
-        min(prey) if prey else np.nan,
-        # state
-        _num(state.get("lives")), _num(state.get("level")),
-        _num(state.get("dots_left")), _num(state.get("energizers_left")),
-        1.0 if state.get("frightened") else 0.0,
-        _num(state.get("scatter_left")),
-        float(len(tgaps)),
-        min(tgaps) if tgaps else np.nan,
-        min(gaps.values()) if gaps else np.nan,
-    ]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from agentic_pac_man.agents.death_model import KINDS, features  # noqa: E402
 
 
 def main(argv: list[str]) -> int:

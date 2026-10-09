@@ -179,6 +179,17 @@ class CodePlannerAgent(JevPlannerAgent):
             if best is None or value > best[0]:
                 best = (value, goal)
         chosen = best[1] if best else goals[0]
+        self._last_risks = {}
+        if self.death_model is not None:
+            # Keep the ranking's pick unless another option on the menu - candidates
+            # included - is predicted at least `safety_margin` less likely to end in
+            # death within the model's horizon (AGENT-LADDER 9.11, step 4).
+            state = self.plan_state(view)
+            self._last_risks = {g.name: round(self.death_model.risk(g.kind, g.facts, state), 4)
+                                for g in goals}
+            safest = min(goals, key=lambda g: (self._last_risks[g.name], g.name))
+            if self._last_risks[chosen.name] - self._last_risks[safest.name] >= self.safety_margin:
+                chosen = safest
         if self.explore_rate:
             by_kind: dict[str, list[Goal]] = {}
             for goal in goals:

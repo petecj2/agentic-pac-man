@@ -10,6 +10,7 @@ row has the chosen goal alone (`menu` is None).
 Outcomes, all from the plan's first decision and within the same life:
 
 - `pts_h`, `died_h` - points scored and whether Pac-Man died within `HORIZON` frames;
+- `pts_long`, `died_long` - the same within `LONG_HORIZON`, past a frightened window;
 - `ret_life` - points scored from here until the life ended. A death ends a life, so
   this prices risk in points with no exchange rate to choose, and a goal that leaves
   dots behind is charged for them by whatever the rest of the life could not reach;
@@ -29,6 +30,10 @@ from pathlib import Path
 
 #: Frames for the short-horizon outcome: ~5 seconds of our frames, about one plan.
 HORIZON = 300
+#: And a long one, past a frightened window (~360 frames): over 300 frames a pellet looks
+#: safe because the ghosts cannot kill while it lasts, and the cost of spending it comes
+#: after. The 300-frame death model rated energizers the safest choice for that reason.
+LONG_HORIZON = 1200
 #: A threatening ghost this close (steps) makes the moment "threatened".
 THREAT_GAP = 6
 
@@ -70,6 +75,7 @@ def plans(path: Path, agent: str, seed: int) -> list[dict]:
         end = starts[n + 1][0] if n + 1 < len(starts) else len(decisions)
         same_life = [x for x in decisions[i:] if x["life"] == life]
         horizon = [x for x in same_life if x["frame_start"] < f0 + HORIZON]
+        long_horizon = [x for x in same_life if x["frame_start"] < f0 + LONG_HORIZON]
         plan = [x for x in decisions[i:end] if x["life"] == life]
         out = lambda x: x.get("outcome") or {}  # noqa: E731
         chosen = menu["chosen"] if menu else note.get("goal")
@@ -87,6 +93,8 @@ def plans(path: Path, agent: str, seed: int) -> list[dict]:
             "menu": menu,
             "pts_h": sum(out(x).get("score_delta") or 0 for x in horizon),
             "died_h": any(out(x).get("died") for x in horizon),
+            "pts_long": sum(out(x).get("score_delta") or 0 for x in long_horizon),
+            "died_long": any(out(x).get("died") for x in long_horizon),
             "ret_life": sum(out(x).get("score_delta") or 0 for x in same_life),
             "pts_plan": sum(out(x).get("score_delta") or 0 for x in plan),
             "frames_plan": sum(out(x).get("frames") or 0 for x in plan),

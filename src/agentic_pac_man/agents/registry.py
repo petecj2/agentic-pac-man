@@ -815,6 +815,26 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-no-escape",
                                       race_check=True, log_menu=True, offer_escape=False),
     )
+    register(
+        AgentSpec(
+            name="code-planner-learned",
+            tier=6,
+            summary=(
+                "code-planner-no-escape with half-quadrants and sweeps on the menu and a "
+                "death model fitted on 13,615 logged plans: the ranking's pick stands "
+                "unless another option is predicted at least 10 points less likely to end "
+                "in death within 1,200 frames. Off-policy estimate +357 points a life "
+                "[1,113, 1,891] against 1,108. code-planner-no-escape is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-learned",
+                                      race_check=True, log_menu=True, offer_escape=False,
+                                      offer_candidates=True, death_model="default",
+                                      safety_margin=0.10),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

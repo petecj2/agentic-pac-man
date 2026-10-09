@@ -667,6 +667,8 @@ class JevPlannerAgent:
         threat_replan: bool = False,
         threat_energizer: bool = False,
         offer_escape: bool = True,
+        death_model: str | None = None,
+        safety_margin: float = 0.10,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -761,6 +763,16 @@ class JevPlannerAgent:
         #: of the time, against 28% for keeping the calm plan (AGENT-LADDER 9.11);
         #: off, a threat is left to the executor inside whatever plan is in force.
         self.offer_escape = offer_escape
+        #: The death model (`agents.death_model`), loaded from this path; read by the
+        #: code ranking, which keeps its own pick unless another option is predicted at
+        #: least `safety_margin` less likely to end in death (AGENT-LADDER 9.11, step 4).
+        self.death_model = None
+        if death_model is not None:
+            from .death_model import DEFAULT_PATH, DeathModel
+            self.death_model = DeathModel.load(DEFAULT_PATH if death_model == "default"
+                                               else death_model)
+        self.safety_margin = safety_margin
+        self._last_risks: dict[str, float] = {}
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -1259,6 +1271,7 @@ class JevPlannerAgent:
 
     def _choose(self, view: GameView, goals: list[Goal]) -> Goal:
         self._last_values = {}
+        self._last_risks = {}
         self._last_choice_p = 1.0
         self._last_explored = False
         if len(goals) == 1:
@@ -1299,7 +1312,8 @@ class JevPlannerAgent:
         self.decisions += 1
         self._last_frame = view.frame
         self._last_sample = occupancy_sample(view)
-        if self.predict or self.predict_lookahead or self.scatter_timing or self.log_menu:
+        if (self.predict or self.predict_lookahead or self.scatter_timing or self.log_menu
+                or self.death_model is not None):
             self._track(view)
         if self.wide_threats:
             self._watch_window(view)
@@ -1544,21 +1558,27 @@ class JevPlannerAgent:
             "p_chosen": self._last_choice_p,
             "explored": self._last_explored,
             "confidence": self.confidence[-1] if self.confidence else None,
-            "state": {
-                "lives": view.lives, "level": view.level,
-                "dots_left": len(view.dots or ()),
-                "energizers_left": len(view.energizers or ()),
-                "frightened": view.frightened,
-                "elapsed": self._elapsed(view),
-                "scatter_left": self.scatter_left(view),
-                "threatening": sorted(self._threatening),
-                "gaps": dict(sorted(self._gaps.items())),
-            },
+            "state": self.plan_state(view),
             "goals": [
                 {"name": g.name, "kind": g.kind, "facts": g.facts,
-                 "value": self._last_values.get(g.name)}
+                 "value": self._last_values.get(g.name),
+                 **({"risk": self._last_risks[g.name]} if g.name in self._last_risks else {})}
                 for g in goals
             ],
+        }
+
+    def plan_state(self, view: GameView) -> dict:
+        """The state a plan is chosen in: logged with every menu, and what the death
+        model reads at play time - one definition, so training and play match."""
+        return {
+            "lives": view.lives, "level": view.level,
+            "dots_left": len(view.dots or ()),
+            "energizers_left": len(view.energizers or ()),
+            "frightened": view.frightened,
+            "elapsed": self._elapsed(view),
+            "scatter_left": self.scatter_left(view),
+            "threatening": sorted(self._threatening),
+            "gaps": dict(sorted(self._gaps.items())),
         }
 
     def stats(self) -> dict:
