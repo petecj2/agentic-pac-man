@@ -36,6 +36,18 @@ ranking). The exploration arm's logged menus - every goal on offer, its facts, t
 choice and its probability - are the first records that let a planner be judged against
 the choices it passed over, which is the evidence base any memory design here would draw on.
 
+**And that evidence base has now been used once, without a gain.** A death model fitted on
+13,615 logged plans (boosted trees, exported to JSON and evaluated in pure Python;
+predicting death within 1,200 frames, since at 300 it mistook energizers for safety)
+went into the ranking as `code-planner-learned`: keep the ranking's pick unless another
+option is predicted at least 10 points safer. It chose as intended - overrides died at
+about their predicted rate - and moved the agent along the trade-off, not off it: deaths
+per 1,000 frames back to 0.435, the best level-1 clears (77%) and dots (371) of any arm,
+but a scoring rate down from 773 to 705, for **6,302** (-262 [-964, +416] against
+no-escape). Knowing which goal is safer is not what the planner lacks. For a memory
+design the bar is unchanged and now sharper: it must supply something that moves score
+off that trade-off, not just along it.
+
 *History:* on directed routing before the race check, `jev-planner` averaged 5,174 and
 beat `code-planner` (4,362) by 812 [+372, +1,247]; before directed routing, the reading
 was that goal selection was "very nearly arithmetic".

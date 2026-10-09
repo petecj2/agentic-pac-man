@@ -621,6 +621,18 @@ with its best single game (18,330) and nine bonus lives against two - +339 [-324
 survival after a threat unchanged. The goal that was meant to keep Pac-Man alive had
 mostly been costing him time.
 
+**Then the records were used to choose.** The exploring planner's menus - every goal on
+offer, what each returned when picked at random - trained a model of the chance that a
+plan ends in death, and the hand-written planner was given it: keep your own choice
+unless another is predicted clearly safer. The model was well calibrated, and acting on
+it did what it promised: the death rate fell back to the best measured, and the agent
+cleared level 1 more often and ate more dots than any before it. It also scored more
+slowly, by almost exactly as much, and finished at 6,302 - level with the planner it
+improved on. Measured against the choices it passed over, the hand-written ranking turned
+out to sit on a flat ridge between scoring and staying alive: removing `escape` moved it
+one way, the learned model the other, and nothing in the planner moved it off. A model of
+which goal is safer does not help much when the safer goal is also the slower one.
+
 **And the model did not benefit from it.** The same rule under the typed model:
 
 | | without the race check | with it |
