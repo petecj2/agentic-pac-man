@@ -3832,6 +3832,55 @@ deaths moved to `clear_region` (125) and `finish_level` (120). With pooled sd ~2
 resolving +339 needs ~400 games an arm; the scoring-rate gain is the firmer reading.
 Run: `runs/2026-10-09T01-16-24-eval`.
 
+#### Step 3, fitted: the menu is rarely exhausted, and the ranking is hard to beat
+
+`tools/fit_plans.py` fits gradient-boosted trees (scikit-learn, via `uv run --with`, not a
+project dependency) on 13,615 logged plans from every menu-logging run - all on the
+race-check executor - and scores **every option on every menu**, cross-fitted by game so
+no game is predicted by a model that saw it. Features: the goal's own facts plus the state
+it was chosen in.
+
+**The death model passes the bar; the points models are weak.** Death within 300 frames:
+AUC 0.814, Brier 23% better than the base rate (18.3%), and calibrated - predicted against
+observed by decile runs 0.2/0.0, 3.3/3.8, 10.8/12.9, 20.0/18.9, 33.9/32.4, 63.3/62.4%. Net
+points over 300 frames: R² 0.25 on held-out games. Points until the life ends: R² 0.08 -
+life returns are too noisy to predict well from one plan.
+
+**Menu exhaustion is small.** On `code-planner-no-escape`'s menus, of the 505 plans
+followed by a death within 300 frames, only **3%** had every option predicted at 50% risk
+or more; 81% had one under 25%, 30% one under 10%. A richer menu is not the binding
+constraint; the safer choice was usually on the menu already.
+
+**Choice regret looks large and mostly is not.** By the net-points model the best option
+beats the chosen one by a median 40 points (p90 308), but the "better" picks are mostly
+energizers - 648 from `clear_region`, 284 from `finish_level` - which a 300-frame horizon
+flatters: the pellet and any ghosts are scored at once, the pellet spent is charged later.
+That is the `code-planner-endgame-energizer` policy, which lost 590 over 100 games. The
+honest test is off-policy: self-normalised inverse-propensity estimates of each policy's
+points until the life ends, from the 200 exploration games' logged probabilities, 95%
+bootstrap over games:
+
+| policy | points until life ends | died within 300 f | agrees with ranking |
+|---|---|---|---|
+| ranking | 1,108 [1,007, 1,199] | 17.3% | 100% |
+| model: best net points | 1,029 [819, 1,260] | 19.5% | 27% |
+| model: best life return | 1,058 [854, 1,318] | 12.4% | 22% |
+| **model: safest option** | **1,293** [1,025, 1,629] | 15.1% | 26% |
+| ranking, safest dot goal when >= 10 points safer | 1,140 [994, 1,281] | 18.3% | 88% |
+| ranking, safest dot goal when >= 20 points safer | 1,117 [1,013, 1,215] | 16.5% | 95% |
+| model: best net, no energizers | 1,108 [831, 1,441] | 21.5% | 36% |
+
+No policy is distinguishable from the ranking; policies that disagree with it often are
+judged only on the 20% of random plans, so their intervals are wide. The one lead is
+**choosing the option the death model rates safest** (+185, fewer deaths). The candidate
+goals did not stand out either: random `clear_half` picks returned 1,287 until the life
+ended against the ranking's 1,197 when calm on the board, inside each other's intervals.
+
+**So the step-3 verdict is "pick better", narrowly.** Exhaustion is small, the points
+models are too weak or too myopic to choose by, and the death model is good enough to try
+as a chooser. Step 4 is a `code-planner-safest` arm on top of `code-planner-no-escape`;
+it needs the death model inside the agent, which the project cannot yet load.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
