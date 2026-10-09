@@ -461,7 +461,28 @@ def _register_builtins() -> None:
             trigger=Trigger.DECISION_POINT,
             strict_moves=False,
         ),
-        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-tactics", race_check=True),
+        # Menus logged (play unchanged), so Jev's choices can be read against the
+        # ranking's from the same menus. The 2026-10-07 run predates this.
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-tactics", race_check=True,
+                                     log_menu=True),
+    )
+    register(
+        AgentSpec(
+            name="jev-planner-noescape",
+            tier=6,
+            summary=(
+                "jev-planner-tactics with escape off the menu - the change that took "
+                "code-planner-tactics to 6,565, its best mean. Under the ranking, escape "
+                "held 12% of decisions while scoring little, and escape begun at threat "
+                "onset died within 300 frames 43% of the time. Menus logged. "
+                "jev-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-noescape", race_check=True,
+                                     log_menu=True, offer_escape=False),
     )
     register(
         AgentSpec(

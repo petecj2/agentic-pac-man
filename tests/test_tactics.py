@@ -831,3 +831,14 @@ def test_no_escape_on_the_menu_when_asked():
     assert "escape" not in kinds and "clear_region" in kinds
     assert with_escape.offer_escape and not without.offer_escape
     assert (without.race_check, without.threat_replan) == (True, False)
+
+
+def test_jev_noescape_is_jev_tactics_without_escape():
+    a, b = (registry.create(n, seed=1) for n in ("jev-planner-noescape", "jev-planner-tactics"))
+    assert type(a) is type(b) is JevPlannerAgent
+    assert (a.race_check, a.offer_escape, a.log_menu) == (True, False, True)
+    assert (b.race_check, b.offer_escape, b.log_menu) == (True, True, True)
+    view = make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000,
+                     ghosts=(("blinky", (9, 6)),))
+    assert "escape" in {g.kind for g in b.candidates(view)}
+    assert "escape" not in {g.kind for g in a.candidates(view)}
