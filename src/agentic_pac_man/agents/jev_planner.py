@@ -271,6 +271,12 @@ TREND_WINDOW = 4
 #: "Next steps", item 5).
 ESCAPE_BLOCK_FRAMES = 120
 
+#: With `threat_replan`: a threatening ghost this close (steps) is a threat. The
+#: decision on which one first appears triggers a plan. In 200 exploration games, 398
+#: of the 472 deaths that followed a flagged threat had no plan made between the threat
+#: appearing and the death, ~200 frames later (AGENT-LADDER 9.11, steps 2-3).
+THREAT_REPLAN_GAP = 6
+
 #: A killer within this many steps makes a committed corridor dangerous.
 COMMIT_GAP = 6
 
@@ -658,6 +664,8 @@ class JevPlannerAgent:
         log_menu: bool = False,
         explore_rate: float = 0.0,
         offer_candidates: bool = False,
+        threat_replan: bool = False,
+        threat_energizer: bool = False,
     ) -> None:
         self.name = name
         #: Charge corridor commitments that a killer can win the race to the far end
@@ -742,6 +750,12 @@ class JevPlannerAgent:
         self._last_explored = False
         #: Add the `CANDIDATE_KINDS` goals to the menu, for the exploration draw only.
         self.offer_candidates = offer_candidates
+        #: Plan again on the decision a threat first appears (`THREAT_REPLAN_GAP`),
+        #: once per threat - not on every threatened decision.
+        self.threat_replan = threat_replan
+        self._was_threatened = False
+        #: Under a threat, value a near energizer above escape (read by the ranking).
+        self.threat_energizer = threat_energizer
         #: This window: ghosts seen on the board, and those that then went into the
         #: house - eaten, so lethal again when they come out.
         self._window_seen: set[str] = set()
@@ -1204,10 +1218,22 @@ class JevPlannerAgent:
             self._flashed = True
         return (view.frightened, self._flashed)
 
+    def threatened_now(self) -> bool:
+        """A threatening ghost within `THREAT_REPLAN_GAP`, as of `_track_ghosts`."""
+        gaps = [self._gaps[n] for n in self._threatening if n in self._gaps]
+        return bool(gaps) and min(gaps) <= THREAT_REPLAN_GAP
+
     def _replan_reason(self, view: GameView) -> str | None:
         mode = self._mode(view)
+        if self.threat_replan:
+            onset = self.threatened_now() and not self._was_threatened
+            self._was_threatened = self.threatened_now()
+        else:
+            onset = False
         if self.goal is None:
             return "no_goal"
+        if onset:
+            return "threat_onset"
         if mode != self._last_mode and not (
                 self.goal.kind == "energizer_sweep"
                 and not self.goal.achieved(view, flashing=mode[1])):

@@ -770,3 +770,50 @@ def test_scatter_timing_is_off_unless_asked():
     assert registry.create("code-planner-tactics", seed=1).scatter_timing is False
     a = registry.create("code-planner-scatter", seed=1)
     assert (a.race_check, a.scatter_timing, a.endgame_energizers) == (True, True, False)
+
+
+# -- threat onset as a replan trigger ---------------------------------------------------
+
+from agentic_pac_man.agents.code_planner import THREAT_ENERGIZER_VALUE  # noqa: E402
+
+
+def threat_agent(name="code-planner-threat-replan"):
+    a = registry.create(name, seed=1)
+    a.decide(make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000,
+                       ghosts=(("blinky", (26, 30)),)))           # far: calm
+    return a
+
+
+def test_threat_onset_triggers_one_plan():
+    a = threat_agent()
+    plans = a.plans
+    # Blinky closes in along row 6 behind Pac-Man: threatening and within six.
+    for i, g in enumerate([(4, 6), (5, 6), (6, 6), (7, 6)]):
+        a.decide(make_view(tile=(12, 6), heading=Direction.LEFT, frame=1016 + 16 * i,
+                           ghosts=(("blinky", g),)))
+    assert a.replan_reasons["threat_onset"] == 1
+    assert a.plans >= plans + 1
+
+
+def test_no_threat_trigger_unless_asked():
+    a = threat_agent("code-planner-tactics")
+    for i, g in enumerate([(4, 6), (5, 6), (6, 6), (7, 6)]):
+        a.decide(make_view(tile=(12, 6), heading=Direction.LEFT, frame=1016 + 16 * i,
+                           ghosts=(("blinky", g),)))
+    assert a.replan_reasons["threat_onset"] == 0
+
+
+def test_under_threat_a_near_energizer_outranks_escape():
+    a = registry.create("code-planner-threat-energizer", seed=1)
+    a._threatening, a._gaps = frozenset({"blinky"}), {"blinky": 3}
+    view = make_view(tile=(12, 6), heading=Direction.LEFT, frame=1000, ghosts=())
+    energizer = Goal(kind="energizer", name="energizer_x", targets=frozenset({(1, 6)}),
+                     facts={"distance": 6, "ghost_distance": 3, "ghosts_housed": 0,
+                            "route_danger": -1})
+    escape = Goal(kind="escape", name="escape", targets=frozenset({(0, 15)}),
+                  facts={"ghost_distance": 3, "ghosts_threatening": ["blinky"]})
+    assert a._value(view, energizer) == THREAT_ENERGIZER_VALUE - 6
+    assert a._value(view, energizer) > a._value(view, escape)
+    b = registry.create("code-planner-threat-replan", seed=1)
+    b._threatening, b._gaps = a._threatening, a._gaps
+    assert b._value(view, energizer) < b._value(view, escape)

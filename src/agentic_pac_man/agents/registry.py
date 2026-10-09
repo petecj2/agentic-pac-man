@@ -763,6 +763,41 @@ def _register_builtins() -> None:
                                       race_check=True, log_menu=True, explore_rate=0.2,
                                       offer_candidates=True),
     )
+    register(
+        AgentSpec(
+            name="code-planner-threat-replan",
+            tier=6,
+            summary=(
+                "code-planner-tactics planning again on the decision a threat first "
+                "appears, once per threat. In 200 exploration games 84% of deaths after "
+                "a flagged threat had no plan made in between. Menus logged. "
+                "code-planner-tactics is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-threat-replan",
+                                      race_check=True, log_menu=True, threat_replan=True),
+    )
+    register(
+        AgentSpec(
+            name="code-planner-threat-energizer",
+            tier=6,
+            summary=(
+                "code-planner-threat-replan with a near energizer valued above escape "
+                "under a threat: random energizers picked under threat in the "
+                "exploration run returned +226 against the ranking's -237. "
+                "code-planner-threat-replan is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: CodePlannerAgent(seed=seed, name="code-planner-threat-energizer",
+                                      race_check=True, log_menu=True, threat_replan=True,
+                                      threat_energizer=True),
+    )
 
     def _live(name: str, cls):
         """An agent playing on a self-measured prior snapshot (Design A)."""

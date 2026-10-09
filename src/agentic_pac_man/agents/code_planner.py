@@ -99,6 +99,14 @@ ENDGAME_MAX_HOUSED = 2
 #: died 0.86 times per 100 decisions in the top-right during scatter against 1.41
 #: during chase, yet spent 81% of his top-right decisions in chase. The top-left is
 #: excluded: it holds two ghosts' scatter corners and read 1.75 against 2.12. Untuned.
+#: With `threat_energizer`: under a threat (`threatened_now`), an energizer within this
+#: many steps is worth `THREAT_ENERGIZER_VALUE` less its distance - above `escape`
+#: (500 less the pressure). In 200 exploration games, a random energizer picked under
+#: threat on the board returned +226 net over 300 frames [-16, +424] with 1 death in
+#: 20, against -237 and 29% for the ranking's choices there. Untuned.
+THREAT_ENERGIZER_VALUE = 520.0
+THREAT_ENERGIZER_REACH = 12
+
 SCATTER_REGION = "top-right"
 SCATTER_BONUS = 2.0
 SCATTER_MIN_FRAMES = 150
@@ -225,6 +233,9 @@ class CodePlannerAgent(JevPlannerAgent):
             ghost = facts.get("ghost_distance", -1)
             if distance < 0:
                 return -1.0
+            if (self.threat_energizer and not view.frightened and self.threatened_now()
+                    and distance <= THREAT_ENERGIZER_REACH):
+                return (THREAT_ENERGIZER_VALUE - distance) * _route_factor(facts)
             if (self.endgame_energizers and not view.frightened
                     and 0 < len(view.dots or ()) <= FINISH_DOTS
                     and int(facts.get("ghosts_housed", 0)) <= ENDGAME_MAX_HOUSED
