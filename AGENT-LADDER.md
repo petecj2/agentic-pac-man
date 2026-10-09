@@ -3184,6 +3184,7 @@ directed routing, seeds 1337-1436, human speed:
 
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | life-1 trap deaths | cost |
 |---|---|---|---|---|---|---|---|---|---|---|---|
+| `code-planner-no-escape` | 100 | **6,565** | 6,145 | 2,767 | **18,330** | 72% | 11 | **356** | **9** | 3 | $0 |
 | **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
 | `code-planner-escape-abort` | 100 | 6,185 | 5,865 | 2,408 | 13,040 | 73% | 10 | 347 | **8** | 2 | $0 |
 | `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
@@ -3223,6 +3224,7 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `code-planner-escape-threat` - `code-planner-tactics` | -202 [-840, +444] | not distinguishable |
 | `code-planner-endgame-energizer` - `code-planner-tactics` | -590 [-1,184, +15] | not distinguishable (borderline worse) |
 | `code-planner-threat-energizer` - `code-planner-tactics` | **-1,725 [-2,354, -1,090]** | **distinguishable (worse)** |
+| `code-planner-no-escape` - `code-planner-tactics` | +339 [-324, +1,033] | not distinguishable |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3807,6 +3809,28 @@ steps) drawn at stale and mode-change replans, not at onset. What step 3 found i
 71% of warned deaths had no plan in between - but the planner's answer to a threat is
 worse than not asking it. That makes `escape` itself the suspect.
 Run: `runs/2026-10-08T21-43-27-eval`.
+
+#### Escape off the menu
+
+`code-planner-no-escape` (`offer_escape=False`): the ranking unchanged, `escape` never
+offered, so a threat is left to the executor inside whatever plan is in force. 100
+games: **6,565, +339 [-324, +1,033]** - not distinguishable, but the highest 100-game mean
+in the project and the first change since the race check with a positive one, with the
+best single game (18,330) and 9 bonus lives against 2.
+
+| 100 games | points / 1,000 f | deaths / 1,000 f | died within 300 f of a threat appearing | dots / game | cleared L1 |
+|---|---|---|---|---|---|
+| `code-planner-tactics` | 708 | 0.433 | 28.0% | 355 | 75% |
+| `code-planner-no-escape` | **773** | 0.458 | 29.2% | 356 | 72% |
+
+**Escape was a sink, not a shelter.** It held 11.9% of the control's decisions at 164-256
+points per 1,000 frames, and taking it away raised the scoring rate 9% while the death
+rate rose about 6% and survival after a threat appeared did not change (29.2% against
+28.0%). Without it, under a threat the ranking's own urgency term reaches for an energizer
+281 times (plans begun under threat) - none of which the control ever did - and those
+deaths moved to `clear_region` (125) and `finish_level` (120). With pooled sd ~2,500,
+resolving +339 needs ~400 games an arm; the scoring-rate gain is the firmer reading.
+Run: `runs/2026-10-09T01-16-24-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
