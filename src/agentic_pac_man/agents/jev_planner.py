@@ -115,6 +115,9 @@ ENDGAME_PLANNER_FILE = PLANNER_FILE.with_name("jev-planner-endgame.json")
 #: The risk variant, for `jev-planner-risk` only: `jev-planner.json` plus `the_death_risk`
 #: and a `{death_risk}` sentence in each template.
 RISK_PLANNER_FILE = PLANNER_FILE.with_name("jev-planner-risk.json")
+#: Both: the risk prompt plus exactly what the endgame variant adds, for
+#: `jev-planner-risk-endgame` only.
+RISK_ENDGAME_PLANNER_FILE = PLANNER_FILE.with_name("jev-planner-risk-endgame.json")
 OCCUPANCY_FILE = (
     Path(__file__).resolve().parents[3] / "samples" / "ghost-occupancy.json"
 )

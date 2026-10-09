@@ -877,3 +877,24 @@ def test_jev_risk_sees_each_goals_risk():
     control._choose(view, cgoals)
     assert all("death_risk" not in g.facts for g in cgoals)
     assert (a.offer_escape, a.race_check, a.risk_facts) == (False, True, True)
+
+
+def test_the_risk_endgame_prompt_is_risk_plus_exactly_the_endgame_changes():
+    from agentic_pac_man.agents.jev_planner import RISK_ENDGAME_PLANNER_FILE
+    base, endgame = load_planner(PLANNER_FILE), load_planner(ENDGAME_PLANNER_FILE)
+    risk, both = load_planner(RISK_PLANNER_FILE), load_planner(RISK_ENDGAME_PLANNER_FILE)
+    changed = {k for k in endgame["instructions"]
+               if endgame["instructions"][k] != base["instructions"].get(k)}
+    assert changed == {"the_endgame", "worked_choices"}
+    assert set(both["instructions"]) == set(risk["instructions"]) | changed
+    for k, text in both["instructions"].items():
+        assert text == (endgame["instructions"][k] if k in changed else risk["instructions"][k])
+    for kind, template in both["criteria_templates"].items():
+        source = endgame if endgame["criteria_templates"][kind] != base["criteria_templates"][kind] else risk
+        expect = dict(source["criteria_templates"][kind])
+        if source is endgame:
+            expect["what"] = expect["what"].rstrip() + (
+                " Measured chance of dying within about 15 seconds if chosen now: {death_risk}.")
+        assert template == expect, kind
+    a = registry.create("jev-planner-risk-endgame", seed=1)
+    assert (a.risk_facts, a.offer_escape, a.race_check) == (True, False, True)

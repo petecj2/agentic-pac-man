@@ -101,8 +101,9 @@ def _register_builtins() -> None:
     from .jev_offense import JevOffenseAgent
     from .code_planner import CodePlannerAgent
     from .haiku_planner import HaikuPlannerAgent
-    from .jev_planner import (ENDGAME_PLANNER_FILE, LOOKAHEAD_DEPTH, RISK_PLANNER_FILE,
-                              THROTTLE_DELAY_S, JevPlannerAgent, load_planner)
+    from .jev_planner import (ENDGAME_PLANNER_FILE, LOOKAHEAD_DEPTH, RISK_ENDGAME_PLANNER_FILE,
+                              RISK_PLANNER_FILE, THROTTLE_DELAY_S, JevPlannerAgent,
+                              load_planner)
     from .llm_stateless import (
         BOARD_PROMPT,
         EXAMPLES_PROMPT,
@@ -502,6 +503,25 @@ def _register_builtins() -> None:
         lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-risk", race_check=True,
                                      log_menu=True, offer_escape=False, death_model="default",
                                      risk_facts=True, planner=load_planner(RISK_PLANNER_FILE)),
+    )
+    register(
+        AgentSpec(
+            name="jev-planner-risk-endgame",
+            tier=6,
+            summary=(
+                "jev-planner-risk with the endgame rule from jev-endgame-tactics: prefer "
+                "finish_level to sweeping small quadrants. Jev chose finish_level on 5% of "
+                "plans against the ranking's 27%; the rule once moved its endgame share "
+                "from 7% to 61%. jev-planner-risk is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.DECISION_POINT,
+            strict_moves=False,
+        ),
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-risk-endgame", race_check=True,
+                                     log_menu=True, offer_escape=False, death_model="default",
+                                     risk_facts=True,
+                                     planner=load_planner(RISK_ENDGAME_PLANNER_FILE)),
     )
     register(
         AgentSpec(
