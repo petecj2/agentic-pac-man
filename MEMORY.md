@@ -26,6 +26,16 @@ clears to 51%, and its score not at all: **5,335**, +15 [-515, +547] over its co
 still 891 [+310, +1,453] behind the ranking. Its later boards arrive with too few lives
 left to pay, so the gap is reaching the endgame with lives in hand, not the endgame.
 
+**Since then (AGENT-LADDER §9.10-9.11):** fourteen Tactical Loop changes after the race
+check moved nothing, and the planner work began from the records instead. Score is
+survival: every planner scores 700-840 points per 1,000 frames, while deaths per 1,000
+frames run 0.44-0.78. In 71% of warned deaths the planner was never consulted; consulting
+it at threat onset was worse (-1,725), because its answer was `escape`; and removing
+`escape` from the menu gave the best mean yet, **6,565** (+339 [-324, +1,033] over the
+ranking). The exploration arm's logged menus - every goal on offer, its facts, the
+choice and its probability - are the first records that let a planner be judged against
+the choices it passed over, which is the evidence base any memory design here would draw on.
+
 *History:* on directed routing before the race check, `jev-planner` averaged 5,174 and
 beat `code-planner` (4,362) by 812 [+372, +1,247]; before directed routing, the reading
 was that goal selection was "very nearly arithmetic".

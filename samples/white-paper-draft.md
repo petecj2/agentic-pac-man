@@ -600,6 +600,27 @@ changed, and most deaths came at a moment when every exit had already been judge
 so a rule that steered Pac-Man away from one way of dying handed the death to another. After one large fix, the fast loop had stopped being where the score
 was decided.
 
+**So the work moved to the planner, and to the records.** By then 2,377 games had been
+recorded, 426,000 decisions with the goal being pursued. Read as rates, they say that
+every planner scored at about the same pace - 700 to 840 points per 1,000 frames of play
+- and that what separated them was how fast they died: a game's score is mostly how
+long its three lives last. Being chased mattered ten times more than the goal: calm,
+every goal died at 0.05-0.30 per 1,000 frames; threatened, at 1.3-2.4. An exploring
+version of the hand-written planner - one plan in five chosen at random, every menu
+logged - then showed something no score could: in **71% of the deaths that came with a
+warning, the planner was never asked**. A threat appearing did not trigger a new plan;
+the calm plan carried on and the fast loop dealt with the danger alone.
+
+Asking it was worse. Triggering a plan the moment a threat appeared cost 1,725 points
+over 100 games [-2,354, -1,090], because the planner's answer was almost always to run
+for the tunnel, and a flight begun at that moment was fatal within five seconds 43% of
+the time - against 28% for simply carrying on. The fix was the opposite one: **take
+"escape" off the menu**. Over 100 games that scored 6,565, the best mean of the project,
+with its best single game (18,330) and nine bonus lives against two - +339 [-324,
++1,033], not yet distinguishable on score, but with the scoring rate 9% higher and
+survival after a threat unchanged. The goal that was meant to keep Pac-Man alive had
+mostly been costing him time.
+
 **And the model did not benefit from it.** The same rule under the typed model:
 
 | | without the race check | with it |
