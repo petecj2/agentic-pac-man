@@ -54,6 +54,14 @@ still trails the ranking by 709-921 points - all of it survival. Its logged menu
 why in choices: escape on 28% of plans, `finish_level` on 2-6% against the ranking's 27%,
 energizers twice as often, and picks about three points riskier by the death model.
 
+**The §1 test, run.** Given each goal's predicted death risk as a fact - something it
+cannot compute from the frame, learned from what happened after similar choices - Jev
+scored **5,908**, +264 [-298, +821] over the same agent without it, its best mean. It used
+the fact (picks 5.1 points above the safest option on offer, against 6.9) but only within
+goal kinds, and its death rate did not fall. Information from the records reached the
+choice; it did not reach the outcome. What remains of the gap to the ranking is not
+choice-by-risk: Jev still rarely finishes boards, and its plans arrive ~20 frames late.
+
 *History:* on directed routing before the race check, `jev-planner` averaged 5,174 and
 beat `code-planner` (4,362) by 812 [+372, +1,247]; before directed routing, the reading
 was that goal selection was "very nearly arithmetic".

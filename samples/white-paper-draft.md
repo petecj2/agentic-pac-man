@@ -639,6 +639,15 @@ the whole of it in how fast it died. Its logged menus show the choices behind th
 ran on 28% of its plans, finished boards on a few percent where the ranking did on 27%,
 and took power pellets twice as often.
 
+The last test gave the model what the records knew and it did not: for every goal on its
+menu, the measured chance of dying within about fifteen seconds if it chose that goal.
+It read the number - its choices moved closer to the safest on offer than the
+hand-written planner's - and scored 5,908, its best, +264 and not distinguishable. But it
+died no less often. Told which choices were dangerous, it picked the safer quadrant and
+the safer pellet, and still did not finish boards, and its plans still arrived a third of
+a second late. Whatever separates the model from the arithmetic now, it is not knowing
+which goal is safer.
+
 **And the model did not benefit from it.** The same rule under the typed model:
 
 | | without the race check | with it |

@@ -3192,6 +3192,7 @@ directed routing, seeds 1337-1436, human speed:
 | `code-planner-escape-threat` | 100 | 6,024 | 5,680 | 2,436 | **15,430** | 72% | 12 | 348 | 4 | 1 | $0 |
 | `code-planner-endgame-energizer` | 100 | 5,636 | 5,480 | 2,103 | 13,360 | 71% | 6 | 320 | 2 | 0 | $0 |
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
+| `jev-planner-risk` | 100 | 5,908 | 5,440 | 2,084 | 12,360 | 46% | 2 | 285 | 4 | 0 | $0.71 |
 | `jev-planner-noescape` | 100 | 5,644 | 5,575 | 2,039 | 13,290 | 50% | 3 | 290 | 3 | 1 | $0.66 |
 | `jev-planner-tactics` (rerun, menus logged) | 100 | 5,517 | 5,205 | 2,039 | 11,750 | 34% | 0 | 260 | 1 | 0 | $0.83 |
 | `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
@@ -3234,6 +3235,8 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `jev-planner-tactics`, rerun - 2026-10-07 run | +196 [-355, +745] | not distinguishable (reproduces) |
 | the model, race-check executor, rerun: `jev-planner-tactics` - `code-planner-tactics` | **-709 [-1,277, -120]** | **distinguishable** |
 | the model, no escape: `jev-planner-noescape` - `code-planner-no-escape` | **-921 [-1,616, -266]** | **distinguishable** |
+| risk facts, under Jev: `jev-planner-risk` - `jev-planner-noescape` | +264 [-298, +821] | not distinguishable |
+| `jev-planner-risk` - `code-planner-no-escape` | -657 [-1,344, -3] | distinguishable, barely |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -3966,6 +3969,38 @@ boards on 2-6% against the ranking's 27% - the endgame gap of 9.10, still there 
 takes twice the ranking's share of energizers. By the death model its picks run about
 three points riskier than the ranking's on similar menus, and sit 6.9-7.5 points above
 the safest option on offer against the ranking's 6.0. Run: `runs/2026-10-09T16-24-55-eval`.
+
+#### Step 5: Jev given the death model's risks
+
+`jev-planner-risk` is `jev-planner-noescape` with each goal's predicted `death_risk` -
+death within 1,200 frames, about 15 seconds, from `samples/death-model.json` - added to
+its facts, and `prompts/jev-planner-risk.json`: the standard prompt plus `the_death_risk`
+(what the number is, that it is learned from what happened after similar choices, and
+the measured cost of always taking the safer goal) and one sentence per template showing
+it. No rule is prescribed: the test is Jev's judgement. 100 games, $0.71:
+
+| 100 games | mean | cleared L1 | points / 1,000 f | deaths / 1,000 f | goals: clear / energizer / hunt / finish | choice above the safest option |
+|---|---|---|---|---|---|---|
+| `jev-planner-noescape` | 5,644 | 50% | 790 | 0.529 | 54 / 21 / 20 / 6% | 6.9 points |
+| **`jev-planner-risk`** | **5,908** | 46% | **837** | 0.539 | 53 / 20 / 22 / 5% | **5.1 points** |
+| `code-planner-no-escape` | 6,565 | 72% | 773 | 0.458 | 41 / 11 / 21 / 27% | 6.0 points |
+
+**+264 [-298, +821]**, not distinguishable, and the best Jev mean measured; still -657
+[-1,344, -3] against the ranking without escape. Jev used the number: its picks moved
+closer to the safest option on offer (5.1 points above it, against 6.9 without the fact
+and the ranking's 6.0) - but within kinds, not across them: the goal mix is unchanged,
+`finish_level` still 5% against the ranking's 27%, and the death rate did not fall (0.539
+against 0.529). The scoring rate rose to 837 points per 1,000 frames, the highest of any
+arm, which carries the gain if it is one.
+
+**What is left of the Jev gap.** By the death model, Jev's picks are now no riskier than
+the ranking's relative to what was on offer, yet it still dies faster - 0.53-0.54 per
+1,000 frames against 0.43-0.46 - so the remaining gap is not in which goal it picks by
+risk. Two candidates the records name: it rarely chooses `finish_level` (5% against
+27%), and its plans arrive late - a median 20 frames after the request, with ~5%
+discarded as stale, where the ranking's arrive in 0 and none are discarded. Slowing Jev
+to Haiku's latency once cost 1,108 points (9.8), so lag is a live suspect.
+Run: `runs/2026-10-09T18-35-55-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
