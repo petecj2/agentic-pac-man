@@ -47,6 +47,16 @@ MID_FRUIT_FILES = {level: SAMPLES / f"pattern-level{level}.json" for level in (2
 #: before Blinky catches him on the final stretch. Handing over at 366 or 372 the
 #: fallback finished the level, in lockstep, both times.
 LEVEL4_CUT = 372
+#: Levels 5 on: the apple pattern, designed to take a player through level 16 (its
+#: video, https://www.youtube.com/watch?v=EZwYP3uKmSw, clears levels 5 and 6 with it).
+#: The level-6 run is the route; the level-5 run differs at four places and, replayed,
+#: dies at its tile 320 on every level. Both runs end differently from each other, and
+#: replayed whole the route dies at tile 422 on levels 7, 8 and 11; handing over at 410
+#: took a lockstep game from level 11 to 13.
+APPLE_FILE = SAMPLES / "pattern-apple.json"
+APPLE_CUT = 410
+#: The last level the apple route is used on. Levels 21 on play as level 21 does.
+LAST_LEVEL = 255
 MOVES = (Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT)
 #: How many route tiles ahead a frame may find Pac-Man and still be on the route: one
 #: tile a frame is beyond his speed, but the tunnel's off-screen tiles read oddly.
@@ -70,6 +80,12 @@ def mid_fruit_routes() -> dict[int, list[maze.Tile]]:
     routes = {1: load_route(), **{lvl: load_route(p) for lvl, p in MID_FRUIT_FILES.items()}}
     routes[4] = routes[3][:LEVEL4_CUT]
     return routes
+
+
+def apple_routes() -> dict[int, list[maze.Tile]]:
+    """The mid-fruit agent's routes, and the apple route on every level from 5."""
+    apple = load_route(APPLE_FILE)[:APPLE_CUT]
+    return {**mid_fruit_routes(), **{lvl: apple for lvl in range(5, LAST_LEVEL + 1)}}
 
 
 class Route:

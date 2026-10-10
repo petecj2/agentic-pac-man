@@ -895,7 +895,7 @@ def _register_builtins() -> None:
                              log_menu=True, offer_escape=False),
             name="code-planner-preturn"),
     )
-    from .pattern import PatternAgent, mid_fruit_routes
+    from .pattern import PatternAgent, apple_routes, mid_fruit_routes
 
     def _pattern(name: str, mechanism: str, summary: str, routes=None) -> None:
         register(
@@ -923,6 +923,14 @@ def _register_builtins() -> None:
     _pattern("code-pattern-mid-fruit-lockstep", "block", (
         "code-pattern-mid-fruit with emulation paused for every reply: the functional "
         "check that each level's route replays."), routes=mid_fruit_routes)
+    _pattern("code-pattern-apple", "realtime", (
+        "code-pattern-mid-fruit plus the apple pattern on every level from 5: a human's "
+        "recorded route from video, followed from each level's start to tile 410 of 444, "
+        "then code-planner-no-escape. code-pattern-mid-fruit is the control."),
+        routes=apple_routes)
+    _pattern("code-pattern-apple-lockstep", "block", (
+        "code-pattern-apple with emulation paused for every reply: the functional check."),
+        routes=apple_routes)
     register(
         AgentSpec(
             name="code-planner-learned",

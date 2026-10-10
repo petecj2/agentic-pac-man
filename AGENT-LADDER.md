@@ -4246,6 +4246,38 @@ the fallback at tile 366 or at 372 finished the level both times, so level 4 pla
 levels 1-4 with no death, and the first life lasted into level 5; 27,070, level 7. Run:
 `runs/2026-10-10T18-22-42-eval`.
 
+#### `code-pattern-apple`: the apple pattern from level 5 on
+
+The apple pattern is meant to take a player from level 5 to the end of level 16 (and
+through 18); from level 5 the ghosts' speeds no longer change, only the frightened time
+(2, 5, 2, 2, 1, 5, 2, 1, 1, 3, 1, 1 seconds on levels 5-16). Its video
+(https://www.youtube.com/watch?v=EZwYP3uKmSw, started at stage 5) clears levels 5 and 6
+with it; a third run, level 7, stops at a pause menu. The two clears agree on 89% of their
+tiles, differing at four places. Both runs' trackers missed the same one-tile reversal
+into (5,6) - Pac-Man sits on (4,6) for two tiles' time and turns back - which `--detour`
+restores; run 1's first tile was an energizer's blink (`--start 1`).
+
+The agent is `code-pattern-mid-fruit` plus an apple route on every level from 5, chosen
+from one deterministic lockstep game per version:
+
+| levels 5+ | final | level | route ran out on |
+|---|---|---|---|
+| run 1 (level 5), whole | 31,150 | 8 | none: dies at tile 320 on every level |
+| run 2 (level 6), whole | 53,840 | 11 | 5, 6, 10; dies at 422 on 7, 8, 11 |
+| run 2 with run 1's ending | 53,440 | 11 | 5, 6, 10; dies at 419 on 7, 8, 11 |
+| **run 2 to tile 410, then the fallback** | **75,080** | **13** | **5-8, 10, 11**; dies at 343 on 9, 12, 13 |
+| the same with run 1's turn round the top | 37,880 | 9 | 5, 6 |
+| the same, handing over at 330 on 1-second levels | 75,080 | 13 | all; the fallback then dies at (6,6) |
+
+Run 2 to tile 410 is the route (`samples/pattern-apple.json`, cut by `APPLE_CUT`). Its
+failures are on levels 9, 12 and 13 - the three 1-second levels reached - each at tile
+343, Pinky at (12,6), where the two runs part at the top of the board; handing over
+before it did not save the life, so the simpler rule stands. **Three lockstep games**
+(one deterministic game; a functional check): 75,080 on level 13, the cherry and
+mid-fruit routes unchanged on levels 1-4 and the apple route to its hand-over on
+levels 5-8, 10 and 11. Run: `runs/2026-10-10T19-46-23-eval`. `code-pattern-mid-fruit`'s
+lockstep game ended at 27,070 on level 7.
+
 #### The maze was wrong under the ghost house, and fixing it changed nothing measurable
 
 Extracting the video's path (step A) turned up a maze bug. The frozen grid in `maze.py`

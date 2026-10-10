@@ -143,3 +143,17 @@ def test_each_level_with_a_route_is_followed_from_its_start():
     view = make_view(tile=two[5]); view.level, view.lives = 5, 2
     a.decide(view)                           # no route for level 5
     assert not a.following and a.levels[-1]["stop"] == "level 5"
+
+
+def test_the_apple_route_covers_every_dot_and_plays_from_level_five():
+    from agentic_pac_man.agents.pattern import APPLE_CUT, APPLE_FILE, apple_routes
+    full = load_route(APPLE_FILE)
+    Route(full)
+    assert set(maze.INITIAL_DOTS) | set(maze.ENERGIZER_TILES) <= set(full)
+    routes = apple_routes()
+    assert routes[5] == full[:APPLE_CUT] and routes[16] == routes[5] and routes[255] == routes[5]
+    assert routes[4] == apple_routes()[4]
+    a = registry.create("code-pattern-apple", seed=1)
+    view = make_view(tile=routes[5][0]); view.level = 9
+    a.decide(view)
+    assert a.following and a.route is a.routes[9]
