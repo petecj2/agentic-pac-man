@@ -106,3 +106,36 @@ def test_the_registered_arm_wraps_no_escape():
     assert isinstance(a, PreturnAgent) and a.name == "code-planner-preturn"
     assert (a.race_check, a.offer_escape, a.log_menu) == (True, False, True)
     assert registry.get("code-planner-preturn").trigger.value == "every_frame"
+
+
+class Recording(Scripted):
+    """Scripted, keeping the views it was shown."""
+
+    def __init__(self, move):
+        super().__init__(move)
+        self.views = []
+
+    def decide(self, view):
+        self.views.append(view)
+        return super().decide(view)
+
+
+def test_the_held_exit_does_not_read_as_a_blocked_heading():
+    """The view's heading is the held input. Once the exit is held, the corridor frames
+    report it - a wall - as the heading; the inner agent must not be asked there, and at
+    the corner it must see the direction Pac-Man is actually travelling."""
+    tile, move, path, (corner, exit_) = corridor_to_corner()
+    inner = Recording(move)
+    a = PreturnAgent(inner, name="t")
+    a.decide(make_view(tile=tile, heading=move, frame=1000))
+    assert a.decide(make_view(tile=path[0], heading=move, frame=1002)) == Instruction.of(exit_)
+    # The game now reports the held exit as the heading, in every corridor tile.
+    for i, t in enumerate(path[1:] or path[:1]):
+        assert a.decide(make_view(tile=t, heading=exit_, frame=1004 + i)) == Instruction.HOLD
+    assert inner.calls == 1, "asked mid-corridor: the held exit read as a blocked heading"
+    inner.move = exit_
+    a.decide(make_view(tile=corner, heading=exit_, frame=1020))
+    assert inner.calls == 2
+    seen = inner.views[-1]
+    assert seen.heading is move
+    assert move.opposite not in seen.legal_moves

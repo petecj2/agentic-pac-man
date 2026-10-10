@@ -12,9 +12,19 @@ arrival on a decision tile, or a blocked heading - so the inner agent's tracking
 choices are untouched; and once Pac-Man has left the tile it decided on, it holds the next
 corner's exit. In the straight corridor before the corner that direction is a wall, so
 Pac-Man keeps going; at the corner he turns at the first frame he can.
+
+`GameView.heading` is the *held input*, not the direction of travel. Once the exit is
+held early, the view reports it as the heading - a wall in the corridor - so the
+blocked-heading trigger would fire on every corridor frame, and at the corner the inner
+agent would exclude the wrong reversal from its legal moves. The first version did both
+and tripled the death rate. While an early hold is in force this wrapper therefore uses
+the direction Pac-Man is actually travelling, for its own trigger and in the view it
+hands the inner agent.
 """
 
 from __future__ import annotations
+
+import dataclasses
 
 from ..game import maze
 from ..game.state import GameView
@@ -60,6 +70,10 @@ class PreturnAgent:
         self._decided_at: maze.Tile | None = None
         self._pending: tuple[maze.Tile, Direction] | None = None
         self._last_preturn: tuple[maze.Tile, Direction] | None = None
+        #: Pac-Man's direction of travel while an early hold is in force, when the
+        #: view's heading (the held input) is the corner's exit instead.
+        self._travelling: Direction | None = None
+        self._move: Direction | None = None
         #: Corner exits held early, and inner decisions made.
         self.preturns = 0
         self.inner_decisions = 0
@@ -78,7 +92,10 @@ class PreturnAgent:
             # The decision-point runner never asks off the field; priming is a
             # separate hook the play loop calls.
             self._pending = None
+            self._travelling = None
             return Instruction.HOLD
+        if self._travelling is not None:
+            view = dataclasses.replace(view, heading=self._travelling)
         arrived = view.tile != previous
         blocked = (view.heading is not Direction.NONE
                    and view.heading not in view.open_directions)
@@ -86,13 +103,16 @@ class PreturnAgent:
             reply = self.inner.decide(view)
             self.inner_decisions += 1
             self._decided_at = view.tile
+            self._travelling = None
             move = reply.direction if isinstance(reply, Instruction) else None
+            self._move = move if move is not None else self._move
             self._pending = (next_corner_exit(view.tile, move)
                              if move is not None and view.tile is not None else None)
             return reply
         if (self._pending is not None and view.tile is not None
                 and view.tile != self._decided_at):
             self._last_preturn, self._pending = self._pending, None
+            self._travelling = self._move
             self.preturns += 1
             return Instruction.of(self._last_preturn[1])
         return Instruction.HOLD
