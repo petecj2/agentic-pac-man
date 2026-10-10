@@ -584,11 +584,42 @@ model** [+418, +1,474]. Deaths at the trap went from 88 first lives to one. It i
 largest single improvement in the project, and it came from the fast loop - the part
 that was never asked to think.
 
-The obvious next tactic did not follow. Using the warp tunnel as an escape - the one
-place ghosts move at little more than half speed - was tried three ways, and none beat
-the race check: over 100 games the plain version scored −191 [−854, +467], and the
-gentler versions either cut the wrong pulls or almost never reached the tunnel. A chase
-in which the tunnel is within reach rarely stays that way long enough to use it.
+**And the model did not benefit from it.** The same rule under the typed model:
+
+| | without the race check | with it |
+|---|---|---|
+| hand-written planner | 4,299 | **6,226** |
+| typed model planner | 5,280 | 5,517 |
+
++236 [−268, +751] for the model, against +1,928 for the hand-written planner, which now
+leads it by **709 [+120, +1,277]**. (A first run of the same arm, a few days earlier,
+scored 5,321; the two agree within +196 [−355, +745], and the analysis in this paragraph
+was done on that first run.) The rule helped the model's first life by a thousand
+points, and its later lives lost almost exactly that. The gap was all dots - points from
+energizers, ghosts and fruit were equal - and it was lost in the
+endgame: the hand-written planner spends 19% of its decisions mopping up the last
+scattered dots, the model 2.4%. A longer first life eats the easy dots; the later lives
+inherit a remnant the model never chooses to clear. **Its ceiling was finishing boards,
+not surviving them.** This is the third time an executor change has flipped the answer to
+"does the model beat the arithmetic", and the third time the flip came from the harness
+rather than the chooser.
+
+**Teaching the model the endgame rule fixed the behaviour and not the score.** One
+paragraph added to the model's prompt - once the board is nearly clear, finish it rather
+than sweep small regions - took its mopping-up share from 2.4% of decisions to 17.4%,
+against the hand-written planner's 19%, and its level-1 clears from 37% to 51%. Over 100
+games it scored **5,335**, level with the same model without the paragraph (−182 [−723,
++366]), and still 891 [+310, +1,453] behind the hand-written planner. The extra cleared boards
+arrive with too few lives left to score on the next one, and the points the model gained
+in dots it lost in energizers and ghosts. The endgame was where the gap showed, not where
+it came from: what the hand-written planner has is lives in hand when the endgame starts.
+
+Back in the fast loop, the obvious next tactic did not follow. Using the warp tunnel as
+an escape - the one place ghosts move at little more than half speed - was tried three
+ways, and none beat the race check: over 100 games the plain version scored −191 [−854,
++467], and the gentler versions either cut the wrong pulls or almost never reached the
+tunnel. A chase in which the tunnel is within reach rarely stays that way long enough to
+use it.
 
 Nor did anything else. Six more targeted tactics followed - a corrected speed for the
 fastest ghost, spending the last power pellets deliberately, timing risky regions to the
@@ -658,34 +689,6 @@ that crosses zero: for the first time since the fast loop learned to check corri
 not distinguishably behind. The rule that had moved nothing when the model was fleeing
 and taking risky pellets paid once those were gone. What still separates them, by the
 records, is how quickly each one's plans arrive.
-
-**And the model did not benefit from it.** The same rule under the typed model:
-
-| | without the race check | with it |
-|---|---|---|
-| hand-written planner | 4,299 | **6,226** |
-| typed model planner | 5,280 | 5,321 |
-
-+40 [−436, +539] for the model, against +1,928 for the hand-written planner, which now
-leads it by **905 [+327, +1,474]**. The rule helped the model's first life by a thousand
-points, and its later lives lost almost exactly that. Every one of the 905 points is
-dots - points from energizers, ghosts and fruit are equal - and they are lost in the
-endgame: the hand-written planner spends 19% of its decisions mopping up the last
-scattered dots, the model 2.4%. A longer first life eats the easy dots; the later lives
-inherit a remnant the model never chooses to clear. **Its ceiling was finishing boards,
-not surviving them.** This is the third time an executor change has flipped the answer to
-"does the model beat the arithmetic", and the third time the flip came from the harness
-rather than the chooser.
-
-**Teaching the model the endgame rule fixed the behaviour and not the score.** One
-paragraph added to the model's prompt - once the board is nearly clear, finish it rather
-than sweep small regions - took its mopping-up share from 2.4% of decisions to 17.4%,
-against the hand-written planner's 19%, and its level-1 clears from 37% to 51%. Over 100
-games it scored **5,335**, +15 [−515, +547] over the same model without the paragraph,
-and still 891 [+310, +1,453] behind the hand-written planner. The extra cleared boards
-arrive with too few lives left to score on the next one, and the points the model gained
-in dots it lost in energizers and ghosts. The endgame was where the gap showed, not where
-it came from: what the hand-written planner has is lives in hand when the endgame starts.
 
 ## What Ten Games Can and Cannot Tell You
 
@@ -759,65 +762,71 @@ was the very thing the experiment removed.
 
 ## Where It Stands
 
-A two-loop agent - a slow planner choosing tactical goals, fast code executing them -
-is the first thing in this project to play Pac-Man well. With a typed-decision model
-choosing the goals it averages 5,174, clears level 1 in a third of its games, and beats
-the best hand-written heuristic by 1,418 points over 100 games. Every single-shot LLM
-configuration scored less than half as much. **And the best agent of all has no model in
-it:** a hand-written planner over an executor that checks corridor races averages 6,226
-and clears level 1 three times in four - 905 points clear of the typed model over the
-same executor.
+Every row is 100 games on the same seeds, at human speed, after the routing fix:
 
-**What the model adds depends on the executor beneath it.** Over the original executor the
-typed model beat the hand-written ranking by about 900 points; over the improved one it
-trails by about 900. The ranking's one endgame rule looked like the difference, since the
-model rarely made that choice; told to make it, the model clears boards half the time and
-still trails by the same 900. A text model costs about a thousand more
-again, and slowing the typed model to the text model's speed costs the same thousand, so
-that gap is latency, not judgement. For most of this project the reading was the
-opposite - that the judgement collapsed into arithmetic and the planner needed no model
-at all - and that reading was produced by two harness problems, one in what the arms
-were shown and one in how the shared executor measured distance. The architecture was
-the finding throughout. What the model adds on top of it is real but modest, and was
-twice hidden by the harness.
+| agent | what chooses the goals | executor | mean | cleared level 1 | dots / game | deaths per 1,000 frames |
+|---|---|---|---|---|---|---|
+| **hand-written ranking, no escape** | arithmetic | race check | **6,565** | 72% | 356 | 0.458 |
+| hand-written ranking + learned death model | arithmetic + a model fitted on its records | race check | 6,302 | **77%** | **371** | 0.435 |
+| hand-written ranking | arithmetic | race check | 6,226 | 75% | 355 | **0.433** |
+| **typed model, no escape, measured risks, endgame rule** | language model | race check | **6,034** | 57% | 304 | 0.517 |
+| typed model | language model | race check | 5,517 | 34% | 260 | 0.527 |
+| typed model | language model | original | 5,280 | 36% | 258 | 0.553 |
+| hand-written ranking | arithmetic | original | 4,299 | 31% | 242 | 0.528 |
+| text model (Haiku) | language model | original | 4,172 | 22% | 227 | 0.776 |
+| `ghost-aware` heuristic | none | - | 3,757 | 8% | 194 | - |
+| `dot-seeker` heuristic | none | - | 3,102 | 33% | 240 | - |
+
+A two-loop agent - a slow planner choosing tactical goals, fast code executing them - is
+what plays Pac-Man well here, and every single-shot language-model configuration scored
+less than half as much. **The best agent has no model in it:** the hand-written ranking,
+over an executor that checks corridor races, with "escape" taken off its menu, averages
+6,565. **The typed model is now level with it** - 6,034, 531 points behind with an
+interval that crosses zero (−1,269 to +161), and 192 behind the ranking that still has
+escape (−810 to +452).
+
+**One large gain, and then a ridge.** The corridor race check was worth +1,928 to the
+hand-written planner, the only change in the project measured clearly at that size.
+Fourteen further tactics in the fast loop and half a dozen changes to the planner after it
+were each worth at most a few hundred points, positive or negative, and none was
+distinguishable on its own. The rates say why. Every planner scores at about the same
+pace, 700-840 points per 1,000 frames of play, so a game's score is mostly how long its
+three lives last; and the hand-written planner sits on a flat ridge between scoring and
+surviving - removing escape moved it towards scoring, a learned model of risk moved it
+towards surviving, and neither moved it off.
+
+**What the model adds depends on everything around it.** Over the original executor the
+typed model beat the ranking by 982 points; over the race check it trailed by 709; with
+three changes to what it was offered and told - no escape, the measured risk of each
+choice, the endgame rule - it closed to within noise. None of those changed the model.
+Each flip in "model against arithmetic" came from the harness: what the agents were shown,
+how distance was measured, which goals were on the menu, what the prompt said. The model's
+judgement was never the thing that moved most.
+
+What still separates the two is not which goal is chosen - by the records' own death
+model the typed model's picks are now as safe, relative to what was on offer, as the
+ranking's - but how fast a plan arrives. The ranking answers in microseconds; the model's
+plans arrive a median of 20 frames after they are asked for, and about one in twenty is
+discarded as stale. Slowing the model to the text model's speed once cost about 1,100
+points, so latency has a measured price here, and it is the last gap the records point to.
 
 That is not a result for or against language models. It is a result about **where the
 uncertainty actually lives.** Everything the model was asked to judge here was a function
-of facts the harness could measure exactly, and once those facts were extracted properly
-- and routed properly - the margin a model could add was a few hundred points over a
-careful ranking. The open question is what happens when the facts cannot be extracted,
+of facts the harness could measure exactly, and once those facts were extracted, routed
+and offered properly, the margin between a model and a careful ranking was a few hundred
+points either way. The open question is what happens when the facts cannot be extracted,
 which is the ordinary case outside an emulator with a documented memory map.
 
-What it cannot do is **learn.** Every game begins from the same frozen priors: a ghost
-occupancy table measured under a different policy, with selection bias that cannot be
-removed from that dataset, and a tally of where previous deaths happened. The agent
-plays well and then forgets everything.
-
-Which is the natural next question, and the one that gives the whole "context" pillar
-somewhere to go: an agent with short-term memory within a game and long-term memory
-across games would build its occupancy prior **under its own policy** - the one thing
-that would make the conditional numbers honest, rather than a measurement of how a
-different agent behaved.
-
-The first version of that is built and not yet measured, and it is deliberately small.
-It does not learn which quadrant to choose; the model still chooses. It learns **what
-each quadrant costs** - how often a ghost is there, and how often one is there *when the
-planner commits to it* - from the planner's own games, and swaps those 24 numbers in for
-the ones measured under the danger-avoiding driver. Same chooser, different facts. Memory
-in this system never enters the game: games are stored in MongoDB afterwards, the
-numbers are aggregated between runs, and each game loads a fixed snapshot, so the 16 ms
-loop never waits on a query. Learning situations, dangerous corridors, game-to-game
-adjustment within a run, and the levels beyond the cherry are all later steps. The first
-one is the narrowest claim that could be wrong: that a planner told the true cost of its
-own commitments plays differently from one told someone else's.
-
-It was wrong, usefully. Given ghost-occupancy figures measured under their own play,
-both the model planner and the hand-written one lost about 450 points over 100 matched
-games (−457 [−881, −41] and −445 [−897, +22]). The model ignored the new numbers; the
-ranking followed them, moved its traffic into a quadrant the numbers called safer, and
-doubled its deaths there. **A ghost being somewhere in a quadrant is not the same as that
-quadrant being dangerous** - the quadrant the memory rated 27-44% occupied killed Pac-Man
-thirty times less often than the ones rated about twice that - and ghosts follow Pac-Man,
-so any figure measured on yesterday's traffic stops being true the moment the agent acts
-on it. The next version remembers how commitments turned out rather than where the ghosts
-were.
+**And it learned, a little, from its own records.** The first attempt at memory failed
+usefully: ghost-occupancy figures measured under the agents' own play cost both planners
+about 450 points (−457 [−881, −41] and −445 [−897, +22]), because a ghost being somewhere
+in a quadrant is not the same as that quadrant being dangerous, and ghosts follow Pac-Man,
+so a figure measured on yesterday's traffic stops being true when the agent acts on it.
+The second remembered how commitments turned out instead. An exploring planner chose one
+plan in five at random and logged every menu, and a model fitted on 13,615 of those plans
+learned the chance that a choice ends in death - calibrated on games it never saw, once
+its horizon was long enough not to mistake a power pellet for safety. Given to the ranking
+as a rule it moved the trade-off and not the score; given to the typed model as a fact, it
+was read, used, and worth +264, not yet distinguishable. Memory of consequences reached
+the choices. Whether it can reach the outcome, in a game where the safer choice is so often
+the slower one, is still open.
