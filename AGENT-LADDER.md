@@ -3192,6 +3192,7 @@ directed routing, seeds 1337-1436, human speed:
 | `code-planner-escape-threat` | 100 | 6,024 | 5,680 | 2,436 | **15,430** | 72% | 12 | 348 | 4 | 1 | $0 |
 | `code-planner-endgame-energizer` | 100 | 5,636 | 5,480 | 2,103 | 13,360 | 71% | 6 | 320 | 2 | 0 | $0 |
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
+| `jev-planner-risk-endgame` | 100 | 6,034 | 5,780 | 2,477 | 15,080 | 57% | 7 | 304 | 6 | 0 | $0.76 |
 | `jev-planner-risk` | 100 | 5,908 | 5,440 | 2,084 | 12,360 | 46% | 2 | 285 | 4 | 0 | $0.71 |
 | `jev-planner-noescape` | 100 | 5,644 | 5,575 | 2,039 | 13,290 | 50% | 3 | 290 | 3 | 1 | $0.66 |
 | `jev-planner-tactics` (rerun, menus logged) | 100 | 5,517 | 5,205 | 2,039 | 11,750 | 34% | 0 | 260 | 1 | 0 | $0.83 |
@@ -3237,6 +3238,10 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | the model, no escape: `jev-planner-noescape` - `code-planner-no-escape` | **-921 [-1,616, -266]** | **distinguishable** |
 | risk facts, under Jev: `jev-planner-risk` - `jev-planner-noescape` | +264 [-298, +821] | not distinguishable |
 | `jev-planner-risk` - `code-planner-no-escape` | -657 [-1,344, -3] | distinguishable, barely |
+| endgame rule on top: `jev-planner-risk-endgame` - `jev-planner-risk` | +126 [-504, +755] | not distinguishable |
+| all three Jev changes: `jev-planner-risk-endgame` - `jev-planner-tactics` (rerun) | +517 [-96, +1,150] | not distinguishable |
+| **the model, all three changes: `jev-planner-risk-endgame` - `code-planner-no-escape`** | **-531 [-1,269, +161]** | **not distinguishable** |
+| `jev-planner-risk-endgame` - `code-planner-tactics` | -192 [-810, +452] | not distinguishable |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -4001,6 +4006,34 @@ risk. Two candidates the records name: it rarely chooses `finish_level` (5% agai
 discarded as stale, where the ranking's arrive in 0 and none are discarded. Slowing Jev
 to Haiku's latency once cost 1,108 points (9.8), so lag is a live suspect.
 Run: `runs/2026-10-09T18-35-55-eval`.
+
+#### The endgame rule on top: Jev level with the ranking
+
+`jev-planner-risk-endgame` is `jev-planner-risk` with `prompts/jev-planner-risk-endgame.json`:
+the risk prompt plus exactly what `jev-planner-endgame.json` adds to the standard one (the
+endgame paragraph, the uneven-endgame worked choice, the sharper `finish_level` template),
+derived programmatically and pinned by a test. 100 games, $0.76:
+
+| 100 games | mean | cleared L1 | reached L3 | dots / game | points / 1,000 f | deaths / 1,000 f | `finish_level` share |
+|---|---|---|---|---|---|---|---|
+| `jev-planner-tactics` (rerun) | 5,517 | 34% | 0 | 260 | 782 | 0.527 | 2% |
+| `jev-planner-noescape` | 5,644 | 50% | 3 | 290 | 790 | 0.529 | 6% |
+| `jev-planner-risk` | 5,908 | 46% | 2 | 285 | 837 | 0.539 | 5% |
+| **`jev-planner-risk-endgame`** | **6,034** | **57%** | **7** | **304** | 823 | **0.517** | **23%** |
+| `code-planner-no-escape` | 6,565 | 72% | 11 | 356 | 773 | 0.458 | 27% |
+
++126 [-504, +755] over `jev-planner-risk`; across the three changes - escape off, the
+risk fact, the endgame rule - **+517 [-96, +1,150]** over a same-day `jev-planner-tactics`.
+Each step was positive and none was distinguishable alone. Against the ranking it is now
+**-531 [-1,269, +161] without escape and -192 [-810, +452] with it**: for the first time
+since the race check went in, the model is not distinguishably behind the arithmetic.
+
+The endgame rule did here what it could not alone (9.10): `finish_level` rose from 5% of
+plans to 23%, near the ranking's 27%, level-1 clears from 46% to 57%, and seven games
+reached level 3. Without it, the extra endgames had been spent on escapes and risky
+picks; with those gone, finishing boards paid. The death rate fell to 0.517 - the first
+Jev change to lower it - but it is still above the ranking's 0.458, and the plans still
+arrive a median 20 frames late. Run: `runs/2026-10-09T19-51-03-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 

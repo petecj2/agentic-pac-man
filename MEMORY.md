@@ -62,6 +62,12 @@ goal kinds, and its death rate did not fall. Information from the records reache
 choice; it did not reach the outcome. What remains of the gap to the ranking is not
 choice-by-risk: Jev still rarely finishes boards, and its plans arrive ~20 frames late.
 
+Adding the endgame rule on top (`jev-planner-risk-endgame`) closed the first of those:
+`finish_level` 5% -> 23% of plans (the ranking's 27%), level-1 clears 57%, **6,034**. Escape
+off, the risk fact and the endgame rule together come to +517 [-96, +1,150] over a same-day
+`jev-planner-tactics`, and the model now trails the ranking by -531 [-1,269, +161] -
+not distinguishable, for the first time since the race check. Plan lag is what is left.
+
 *History:* on directed routing before the race check, `jev-planner` averaged 5,174 and
 beat `code-planner` (4,362) by 812 [+372, +1,247]; before directed routing, the reading
 was that goal selection was "very nearly arithmetic".

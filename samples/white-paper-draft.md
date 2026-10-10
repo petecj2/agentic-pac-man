@@ -648,6 +648,17 @@ the safer pellet, and still did not finish boards, and its plans still arrived a
 a second late. Whatever separates the model from the arithmetic now, it is not knowing
 which goal is safer.
 
+One last change closed most of what was left. Given back the endgame rule it had been
+taught once before - finish the board rather than sweep small corners of it - the model
+now chose to finish on 23% of its plans, against the hand-written planner's 27%, cleared
+level 1 in 57% of games, and scored 6,034. Three changes, each too small to measure on
+its own - no running away, the measured risk of each choice, finishing boards - added up
+to about 500 points, and left the model 531 points behind the arithmetic with an interval
+that crosses zero: for the first time since the fast loop learned to check corridor races,
+not distinguishably behind. The rule that had moved nothing when the model was fleeing
+and taking risky pellets paid once those were gone. What still separates them, by the
+records, is how quickly each one's plans arrive.
+
 **And the model did not benefit from it.** The same rule under the typed model:
 
 | | without the race check | with it |
