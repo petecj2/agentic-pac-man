@@ -3213,6 +3213,9 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 † The run of 2026-10-09 (`runs/2026-10-09T16-24-55-eval`), with menus logged and play
 unchanged, recorded beside `jev-planner-no-escape`; it replaces the run of 2026-10-07
 (5,321, `runs/2026-10-07T19-51-32-eval`), which it reproduced within +196 [-355, +745].
+Every row was measured on a maze with the corridor under the ghost house walled off
+(9.12). Reruns of `code-planner-no-escape` and `code-planner-tactics` on the fixed maze
+came out at 6,542 and 6,108, within -23 and -119 of these rows, so the rows stand.
 The 9.10 analysis of Jev's first and later lives below was done on that earlier run.
 `jev-planner-no-escape` was recorded under its first name, `jev-planner-noescape`; the
 run's records keep it.
@@ -4168,6 +4171,37 @@ because latency wobbles by a frame or two, which is exactly what breaks a patter
 held inputs should neutralise it, and step C tests it. The 30 fps capture fixes a turn's
 frame only to about two game frames. A version or DIP mismatch shows at the first
 checkpoint. The pattern covers level 1; the video stops there.
+
+#### The maze was wrong under the ghost house, and fixing it changed nothing measurable
+
+Extracting the video's path (step A) turned up a maze bug. The frozen grid in `maze.py`
+had been captured from a playfield dump taken while "READY!" was on screen, and the
+banner's letters sit on row 18, columns 11-16 - the corridor directly under the ghost
+house. Those six tiles were therefore wall to every agent that reads the maze: 294
+walkable tiles instead of 300, two dead-end alcoves that do not exist, and 66 decision
+points instead of 64. Pac-Man in the video uses that corridor; none of our agents ever
+did. The fix opens the six tiles, and the play loop's maze check now waits until
+`verify_after` (450) frames into play, past the banner, before comparing the live
+playfield with the grid; tests pin both (a dump with the banner must fail the check).
+
+Both leading code agents were rerun on the fixed maze, 100 games each, the same seeds
+(rates are from each game's recorded frames, computed the same way for both runs):
+
+| agent | maze | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | deaths / 1,000 frames | points / 1,000 frames |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `code-planner-no-escape` | old | 6,565 | 6,145 | 2,767 | 18,330 | 72% | 11 | 356 | 9 | 0.434 | 922 |
+| `code-planner-no-escape` | fixed | 6,542 | 6,305 | 2,785 | 15,680 | 73% | 11 | 365 | 9 | 0.434 | 919 |
+| `code-planner-tactics` | old | 6,226 | 6,170 | 2,205 | 12,920 | 75% | 12 | 355 | 2 | 0.412 | 850 |
+| `code-planner-tactics` | fixed | 6,108 | 6,020 | 2,514 | 15,830 | 70% | 9 | 340 | 5 | 0.436 | 873 |
+
+Fixed minus old: no-escape -23 [-788, +744], tactics -119 [-754, +541]. On the fixed
+maze no-escape leads tactics by +435 [-280, +1,170] (it led by +339 on the old one).
+The agents do use the corridor now - 90 entries in 55 of no-escape's games and 108 in 60
+of tactics', against 2 and 0 before - but it did not move score, survival or scoring
+rate. So the old canonical rows stand as measured on a maze six tiles short, and the
+fix does not reorder them; rows for agents not rerun are left as they were. Runs:
+`runs/2026-10-10T12-06-38-eval` (fixed), against `runs/2026-10-09T01-16-24-eval` and
+`runs/2026-10-07T15-13-46-eval`.
 
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
