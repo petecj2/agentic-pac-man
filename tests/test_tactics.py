@@ -833,8 +833,8 @@ def test_no_escape_on_the_menu_when_asked():
     assert (without.race_check, without.threat_replan) == (True, False)
 
 
-def test_jev_noescape_is_jev_tactics_without_escape():
-    a, b = (registry.create(n, seed=1) for n in ("jev-planner-noescape", "jev-planner-tactics"))
+def test_jev_no_escape_is_jev_tactics_without_escape():
+    a, b = (registry.create(n, seed=1) for n in ("jev-planner-no-escape", "jev-planner-tactics"))
     assert type(a) is type(b) is JevPlannerAgent
     assert (a.race_check, a.offer_escape, a.log_menu) == (True, False, True)
     assert (b.race_check, b.offer_escape, b.log_menu) == (True, True, True)
@@ -871,7 +871,7 @@ def test_jev_risk_sees_each_goals_risk():
     question = a._question(goals)
     assert all("Measured chance of dying" in c["what"] and c["what"].count("%") >= 1
                for c in question["criteria"].values())
-    control = registry.create("jev-planner-noescape", seed=1)
+    control = registry.create("jev-planner-no-escape", seed=1)
     control.client = StubClient()
     cgoals = control.candidates(view)
     control._choose(view, cgoals)

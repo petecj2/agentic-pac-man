@@ -48,7 +48,7 @@ no-escape). Knowing which goal is safer is not what the planner lacks. For a mem
 design the bar is unchanged and now sharper: it must supply something that moves score
 off that trade-off, not just along it.
 
-Under Jev the same change, escape off (`jev-planner-noescape`), gave **5,644**, +127
+Under Jev the same change, escape off (`jev-planner-no-escape`), gave **5,644**, +127
 [-426, +685] over a rerun of `jev-planner-tactics` (5,517, reproducing 5,321), and Jev
 still trails the ranking by 709-921 points - all of it survival. Its logged menus show
 why in choices: escape on 28% of plans, `finish_level` on 2-6% against the ranking's 27%,

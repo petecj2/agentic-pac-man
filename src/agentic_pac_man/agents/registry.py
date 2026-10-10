@@ -469,7 +469,7 @@ def _register_builtins() -> None:
     )
     register(
         AgentSpec(
-            name="jev-planner-noescape",
+            name="jev-planner-no-escape",
             tier=6,
             summary=(
                 "jev-planner-tactics with escape off the menu - the change that took "
@@ -482,7 +482,7 @@ def _register_builtins() -> None:
             trigger=Trigger.DECISION_POINT,
             strict_moves=False,
         ),
-        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-noescape", race_check=True,
+        lambda seed: JevPlannerAgent(seed=seed, name="jev-planner-no-escape", race_check=True,
                                      log_menu=True, offer_escape=False),
     )
     register(
@@ -490,11 +490,11 @@ def _register_builtins() -> None:
             name="jev-planner-risk",
             tier=6,
             summary=(
-                "jev-planner-noescape given each goal's predicted death risk as a fact - "
+                "jev-planner-no-escape given each goal's predicted death risk as a fact - "
                 "the chance of dying within ~15 seconds if chosen, from a model fitted on "
                 "13,615 recorded plans - with a prompt explaining it and the measured cost "
                 "of always taking the safer goal. Jev's picks ran ~3 points riskier than "
-                "the ranking's. jev-planner-noescape is the control."
+                "the ranking's. jev-planner-no-escape is the control."
             ),
             requires=llm_requires,
             trigger=Trigger.DECISION_POINT,

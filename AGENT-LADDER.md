@@ -3194,9 +3194,8 @@ directed routing, seeds 1337-1436, human speed:
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
 | `jev-planner-risk-endgame` | 100 | 6,034 | 5,780 | 2,477 | 15,080 | 57% | 7 | 304 | 6 | 0 | $0.76 |
 | `jev-planner-risk` | 100 | 5,908 | 5,440 | 2,084 | 12,360 | 46% | 2 | 285 | 4 | 0 | $0.71 |
-| `jev-planner-noescape` | 100 | 5,644 | 5,575 | 2,039 | 13,290 | 50% | 3 | 290 | 3 | 1 | $0.66 |
-| `jev-planner-tactics` (rerun, menus logged) | 100 | 5,517 | 5,205 | 2,039 | 11,750 | 34% | 0 | 260 | 1 | 0 | $0.83 |
-| `jev-planner-tactics` | 100 | 5,321 | 5,070 | 1,949 | 13,510 | 37% | 0 | 263 | 1 | 0 | $0.82 |
+| `jev-planner-no-escape` | 100 | 5,644 | 5,575 | 2,039 | 13,290 | 50% | 3 | 290 | 3 | 1 | $0.66 |
+| `jev-planner-tactics`† | 100 | 5,517 | 5,205 | 2,039 | 11,750 | 34% | 0 | 260 | 1 | 0 | $0.83 |
 | `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
 | `jev-planner-live`* | 100 | 4,823 | 4,690 | 1,502 | 9,150 | 35% | 0 | 250 | 0 | 19 | $0.70 |
 | `code-planner-threat-energizer` | 100 | 4,501 | 4,215 | 2,312 | 13,320 | 39% | 4 | 259 | 2 | 0 | $0 |
@@ -3211,14 +3210,20 @@ directed routing, seeds 1337-1436, human speed:
 control reproduced its earlier run within +106 [-340, +549]). `ghost-aware` and
 `dot-seeker` do not use the shared router and carry forward. Costs are Jev credit except
 Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top mean.
+† The run of 2026-10-09 (`runs/2026-10-09T16-24-55-eval`), with menus logged and play
+unchanged, recorded beside `jev-planner-no-escape`; it replaces the run of 2026-10-07
+(5,321, `runs/2026-10-07T19-51-32-eval`), which it reproduced within +196 [-355, +745].
+The 9.10 analysis of Jev's first and later lives below was done on that earlier run.
+`jev-planner-no-escape` was recorded under its first name, `jev-planner-noescape`; the
+run's records keep it.
 
 | comparison | difference | verdict |
 |---|---|---|
 | race check, under the ranking: `code-planner-tactics` - `code-planner` | **+1,928 [+1,376, +2,476]** | **distinguishable** |
-| race check, under Jev: `jev-planner-tactics` - `jev-planner` | +40 [-436, +539] | not distinguishable |
+| race check, under Jev: `jev-planner-tactics` - `jev-planner` | +236 [-268, +751] | not distinguishable |
 | the model, old executor: `jev-planner` - `code-planner` | **+982 [+522, +1,433]** | **distinguishable** |
-| the model, race-check executor: `jev-planner-tactics` - `code-planner-tactics` | **-905 [-1,474, -327]** | **distinguishable** |
-| endgame rule, under Jev: `jev-endgame-tactics` - `jev-planner-tactics` | +15 [-515, +547] | not distinguishable |
+| the model, race-check executor: `jev-planner-tactics` - `code-planner-tactics` | **-709 [-1,277, -120]** | **distinguishable** |
+| endgame rule, under Jev: `jev-endgame-tactics` - `jev-planner-tactics` | -182 [-723, +366] | not distinguishable |
 | `jev-endgame-tactics` - `code-planner-tactics` | **-891 [-1,453, -310]** | **distinguishable** |
 | `jev-planner` - `haiku-planner` | **+1,108 [+544, +1,633]** | **distinguishable** |
 | `jev-planner-throttled` - `haiku-planner` | -106 [-683, +462] | not distinguishable |
@@ -3232,14 +3237,12 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | `code-planner-no-escape` - `code-planner-tactics` | +339 [-324, +1,033] | not distinguishable |
 | `code-planner-learned` - `code-planner-no-escape` | -262 [-964, +416] | not distinguishable |
 | `code-planner-learned` - `code-planner-tactics` | +76 [-515, +686] | not distinguishable |
-| escape off, under Jev: `jev-planner-noescape` - `jev-planner-tactics` (rerun) | +127 [-426, +685] | not distinguishable |
-| `jev-planner-tactics`, rerun - 2026-10-07 run | +196 [-355, +745] | not distinguishable (reproduces) |
-| the model, race-check executor, rerun: `jev-planner-tactics` - `code-planner-tactics` | **-709 [-1,277, -120]** | **distinguishable** |
-| the model, no escape: `jev-planner-noescape` - `code-planner-no-escape` | **-921 [-1,616, -266]** | **distinguishable** |
-| risk facts, under Jev: `jev-planner-risk` - `jev-planner-noescape` | +264 [-298, +821] | not distinguishable |
+| escape off, under Jev: `jev-planner-no-escape` - `jev-planner-tactics` | +127 [-426, +685] | not distinguishable |
+| the model, no escape: `jev-planner-no-escape` - `code-planner-no-escape` | **-921 [-1,616, -266]** | **distinguishable** |
+| risk facts, under Jev: `jev-planner-risk` - `jev-planner-no-escape` | +264 [-298, +821] | not distinguishable |
 | `jev-planner-risk` - `code-planner-no-escape` | -657 [-1,344, -3] | distinguishable, barely |
 | endgame rule on top: `jev-planner-risk-endgame` - `jev-planner-risk` | +126 [-504, +755] | not distinguishable |
-| all three Jev changes: `jev-planner-risk-endgame` - `jev-planner-tactics` (rerun) | +517 [-96, +1,150] | not distinguishable |
+| all three Jev changes: `jev-planner-risk-endgame` - `jev-planner-tactics` | +517 [-96, +1,150] | not distinguishable |
 | **the model, all three changes: `jev-planner-risk-endgame` - `code-planner-no-escape`** | **-531 [-1,269, +161]** | **not distinguishable** |
 | `jev-planner-risk-endgame` - `code-planner-tactics` | -192 [-810, +452] | not distinguishable |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
@@ -3248,8 +3251,12 @@ Haiku's (Anthropic). Pooled sd 1,839: ~140 games an arm resolves 10% of the top 
 | | old executor | + race check | the race check's effect |
 |---|---|---|---|
 | hand-written ranking | 4,299 | **6,226** | **+1,928** |
-| Jev | 5,280 | 5,321 | +40 |
-| **the model's effect** | **+982** | **-905** | |
+| Jev | 5,280 | 5,517† | +236 |
+| **the model's effect** | **+982** | **-709** | |
+
+(First measured on the 2026-10-07 run: Jev 5,321, +40, and the model's effect -905. The
+paragraphs that follow were written on those numbers; the rerun moves them, not the
+verdict.)
 
 **The verdict on the model reverses a third time.** Over the old executor Jev beat the
 ranking by 982; over the better one the ranking beats Jev by 905 and clears level 1 twice
@@ -3944,7 +3951,7 @@ exactly what it saves. Run: `runs/2026-10-09T13-39-25-eval`.
 
 #### Escape off under Jev, and Jev's choices read from its menus
 
-`jev-planner-noescape` is `jev-planner-tactics` with `offer_escape=False`; both now log
+`jev-planner-no-escape` is `jev-planner-tactics` with `offer_escape=False`; both now log
 their menus (play unchanged), and the control was rerun beside it. 100 games each,
 $1.49 of Jev credit for the pair:
 
@@ -3952,7 +3959,7 @@ $1.49 of Jev credit for the pair:
 |---|---|---|---|---|---|---|
 | `jev-planner-tactics` (2026-10-07) | 5,321 | 37% | 263 | 722 | 0.511 | 34 |
 | `jev-planner-tactics` (rerun) | 5,517 | 34% | 260 | 782 | 0.527 | 34 |
-| `jev-planner-noescape` | **5,644** | **50%** | **290** | 790 | 0.529 | 27 |
+| `jev-planner-no-escape` | **5,644** | **50%** | **290** | 790 | 0.529 | 27 |
 
 The rerun reproduces the original (+196 [-355, +745]). Escape off: **+127 [-426, +685]**,
 not distinguishable - the same direction as under the ranking (+339) and the same
@@ -3966,7 +3973,7 @@ ranking's 708-773) and dies faster (0.53 against 0.43-0.46).
 | | `clear_region` | `escape` | `energizer` | `hunt` | `finish_level` | predicted risk of the choice |
 |---|---|---|---|---|---|---|
 | `jev-planner-tactics` | 37% | **28%** | 17% | 15% | **2%** | 61.3% |
-| `jev-planner-noescape` | 54% | - | **21%** | 20% | **6%** | 60.6% |
+| `jev-planner-no-escape` | 54% | - | **21%** | 20% | **6%** | 60.6% |
 | `code-planner-no-escape` | 41% | - | 11% | 21% | **27%** | 57.8% |
 
 Jev escapes on 28% of its plans (the ranking's escape held 12% of decisions), finishes
@@ -3977,7 +3984,7 @@ the safest option on offer against the ranking's 6.0. Run: `runs/2026-10-09T16-2
 
 #### Step 5: Jev given the death model's risks
 
-`jev-planner-risk` is `jev-planner-noescape` with each goal's predicted `death_risk` -
+`jev-planner-risk` is `jev-planner-no-escape` with each goal's predicted `death_risk` -
 death within 1,200 frames, about 15 seconds, from `samples/death-model.json` - added to
 its facts, and `prompts/jev-planner-risk.json`: the standard prompt plus `the_death_risk`
 (what the number is, that it is learned from what happened after similar choices, and
@@ -3986,7 +3993,7 @@ it. No rule is prescribed: the test is Jev's judgement. 100 games, $0.71:
 
 | 100 games | mean | cleared L1 | points / 1,000 f | deaths / 1,000 f | goals: clear / energizer / hunt / finish | choice above the safest option |
 |---|---|---|---|---|---|---|
-| `jev-planner-noescape` | 5,644 | 50% | 790 | 0.529 | 54 / 21 / 20 / 6% | 6.9 points |
+| `jev-planner-no-escape` | 5,644 | 50% | 790 | 0.529 | 54 / 21 / 20 / 6% | 6.9 points |
 | **`jev-planner-risk`** | **5,908** | 46% | **837** | 0.539 | 53 / 20 / 22 / 5% | **5.1 points** |
 | `code-planner-no-escape` | 6,565 | 72% | 773 | 0.458 | 41 / 11 / 21 / 27% | 6.0 points |
 
@@ -4017,7 +4024,7 @@ derived programmatically and pinned by a test. 100 games, $0.76:
 | 100 games | mean | cleared L1 | reached L3 | dots / game | points / 1,000 f | deaths / 1,000 f | `finish_level` share |
 |---|---|---|---|---|---|---|---|
 | `jev-planner-tactics` (rerun) | 5,517 | 34% | 0 | 260 | 782 | 0.527 | 2% |
-| `jev-planner-noescape` | 5,644 | 50% | 3 | 290 | 790 | 0.529 | 6% |
+| `jev-planner-no-escape` | 5,644 | 50% | 3 | 290 | 790 | 0.529 | 6% |
 | `jev-planner-risk` | 5,908 | 46% | 2 | 285 | 837 | 0.539 | 5% |
 | **`jev-planner-risk-endgame`** | **6,034** | **57%** | **7** | **304** | 823 | **0.517** | **23%** |
 | `code-planner-no-escape` | 6,565 | 72% | 11 | 356 | 773 | 0.458 | 27% |
