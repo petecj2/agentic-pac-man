@@ -4204,6 +4204,18 @@ with a residual sd of 27 game frames (max 51), so the route survives timing that
 by up to about a second. The fallback then lost all three lives on level 2. Run:
 `runs/2026-10-10T15-27-03-eval`.
 
+**Ten games at human speed** (seeds 1337-1346): the route ran to its end in all ten - no
+game left it, none lost a life on it - and every game cleared level 1 with all three
+lives, at 2,900 (eight games) or 3,100 (two). Realtime latency jitter did not knock
+Pac-Man off the route once; the level-1 score varies by one 200-point ghost, so the
+ghosts' paths differ a little from game to game, and the route survives them. Against
+`code-planner-no-escape`'s 72% level-1 clears (and its lives lost before them), this is
+the first agent that has cleared level 1 every time. The games: mean 8,795 (6,460-14,040),
+seven reached level 3 and one level 4 - everything after level 1 is the fallback's.
+Ten games do not settle the score; `code-planner-no-escape`'s run on the fixed maze
+averaged 6,156 on the same seeds (and 7,450 on them before the fix), so seed sets this
+small swing by more than the gap. Run: `runs/2026-10-10T15-51-07-eval`.
+
 #### The maze was wrong under the ghost house, and fixing it changed nothing measurable
 
 Extracting the video's path (step A) turned up a maze bug. The frozen grid in `maze.py`
