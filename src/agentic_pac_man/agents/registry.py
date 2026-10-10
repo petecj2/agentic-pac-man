@@ -875,6 +875,26 @@ def _register_builtins() -> None:
         lambda seed: CodePlannerAgent(seed=seed, name="code-planner-no-escape",
                                       race_check=True, log_menu=True, offer_escape=False),
     )
+    from .preturn import PreturnAgent
+    register(
+        AgentSpec(
+            name="code-planner-preturn",
+            tier=6,
+            summary=(
+                "code-planner-no-escape that holds the next corner's exit as soon as "
+                "Pac-Man leaves the tile it decided on, so he cuts every corner fully. "
+                "Recorded turns cut a mean 1.2 frames against ~4 available; ghosts "
+                "cannot corner. code-planner-no-escape is the control."
+            ),
+            requires=llm_requires,
+            trigger=Trigger.EVERY_FRAME,
+            strict_moves=False,
+        ),
+        lambda seed: PreturnAgent(
+            CodePlannerAgent(seed=seed, name="code-planner-preturn", race_check=True,
+                             log_menu=True, offer_escape=False),
+            name="code-planner-preturn"),
+    )
     register(
         AgentSpec(
             name="code-planner-learned",

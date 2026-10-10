@@ -17,7 +17,7 @@ One row per frame, positional:
    blinky_x, blinky_y, pinky_x, pinky_y, inky_x, inky_y, clyde_x, clyde_y]
 Pixels as the state packet reports them; -1 when absent. Written gzipped.
 
-Usage:  uv run python tools/capture_pixel_traces.py [--games 20] [--workers 5]
+Usage:  uv run python tools/capture_pixel_traces.py [--games 20] [--workers 5] [--agent NAME]
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 AGENT = "code-planner-tactics"
 
 
-def one_game(seed: int, out_root: str) -> dict:
+def one_game(seed: int, out_root: str, agent_name: str = AGENT) -> dict:
     from agentic_pac_man.agents import registry
     from agentic_pac_man.agents.base import OnFailure
     from agentic_pac_man.config import BridgeConfig
@@ -62,8 +62,8 @@ def one_game(seed: int, out_root: str) -> dict:
         return view
 
     playmod.view_of = spy
-    spec = registry.get(AGENT)
-    agent = registry.create(AGENT, seed=seed)
+    spec = registry.get(agent_name)
+    agent = registry.create(agent_name, seed=seed)
     cfg = BridgeConfig(port=0, window=False, sound=False, speed=1.0)
     run = Path(out_root) / f"g{seed}"
     run.mkdir(parents=True, exist_ok=True)
@@ -92,6 +92,8 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--seed", type=int, default=50000)
     ap.add_argument("--out", default="runs/pixel-traces")
+    ap.add_argument("--agent", default=AGENT,
+                    help="registered agent to drive the games (default %(default)s)")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -99,7 +101,8 @@ def main() -> int:
     with gzip.open(out / "traces.jsonl.gz", "wt") as sink, \
             (out / "games.jsonl").open("w") as meta, \
             ProcessPoolExecutor(max_workers=args.workers) as pool:
-        futures = [pool.submit(one_game, args.seed + i, str(out)) for i in range(args.games)]
+        futures = [pool.submit(one_game, args.seed + i, str(out), args.agent)
+                   for i in range(args.games)]
         for future in as_completed(futures):
             res = future.result()
             rows = res.pop("rows")
