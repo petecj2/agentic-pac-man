@@ -1,0 +1,117 @@
+"""code-pattern (AGENT-LADDER 9.12): the recorded route, the holds the follower uses, and
+the handover to the fallback."""
+
+from __future__ import annotations
+
+from agentic_pac_man.agents import registry
+from agentic_pac_man.agents.base import Instruction
+from agentic_pac_man.agents.pattern import PatternAgent, Route, direction, load_route
+from agentic_pac_man.game import maze
+from agentic_pac_man.game.maze import Direction
+
+from test_jev_planner import make_view
+from test_preturn import Scripted
+
+
+def test_the_route_is_a_walk_over_open_tiles_covering_every_dot():
+    tiles = load_route()
+    assert all(maze.is_open(*t) for t in tiles)
+    for a, b in zip(tiles, tiles[1:]):
+        direction(a, b)          # raises unless adjacent
+    assert set(maze.INITIAL_DOTS) <= set(tiles)
+    assert set(maze.ENERGIZER_TILES) <= set(tiles)
+
+
+def test_a_corner_exit_is_held_from_the_corridor_before_it():
+    route = Route(load_route())
+    for k in range(1, len(route.moves) - 1):
+        if route.key[k]:
+            continue
+        m = next((m for m in range(k + 1, len(route.moves)) if route.key[m]), None)
+        if m is None:
+            continue
+        exit_ = route.moves[m]
+        if exit_ is route.moves[k].opposite:
+            assert route.hold(k) is route.moves[k]
+        else:
+            assert route.hold(k) is exit_
+            # ... which is a wall here unless it is the way on: no side openings.
+            assert exit_ is route.moves[k] or maze.step(route.tiles[k], exit_) is None
+
+
+def test_a_reversal_is_held_only_on_its_tile():
+    route = Route(load_route())
+    reversals = [k for k in range(1, len(route.moves))
+                 if route.moves[k] is route.moves[k - 1].opposite]
+    assert reversals
+    for k in reversals:
+        assert route.hold(k) is route.moves[k]
+        assert route.hold(k - 1) is route.moves[k - 1]
+
+
+def follower(route=None):
+    inner = Scripted(Direction.UP)
+    return PatternAgent(inner, name="t", route=route), inner
+
+
+def test_the_follower_walks_the_route_without_asking_the_fallback():
+    agent, inner = follower()
+    tiles = agent.route.tiles
+    for k, tile in enumerate(tiles[:40]):
+        reply = agent.decide(make_view(tile=tile, frame=1000 + k))
+        assert reply == Instruction.of(agent.route.hold(k))
+    assert inner.calls == 0 and agent.following and agent.index == 39
+    assert agent.note() == {"pattern": 39}
+
+
+def test_off_the_route_the_fallback_plays_at_decision_points_only():
+    agent, inner = follower()
+    route = agent.route
+    # A corridor tile two past a decision tile, where the next corner's exit - a wall
+    # here - is being held, and the tile behind it is a corridor tile too.
+    k = next(k for k in range(3, len(route.moves))
+             if not any(route.key[k - 2:k + 1]) and not maze.is_decision_point(route.tiles[k - 1])
+             and route.hold(k) is not route.moves[k])
+    held = route.hold(k)
+    for j, tile in enumerate(route.tiles[:k + 1]):
+        agent.decide(make_view(tile=tile, frame=1000 + j))
+    assert agent.following and inner.calls == 0
+    # Pac-Man is back on the tile behind - not the route's next - with the exit held.
+    here = route.tiles[k - 1]
+    agent.decide(make_view(tile=here, frame=2000, heading=held))
+    assert not agent.following and agent.stop_reason.startswith("off route")
+    assert agent._moving is route.moves[k - 1].opposite
+    frame = 2001
+    while True:
+        nxt = maze.step(here, agent._moving)
+        if nxt is None or maze.is_decision_point(nxt):
+            break
+        agent.decide(make_view(tile=nxt, frame=frame, heading=held))
+        here, frame = nxt, frame + 1
+    # In the corridor the held input is a wall; the fallback is not asked for it ...
+    assert inner.calls == 0
+    # ... and is asked on arriving at the decision tile.
+    agent.decide(make_view(tile=nxt, frame=frame, heading=held))
+    assert inner.calls == 1
+
+
+def test_a_lost_life_or_level_two_ends_the_pattern():
+    agent, _ = follower()
+    agent.decide(make_view(tile=agent.route.tiles[0]))
+    view = make_view(tile=agent.route.tiles[1])
+    view.lives = 2
+    agent.decide(view)
+    assert agent.stop_reason == "life lost"
+    agent, _ = follower()
+    view = make_view(tile=agent.route.tiles[0])
+    view.level = 2
+    agent.decide(view)
+    assert agent.stop_reason == "level 2"
+
+
+def test_registered_per_frame_with_a_lockstep_twin():
+    a = registry.create("code-pattern", seed=1)
+    assert isinstance(a, PatternAgent) and a.name == "code-pattern"
+    assert registry.get("code-pattern").trigger.value == "every_frame"
+    assert registry.get("code-pattern").mechanism == "realtime"
+    assert registry.get("code-pattern-lockstep").mechanism == "block"

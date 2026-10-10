@@ -1956,7 +1956,8 @@ def test_the_lockstep_agent_blocks_and_freezes_the_game():
 
 def test_every_other_agent_plays_in_realtime():
     others = [s.name for s in registry.specs()
-              if s.mechanism != "realtime" and s.name != "jev-planner-lockstep"]
+              if s.mechanism != "realtime"
+              and s.name not in ("jev-planner-lockstep", "code-pattern-lockstep")]
     assert others == [], f"{others} would be measured with latency removed"
 
 

@@ -895,6 +895,26 @@ def _register_builtins() -> None:
                              log_menu=True, offer_escape=False),
             name="code-planner-preturn"),
     )
+    from .pattern import PatternAgent
+
+    def _pattern(name: str, mechanism: str, summary: str) -> None:
+        register(
+            AgentSpec(name=name, tier=6, summary=summary, requires=llm_requires,
+                      trigger=Trigger.EVERY_FRAME, strict_moves=False, mechanism=mechanism),
+            lambda seed: PatternAgent(
+                CodePlannerAgent(seed=seed, name=name, race_check=True, log_menu=True,
+                                 offer_escape=False),
+                name=name),
+        )
+
+    _pattern("code-pattern", "realtime", (
+        "Replays a human's recorded level-1 route (358 tiles, from video, every dot "
+        "covered) with each turn held as early as the corridor allows; ghosts are "
+        "deterministic, so an exact replay clears level 1 again. Off the route, after a "
+        "death or on level 2, code-planner-no-escape plays. That is the control."))
+    _pattern("code-pattern-lockstep", "block", (
+        "code-pattern with emulation paused for every reply: the functional check that "
+        "the route replays at all, free of this harness's frame-or-two latency jitter."))
     register(
         AgentSpec(
             name="code-planner-learned",

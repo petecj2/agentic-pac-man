@@ -4172,6 +4172,38 @@ held inputs should neutralise it, and step C tests it. The 30 fps capture fixes 
 frame only to about two game frames. A version or DIP mismatch shows at the first
 checkpoint. The pattern covers level 1; the video stops there.
 
+#### Steps A-B built: the route, the follower, and the lockstep check
+
+The extraction, re-run on the fixed maze, gives two clean level-1 clears without a death
+(video runs 1 and 2, 3,300 and 3,500 points; a third run is the start of level 2). The two
+agree on 81% of their turns; they differ in three places (the lower right, and the two
+top corners) where the player took other ways round, so they are two patterns, not one
+with noise, and each must be replayed whole. Run 1 is the route:
+`tools/build_pattern_route.py` drops the start flicker (Pac-Man straddles two tiles) and
+fills one tile the tracker skipped, giving `samples/pattern-level1.json` - 358 tiles,
+every dot and energizer on it, three mid-corridor reversals kept. The pauses in the
+video are eaten ghosts' scores, when the game freezes everyone, so nothing in the route
+has to wait.
+
+`code-pattern` (`agents/pattern.py`) is asked every frame. It keeps an index into the
+route and holds the move the route makes at the *next* decision tile as soon as Pac-Man
+is past the last one - a wall until the corner, then the turn on the first frame
+geometry allows - and a reversal on arrival at its tile. It stops following for the
+game when Pac-Man is on a tile the route does not go to next, on a lost life, on level
+2, or at the route's end; `code-planner-no-escape` plays from there, asked only when the
+decision-point runner would ask it, with the view's heading replaced by the direction of
+travel until it has decided (the `preturn` lesson). `code-pattern-lockstep` is the same
+agent with emulation paused for each reply.
+
+**Three lockstep games** (a functional check; lockstep is deterministic, so they are one
+game three times): the route ran to its end - all 358 tiles, no death - and level 1 was
+cleared at 3,100 (the video's clear was at 3,300: one fewer ghost or fruit, so the
+replay is close to the video's game but not identical). The replay's arrival at each
+decision tile tracks the video at 1.92 game frames per video frame (60 against 30 fps)
+with a residual sd of 27 game frames (max 51), so the route survives timing that drifts
+by up to about a second. The fallback then lost all three lives on level 2. Run:
+`runs/2026-10-10T15-27-03-eval`.
+
 #### The maze was wrong under the ghost house, and fixing it changed nothing measurable
 
 Extracting the video's path (step A) turned up a maze bug. The frozen grid in `maze.py`
