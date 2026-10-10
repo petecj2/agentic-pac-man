@@ -61,7 +61,7 @@ def test_the_follower_walks_the_route_without_asking_the_fallback():
         reply = agent.decide(make_view(tile=tile, frame=1000 + k))
         assert reply == Instruction.of(agent.route.hold(k))
     assert inner.calls == 0 and agent.following and agent.index == 39
-    assert agent.note() == {"pattern": 39}
+    assert agent.note() == {"pattern": 39, "pattern_level": 1}
 
 
 def test_off_the_route_the_fallback_plays_at_decision_points_only():
@@ -115,3 +115,31 @@ def test_registered_per_frame_with_a_lockstep_twin():
     assert registry.get("code-pattern").trigger.value == "every_frame"
     assert registry.get("code-pattern").mechanism == "realtime"
     assert registry.get("code-pattern-lockstep").mechanism == "block"
+
+
+def test_the_mid_fruit_routes_cover_every_dot_on_their_levels():
+    from agentic_pac_man.agents.pattern import mid_fruit_routes
+    routes = mid_fruit_routes()
+    assert sorted(routes) == [1, 2, 3, 4]
+    for level, tiles in routes.items():
+        Route(tiles)                         # every step adjacent
+        if level < 4:                        # level 4 hands over before the last dots
+            assert set(maze.INITIAL_DOTS) | set(maze.ENERGIZER_TILES) <= set(tiles)
+    assert routes[4] == routes[3][:len(routes[4])]
+
+
+def test_each_level_with_a_route_is_followed_from_its_start():
+    a = registry.create("code-pattern-mid-fruit", seed=1)
+    two = a.routes[2].tiles
+    a.decide(make_view(tile=a.routes[1].tiles[0]))
+    view = make_view(tile=a.routes[1].tiles[1]); view.lives = 2
+    a.decide(view)                           # a death on level 1 ...
+    assert not a.following and a.stop_reason == "life lost"
+    for k, tile in enumerate(two[:5]):       # ... and level 2 starts its own route
+        view = make_view(tile=tile, frame=5000 + k); view.level, view.lives = 2, 2
+        assert a.decide(view) == Instruction.of(a.routes[2].hold(k))
+    assert a.following and a.route is a.routes[2]
+    assert [e["level"] for e in a.levels] == [1, 2] and a.levels[0]["stop"] == "life lost"
+    view = make_view(tile=two[5]); view.level, view.lives = 5, 2
+    a.decide(view)                           # no route for level 5
+    assert not a.following and a.levels[-1]["stop"] == "level 5"

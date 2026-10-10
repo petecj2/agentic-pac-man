@@ -895,16 +895,16 @@ def _register_builtins() -> None:
                              log_menu=True, offer_escape=False),
             name="code-planner-preturn"),
     )
-    from .pattern import PatternAgent
+    from .pattern import PatternAgent, mid_fruit_routes
 
-    def _pattern(name: str, mechanism: str, summary: str) -> None:
+    def _pattern(name: str, mechanism: str, summary: str, routes=None) -> None:
         register(
             AgentSpec(name=name, tier=6, summary=summary, requires=llm_requires,
                       trigger=Trigger.EVERY_FRAME, strict_moves=False, mechanism=mechanism),
             lambda seed: PatternAgent(
                 CodePlannerAgent(seed=seed, name=name, race_check=True, log_menu=True,
                                  offer_escape=False),
-                name=name),
+                name=name, routes=routes() if routes else None),
         )
 
     _pattern("code-pattern", "realtime", (
@@ -915,6 +915,14 @@ def _register_builtins() -> None:
     _pattern("code-pattern-lockstep", "block", (
         "code-pattern with emulation paused for every reply: the functional check that "
         "the route replays at all, free of this harness's frame-or-two latency jitter."))
+    _pattern("code-pattern-mid-fruit", "realtime", (
+        "code-pattern plus the mid-fruit pattern on levels 2-4 (strawberry and both "
+        "oranges): a human's recorded route for each level, from video, followed from the "
+        "level's start until the game leaves it. code-pattern is the control."),
+        routes=mid_fruit_routes)
+    _pattern("code-pattern-mid-fruit-lockstep", "block", (
+        "code-pattern-mid-fruit with emulation paused for every reply: the functional "
+        "check that each level's route replays."), routes=mid_fruit_routes)
     register(
         AgentSpec(
             name="code-planner-learned",

@@ -4216,6 +4216,36 @@ Ten games do not settle the score; `code-planner-no-escape`'s run on the fixed m
 averaged 6,156 on the same seeds (and 7,450 on them before the fix), so seed sets this
 small swing by more than the gap. Run: `runs/2026-10-10T15-51-07-eval`.
 
+#### `code-pattern-mid-fruit`: the mid-fruit pattern on levels 2-4
+
+The cherry route is level 1's pattern. The "mid-fruit" pattern is the one players use on
+the strawberry and both orange levels (2-4), where ghost speeds are the same and only
+the frightened time shortens (5, 4, 3 seconds). A second video
+(https://www.youtube.com/watch?v=qDZryA_jGtw, the same capture setup, started at stage 2)
+gives one clear of each, without a death: levels 2, 3 and 4 at 5,100, 9,400 and 16,100. The
+three agree on 73-85% of their tiles; the player varied the route by level. The extraction
+needed three edits, each checked against the frames: level 3's run ends with a jump to a
+ghost (cut), level 4's tracker missed a one-tile reversal to (6,27) (its dot goes dark
+at frame 4,863), and each run's last dot or two is eaten as the clear hides Pac-Man
+(reached nearest-first). `build_pattern_route.py` gained `--cut`, `--detour`, the
+end-walk, `--level` and `--source` for these; the cherry route rebuilds unchanged.
+
+`PatternAgent` now holds a route per level and starts each from the level's start: a
+death ends the route for that level, and the next level that has one starts it afresh,
+as a new level restarts the ghosts. In lockstep, levels 2 and 3 replay to their routes'
+ends with no death. Level 4's own route does not: the replay matches the video point for
+point - 1,380 points on the level by the corridor under the house, fruit included - but
+Clyde is not where the video has him, and catches Pac-Man there, 131 tiles in (level 2's
+route dies at the same tile). The cause is not found: no energizer has been eaten by
+then, so frightened time and its random turns cannot be it. Level 3's route on level 4
+runs to tile 377 of 387 before Blinky catches him on the final stretch; handing over to
+the fallback at tile 366 or at 372 finished the level both times, so level 4 plays level
+3's route to tile 372.
+
+**Three lockstep games** (one deterministic game, a functional check): routes ran out on
+levels 1-4 with no death, and the first life lasted into level 5; 27,070, level 7. Run:
+`runs/2026-10-10T18-22-42-eval`.
+
 #### The maze was wrong under the ghost house, and fixing it changed nothing measurable
 
 Extracting the video's path (step A) turned up a maze bug. The frozen grid in `maze.py`

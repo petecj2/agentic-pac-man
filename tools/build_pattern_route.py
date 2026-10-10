@@ -10,9 +10,18 @@ of each. Two kinds of tracking noise are cleaned here, and nothing else is chang
   open path between the two tiles is filled in.
 
 Reversals in mid-corridor and the pauses while an eaten ghost's score shows are real play
-and are kept. Output: ``{"tiles": [[c, r], ...], "frames": [...], ...}``.
+and are kept. Where the tracker lost Pac-Man, edits checked against the video put the
+path right:
 
-    uv run python tools/build_pattern_route.py EXTRACT.json RUN OUT.json
+- ``--cut N`` keeps the extracted path's first N tiles (a jump to a ghost at the end);
+- ``--detour I:C,R`` inserts a there-and-back to tile (C, R) after path tile I - a short
+  reversal the tracker missed, found from the frame the dot there went dark;
+- dots still uneaten at the end - the last one or two, eaten as the level-clear freeze
+  hides Pac-Man - are reached nearest first and reported.
+
+Output: ``{"tiles": [[c, r], ...], "frames": [...], ...}``.
+
+    uv run python tools/build_pattern_route.py EXTRACT.json RUN OUT.json [--cut N] [--detour I:C,R]
 """
 
 from __future__ import annotations
@@ -69,20 +78,53 @@ def clean(tiles: list, frames: list) -> tuple[list, list, int]:
     return out_t, out_f, filled
 
 
+def finish(tiles: list, frames: list) -> list:
+    """Walk to any dot the route leaves uneaten, nearest first; the tiles added."""
+    added = []
+    left = set(maze.INITIAL_DOTS) | set(maze.ENERGIZER_TILES)
+    left -= set(tiles)
+    while left:
+        target = min(left, key=lambda d: len(bridge(tiles[-1], d)))
+        for t in bridge(tiles[-1], target) + [target]:
+            tiles.append(t)
+            frames.append(frames[-1])
+            added.append(t)
+            left.discard(t)
+    return added
+
+
 def main(argv: list[str]) -> int:
-    extract, run, out = json.loads(Path(argv[0]).read_text()), int(argv[1]), Path(argv[2])
-    path = extract["runs"][run - 1]["path"]
-    tiles, frames, filled = clean([tuple(p["tile"]) for p in path], [p["frame"] for p in path])
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("extract"); ap.add_argument("run", type=int); ap.add_argument("out")
+    ap.add_argument("--cut", type=int)
+    ap.add_argument("--level", type=int, default=1)
+    ap.add_argument("--source", default="https://www.youtube.com/watch?v=9nDj1tgiGhM")
+    ap.add_argument("--detour", action="append", default=[])
+    args = ap.parse_args(argv)
+    extract, run, out = json.loads(Path(args.extract).read_text()), args.run, Path(args.out)
+    path = extract["runs"][run - 1]["path"][:args.cut]
+    raw = [tuple(p["tile"]) for p in path]
+    raw_frames = [p["frame"] for p in path]
+    for spec in sorted(args.detour, key=lambda s: -int(s.split(":")[0])):
+        at, tile = spec.split(":")
+        at, tile = int(at), tuple(int(v) for v in tile.split(","))
+        assert adjacent(raw[at], tile), f"{tile} is not next to path tile {at} {raw[at]}"
+        raw[at + 1:at + 1] = [tile, raw[at]]
+        raw_frames[at + 1:at + 1] = [raw_frames[at], raw_frames[at]]
+    tiles, frames, filled = clean(raw, raw_frames)
+    added = finish(tiles, frames)
     assert all(maze.is_open(*t) for t in tiles)
     assert all(adjacent(a, b) for a, b in zip(tiles, tiles[1:]))
     out.write_text(json.dumps({
-        "source": "https://www.youtube.com/watch?v=9nDj1tgiGhM",
-        "run": run, "level": 1, "fps": extract.get("fps", 30),
+        "source": args.source,
+        "run": run, "level": args.level, "fps": extract.get("fps", 30),
         "note": "raw tile coordinates (screen columns mirrored); frames are video frames",
-        "filled_tiles": filled,
+        "filled_tiles": filled, "cut": args.cut, "detours": args.detour,
+        "added_at_end": [list(a) for a in added],
         "tiles": [list(t) for t in tiles], "frames": frames,
     }, separators=(",", ":")) + "\n")
-    print(f"run {run}: {len(tiles)} tiles ({filled} filled), "
+    print(f"run {run}: {len(tiles)} tiles ({filled} filled, {len(added)} added at the end), "
           f"{sum(maze.is_decision_point(t) for t in tiles)} decision-tile visits -> {out}")
     return 0
 

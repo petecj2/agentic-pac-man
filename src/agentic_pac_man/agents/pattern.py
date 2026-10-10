@@ -14,9 +14,10 @@ corner, where Pac-Man turns on the first frame geometry allows - the earliest an
 could - and decision latency cannot shift the turn. A reversal is held on arrival at its
 tile, since holding it earlier would reverse at once.
 
-It stops following - for good, this game - when Pac-Man is on a tile that is not the next
-on the route (the game has diverged), when a life is lost, on level 2, or at the route's
-end. From then on the fallback, `code-planner-no-escape` by default, plays: it is asked
+It stops following when Pac-Man is on a tile that is not the next on the route (the game
+has diverged), when a life is lost, or at the route's end, and starts again at the start
+of the next level that has a route of its own - a level starts the ghosts afresh. From
+the stop to then, the fallback, `code-planner-no-escape` by default, plays: it is asked
 exactly when the decision-point runner would ask it, with the view's heading replaced by
 the direction of travel until it has decided once (the held input may be a corner exit
 held early - the `preturn` lesson).
@@ -33,7 +34,19 @@ from ..game.state import GameView
 from ..mame.protocol import Direction
 from .base import Instruction
 
-ROUTE_FILE = Path(__file__).resolve().parents[3] / "samples" / "pattern-level1.json"
+SAMPLES = Path(__file__).resolve().parents[3] / "samples"
+#: Level 1's route: the cherry pattern (AGENT-LADDER 9.12).
+ROUTE_FILE = SAMPLES / "pattern-level1.json"
+#: Levels 2-3's routes: the "mid-fruit" pattern, one recording per level (the two
+#: differ: the shorter frightened time changes which ghosts are eaten, and so the way).
+MID_FRUIT_FILES = {level: SAMPLES / f"pattern-level{level}.json" for level in (2, 3)}
+#: Level 4 plays level 3's route up to this tile, then the fallback. The video's own
+#: level-4 route replays point for point - the same 1,380 points by the corridor under
+#: the house - but Clyde is elsewhere in this ROM and kills Pac-Man there, 131 tiles in;
+#: level 3's route (levels 3 and 4 differ only in frightened time) runs to 377 of 387
+#: before Blinky catches him on the final stretch. Handing over at 366 or 372 the
+#: fallback finished the level, in lockstep, both times.
+LEVEL4_CUT = 372
 MOVES = (Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT)
 #: How many route tiles ahead a frame may find Pac-Man and still be on the route: one
 #: tile a frame is beyond his speed, but the tunnel's off-screen tiles read oddly.
@@ -50,6 +63,13 @@ def direction(a: maze.Tile, b: maze.Tile) -> Direction:
 
 def load_route(path: Path = ROUTE_FILE) -> list[maze.Tile]:
     return [tuple(t) for t in json.loads(Path(path).read_text())["tiles"]]
+
+
+def mid_fruit_routes() -> dict[int, list[maze.Tile]]:
+    """Level 1's cherry route and levels 2-4's mid-fruit routes."""
+    routes = {1: load_route(), **{lvl: load_route(p) for lvl, p in MID_FRUIT_FILES.items()}}
+    routes[4] = routes[3][:LEVEL4_CUT]
+    return routes
 
 
 class Route:
@@ -82,18 +102,25 @@ class Route:
 
 
 class PatternAgent:
-    """Plays a recorded route on level 1, life 1; then a fallback agent plays."""
+    """Plays a recorded route from the start of each level that has one, until the
+    game leaves it; a fallback agent plays the rest."""
 
-    def __init__(self, fallback, name: str, route: list[maze.Tile] | None = None) -> None:
+    def __init__(self, fallback, name: str, route: list[maze.Tile] | None = None,
+                 routes: dict[int, list[maze.Tile]] | None = None) -> None:
         self.inner = fallback
         self.inner.name = name
         self.name = name
         self.seed = getattr(fallback, "seed", -1)
-        self.route = Route(route if route is not None else load_route())
+        if routes is None:
+            routes = {1: route if route is not None else load_route()}
+        self.routes = {level: Route(tiles) for level, tiles in routes.items()}
+        #: The route in force (or last in force) and Pac-Man's index into it.
+        self.route = self.routes[min(self.routes)]
         self.index = 0
-        self.following = True
+        self.following = False
         self.stop_reason: str | None = None
         self.stop_frame: int | None = None
+        self._level: int | None = None
         self._started = False
         self._lives: int | None = None
         self._prev_tile: maze.Tile | None = None
@@ -102,8 +129,10 @@ class PatternAgent:
         #: view's heading, which is the held input.
         self._moving: Direction | None = None
         #: Game frame of arrival at each decision tile of the route, for comparing the
-        #: replay's timing with the video's.
+        #: replay's timing with the video's (the current level's; all are in `levels`).
         self.arrivals: list[tuple[int, int]] = []
+        #: One entry per level a route was followed on: how far, and why it stopped.
+        self.levels: list[dict] = []
         self.follow_frames = 0
         self.inner_decisions = 0
         self._note: dict | None = None
@@ -115,11 +144,30 @@ class PatternAgent:
 
     # -- following -------------------------------------------------------------------
 
+    def _begin(self, view: GameView) -> None:
+        """A new level: follow its route from the start, if it has one."""
+        if self.following:
+            self._stop(f"level {view.level}", view)
+        self._level = view.level
+        route = self.routes.get(view.level)
+        if route is None:
+            if not self.levels and self.stop_reason is None:
+                self.stop_reason, self.stop_frame = f"level {view.level}", view.frame
+            return
+        self.route, self.index, self.arrivals = route, 0, []
+        self.following, self._started, self._lives = True, False, view.lives
+        self.stop_reason = self.stop_frame = None
+        self.levels.append({"level": view.level, "tiles": len(route), "reached": 0,
+                            "stop": None, "start_frame": view.frame, "stop_frame": None,
+                            "arrivals": self.arrivals})
+
     def _stop(self, reason: str, view: GameView) -> None:
         self.following = False
         self.stop_reason = reason
         self.stop_frame = view.frame
         self._travelling = self._moving
+        if self.levels:
+            self.levels[-1].update(reached=self.index, stop=reason, stop_frame=view.frame)
 
     def _sync(self, view: GameView) -> bool:
         """Advance the index to Pac-Man's tile; False if he is off the route."""
@@ -135,9 +183,6 @@ class PatternAgent:
         return False
 
     def _follow(self, view: GameView) -> Instruction | None:
-        if view.level is not None and view.level > 1:
-            self._stop("level 2", view)
-            return None
         if self._lives is not None and view.lives is not None and view.lives < self._lives:
             self._stop("life lost", view)
             return None
@@ -158,7 +203,7 @@ class PatternAgent:
             self._stop("route end", view)
             return None
         self.follow_frames += 1
-        self._note = {"pattern": self.index}
+        self._note = {"pattern": self.index, "pattern_level": self._level}
         return Instruction.of(self.route.hold(self.index))
 
     # -- the fallback ----------------------------------------------------------------
@@ -189,6 +234,8 @@ class PatternAgent:
                     and self._lives is not None and view.lives < self._lives:
                 self._stop("life lost", view)
             return Instruction.HOLD
+        if view.level is not None and view.level != self._level:
+            self._begin(view)
         if self.following:
             reply = self._follow(view)
             if reply is not None:
@@ -210,6 +257,7 @@ class PatternAgent:
             "pattern_stop": self.stop_reason, "pattern_stop_frame": self.stop_frame,
             "pattern_follow_frames": self.follow_frames,
             "pattern_arrivals": self.arrivals,
+            "pattern_levels": self.levels,
             "inner_decisions": self.inner_decisions,
         })
         return stats
