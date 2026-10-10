@@ -4094,6 +4094,38 @@ current decision tile, and later the next junction's choice a few tiles early,
 re-checked on arrival - is the executor change this measures, and `code-pattern` needs
 the same mechanism.
 
+**`code-planner-preturn`, built and run at ten games.** `agents/preturn.py` wraps
+`code-planner-no-escape`: asked every frame, it consults the inner agent exactly when the
+decision-point runner would (arrival on a decision tile, or a blocked heading), and once
+Pac-Man has left the tile it decided on, holds the next corner's exit. The first version
+had a bug that mattered: `GameView.heading` is the *held input*, so after the early hold
+the view reported the corner's exit - a wall in the corridor - as the heading. The
+blocked-heading trigger then asked the inner agent on every corridor frame (868
+corridor decisions in ten games, each overriding the hold), and at the corner the inner
+agent excluded the wrong reversal from its legal moves; ten games averaged 1,387 at 1.21
+deaths per 1,000 frames. The fix uses the direction of travel while a hold is in force,
+for the wrapper's trigger and in the view it hands the inner agent (15 corridor
+decisions in the next ten games). Per-frame traces, three games each version, split by the
+tile type of the turn:
+
+| | corners: mean diagonal frames | not cut | junctions: mean diagonal frames | not cut |
+|---|---|---|---|---|
+| `code-planner-tactics` (20 games) | 1.36 | 9% | 1.13 | 14% |
+| `code-planner-preturn`, fixed (3 games) | **2.19** | **0%** | 0.85 | 25% |
+
+Corners work as designed. Junctions are untouched by the hold, and their decisions land as
+early as before (98% within two pixels of tile entry, 5 ms median), so the junction figure
+is three games of noise or something not yet found. Ten games, seeds 1337-1346: **4,317**
+(1,580-6,340), 0.642 deaths and 618 points per 1,000 frames, against `code-planner-no-escape`'s
+7,450 on the same seeds - its best ten; its 100-game rates are 0.458 and 773. Thirty
+deaths put a 95% range of about 0.41-0.87 on the death rate, so ten games do not settle
+it; the scoring rate is the worrying number. *Reading these records:* a decision record's
+`heading_in` and `legal` come from the play loop's view, i.e. the held input, so for the
+inner agent's decision at a corner after an early hold they show the exit as the heading
+and a spurious second legal move. The play itself used the corrected view. Runs:
+`runs/2026-10-09T21-56-43-eval` (bug), `runs/2026-10-09T22-13-56-eval` (fixed);
+traces in `runs/pixel-traces-preturn`.
+
 **Step A - extract the pattern (offline tool, run once).** Calibrate video pixels to tiles
 by fitting the walls to `maze.py`'s layout for each run (mirrored raw columns included);
 track Pac-Man (yellow), each ghost by colour (and frightened), dots and score, every frame;
