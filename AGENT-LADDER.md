@@ -4042,6 +4042,59 @@ picks; with those gone, finishing boards paid. The death rate fell to 0.517 - th
 Jev change to lower it - but it is still above the ranking's 0.458, and the plans still
 arrive a median 20 frames late. Run: `runs/2026-10-09T19-51-03-eval`.
 
+### 9.12 `code-pattern`: the level-1 pattern, from video (plan)
+
+None of the agents found what human players have used since 1980: Pac-Man's ghosts are
+deterministic given Pac-Man's movements, and the frightened-mode random turns restart
+identically at each level, so **the same path at the same timing reproduces the same game**.
+A level can be cleared from a memorised sequence of turns. Pac-Man's speed depends only on
+the frame and whether he is eating, so the same path brings the same timing; what has to
+be reproduced is the ordered list of turns at junctions, each taken at the same moment.
+
+**The source** (`https://www.youtube.com/watch?v=9nDj1tgiGhM`, downloaded for analysis to
+the scratchpad, not the repo): the arcade game inside a modern Namco compilation, captured
+at 640x480 and 30 fps (one video frame per two game frames), playfield ~330x470 px, about
+12x13 px a tile, static and clean. It holds **two independent, deathless level-1 clears of
+the same pattern** - run 1 from ~11 s to 66 s (cleared at 3,300), run 2 from ~78 s to 120 s
+(3,500) - each quit just after level 2 begins. Two runs let the pattern be extracted from
+one and checked against the other. Namco's and Midway's ghost logic is the `puckman`
+logic, so it should transfer.
+
+**Step 0 - check the harness (reading only).** (1) The ROM's difficulty DIP must be Normal:
+Hard changes the ghost speed tables. (2) How turns are applied: players pre-turn - push the
+stick before the corner so Pac-Man cuts it at the earliest frame - while our agents are
+asked at each decision tile; if that turns later than a pre-turned corner, every turn
+loses frames and the ghosts drift. (3) Frame conversion: our counter runs ~1.32x the
+arcade's (`ghost_model.FRAME_SCALE`). (4) Lockstep, which pauses the emulator per
+decision, for frame-exact development.
+
+**Step A - extract the pattern (offline tool, run once).** Calibrate video pixels to tiles
+by fitting the walls to `maze.py`'s layout for each run (mirrored raw columns included);
+track Pac-Man (yellow), each ghost by colour (and frightened), dots and score, every frame;
+derive the ordered tile path, each turn as (junction, new direction, game frame), any
+deliberate stops against a wall, and whether each corner was cut; cross-check run 1
+against run 2; record checkpoints - ghost tiles, score and dots left every few seconds.
+Output `samples/pattern-level1.json`; the video and frames stay out of the repo.
+
+**Step B - the agent.** A *follower* plays the turn list on level 1, life 1, holding each
+next direction as early as is safe (after the last junction where it would be a wrong
+turn), so decision latency does not shift the turn. A *monitor* compares the live game with
+the checkpoints and stops following if Pac-Man is off time, a ghost is off its tile, or the
+race check flags the next pattern move. A *fallback* - `code-planner-no-escape` - plays
+from the first divergence, a death, or level 2 on, so the worst case should be the best
+agent so far. Logged: how far each game got into the pattern, and why it stopped.
+
+**Step C - test (free).** Three lockstep games as a functional check (does it reproduce
+the video and clear level 1 without a death?), ten at human speed (does it survive our
+timing jitter?), then 100 against `code-planner-no-escape` on level-1 clears (72% now),
+life-1 deaths before the clear, and score.
+
+**Risks.** Turn timing at human speed is the main one: this harness's games differ only
+because latency wobbles by a frame or two, which is exactly what breaks a pattern; early
+held inputs should neutralise it, and step C tests it. The 30 fps capture fixes a turn's
+frame only to about two game frames. A version or DIP mismatch shows at the first
+checkpoint. The pattern covers level 1; the video stops there.
+
 ### 9.3 `llm-st` — short-term memory: the checkpointer
 
 Add `MongoDBSaver` against a local instance and give each game its own thread:
