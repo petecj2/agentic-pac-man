@@ -28,8 +28,9 @@ def test_grid_uses_only_wall_and_open():
 
 
 def test_census_matches_the_live_game():
-    """294 walkable tiles, 240 dots, 4 energizers - measured from video RAM."""
-    assert len(maze.all_open_tiles()) == 294
+    """300 walkable tiles, 240 dots, 4 energizers - measured from video RAM after the
+    "READY!" banner has cleared (the first grid, taken during it, had 294)."""
+    assert len(maze.all_open_tiles()) == 300
     assert len(maze.INITIAL_DOTS) == 240
     assert len(maze.ENERGIZER_TILES) == 4
 
@@ -113,19 +114,19 @@ def test_tunnel_mouths_are_not_decision_points():
 
 
 def test_decision_point_count():
-    assert len(maze.all_decision_points()) == 66
+    # 66 on the first grid: its two false dead ends, (10, 18) and (17, 18), were
+    # decision points. With the corridor under the ghost house open they are plain
+    # corridor tiles, and (9, 18) and (18, 18) were junctions already.
+    assert len(maze.all_decision_points()) == 64
 
 
-def test_dead_ends_are_decision_points():
-    """The ghost-house alcoves are single-tile pockets with one way out.
-
-    A policy that is never consulted there holds its direction into the wall, so
-    the forced reversal has to be offered.
-    """
+def test_the_maze_has_no_dead_ends():
+    """Pac-Man's maze has none. The first grid had two "ghost-house alcoves" at
+    (10, 18) and (17, 18) - the two ends of the corridor under the house, cut off by
+    the READY banner's six letters (see `test_the_corridor_under_the_ghost_house_is_open`).
+    `is_decision_point` still treats a dead end as one, for safety."""
     dead_ends = [t for t in maze.all_open_tiles() if len(maze.open_directions(t)) == 1]
-    assert sorted(dead_ends) == [(10, 18), (17, 18)]
-    for tile in dead_ends:
-        assert maze.is_decision_point(tile), tile
+    assert dead_ends == []
 
 
 def test_corridor_tiles_are_not_decision_points():
@@ -359,3 +360,35 @@ def test_energizers_alone_are_not_blank():
 def test_one_remaining_dot_is_not_blank():
     blob = _field({(1, 4): vram.TILE_DOT})
     assert vram.playfield_is_blank(blob) is False
+
+
+# -- the corridor under the ghost house ------------------------------------------------
+
+READY_TILES = [(c, 18) for c in range(11, 17)]
+#: "READY!" as the tile codes the probe read there, in column order (raw columns run
+#: right to left on screen): ! Y D A E R.
+READY_CODES = [0x5B, 0x59, 0x44, 0x41, 0x45, 0x52]
+
+
+def test_the_corridor_under_the_ghost_house_is_open():
+    assert all(maze.is_open(*t) for t in READY_TILES)
+    assert all(maze.is_open(c, 18) for c in range(9, 19))
+    # Its ends are now junctions: down the side corridor, or across under the house.
+    assert len(maze.open_directions((10, 18))) == 2 and maze.is_open(11, 18)
+    assert maze.is_decision_point((9, 18)) and maze.is_decision_point((18, 18))
+
+
+def test_a_dump_with_the_ready_banner_does_not_pass_the_maze_check():
+    """The banner's letters are not walkable codes, so a dump taken during it must
+    fail against the true grid - which is why the run-time check waits for it to
+    clear rather than accepting the first match."""
+    blob = bytearray(_blob_from_grid())
+    for (c, r), code in zip(READY_TILES, READY_CODES):
+        blob[c * vram.FIELD_ROWS + r] = code
+    with pytest.raises(maze.MazeMismatch):
+        maze.verify_against_vram(bytes(blob))
+
+
+def test_the_maze_check_waits_for_the_banner():
+    from agentic_pac_man.play import PlayConfig
+    assert PlayConfig().verify_after >= 300

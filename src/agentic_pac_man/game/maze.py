@@ -7,9 +7,15 @@ RAM dump (see `vram.py` for the layout and how it was established), and
 :func:`verify_against_vram` re-checks the constant against a running game so a
 wrong assumption surfaces as an assertion rather than a mysteriously bad policy.
 
-Validation at the time of generation: 294 walkable tiles, 240 dots, 4 energizers
-at symmetric corners, and every walkable tile reachable from every other - zero
-orphans. The tests re-assert all of that.
+Validation: 300 walkable tiles, 240 dots, 4 energizers at symmetric corners, and every
+walkable tile reachable from every other - zero orphans. The tests re-assert all of that.
+
+The first version had 294. It was generated from a dump taken while the "READY!" banner
+was on screen, and the banner is six character tiles in the corridor directly under the
+ghost house - row 18, columns 11-16 - so those six read as wall. The run-time check
+passed against the same banner and never looked again, and for every measured run until
+AGENT-LADDER 9.12 found it, every router treated that corridor as solid while the
+ghosts used it.
 
 Coordinates are (col, row) in the 28x32 playfield, row 0 at the top.
 """
@@ -50,7 +56,7 @@ GRID_ROWS = (
     "..........########..........",
     "######.##.########.##.######",
     "######.##.########.##.######",
-    "######.##..######..##.######",
+    "######.##..........##.######",
     "######.##.########.##.######",
     "######.##.########.##.######",
     "#............##............#",
@@ -191,10 +197,10 @@ def is_decision_point(tile: Tile) -> bool:
     in a dead end (one way out). A plain corridor tile is none of those: there is
     nothing to decide.
 
-    A dead end is the most forced decision there is, and omitting it is a real bug
-    rather than a nicety: Pac-Man's two ghost-house alcoves at (10, 18) and
-    (17, 18) are single-tile pockets, and a policy never consulted there would
-    hold its direction into the wall until a ghost arrived.
+    A dead end is the most forced decision there is, so it counts. The true maze has
+    none: the two "ghost-house alcoves" at (10, 18) and (17, 18) the first grid had
+    were the ends of the corridor under the house, cut off by the READY banner (see
+    the module docstring). Kept for safety, not for any tile in the maze.
 
     "Opposite" is compared on *directions*, not coordinates. Across the tunnel
     wrap, LEFT from column 0 lands on column 27, so a coordinate test reads the

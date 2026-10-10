@@ -28,7 +28,6 @@ CORRIDOR = next(
     t for t in maze.all_open_tiles()
     if not maze.is_decision_point(t) and len(maze.open_directions(t)) == 2
 )
-DEAD_END = next(t for t in maze.all_open_tiles() if len(maze.open_directions(t)) == 1)
 
 
 def _view(tile, heading=Direction.NONE, frame=1000) -> GameView:
@@ -173,11 +172,15 @@ def test_decision_point_asks_when_the_heading_is_blocked():
     assert agent.calls == 2
 
 
-def test_decision_point_asks_in_a_dead_end():
+def test_decision_point_asks_at_a_corner():
+    """The most forced decision left in the maze: one way on. (The first grid's two
+    dead ends were the READY banner; the true maze has none.)"""
+    corner = next(t for t in maze.all_decision_points()
+                  if len(maze.open_directions(t)) == 2)
     agent = Fixed(Instruction.HOLD)
     runner = _runner(agent, Trigger.DECISION_POINT)
-    only = maze.open_directions(DEAD_END)[0]
-    assert runner.step(_view(DEAD_END, heading=only.opposite)).invoked
+    a, b = maze.open_directions(corner)
+    assert runner.step(_view(corner, heading=a.opposite)).invoked
 
 
 # -- the six instructions --------------------------------------------------

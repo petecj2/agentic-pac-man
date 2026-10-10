@@ -62,14 +62,14 @@ def test_does_not_reverse_unless_forced():
             assert chosen.direction is not heading.opposite, (tile, heading)
 
 
-def test_reverses_when_it_is_the_only_option():
-    """Refusing reversal in a dead end would wedge Pac-Man against a wall."""
-    dead_ends = [t for t in maze.all_open_tiles() if len(maze.open_directions(t)) == 1]
-    assert dead_ends, "the maze should have the two ghost-house alcoves"
-    agent = RandomIntersectionAgent(seed=3)
-    for tile in dead_ends:
-        only = maze.open_directions(tile)[0]
-        assert agent.decide(_view(tile, heading=only.opposite)).direction is only
+def test_never_wedged_without_a_legal_move():
+    """Refusing reversal where it is the only way on would wedge Pac-Man against a
+    wall. The true maze has no dead ends (the two "alcoves" the first grid had were the
+    READY banner), so check the general property: from every walkable tile, on every
+    heading, some move is legal."""
+    for tile in maze.all_open_tiles():
+        for heading in maze.open_directions(tile):
+            assert maze.legal_moves(tile, heading), (tile, heading)
 
 
 def test_holds_when_there_is_nothing_legal():

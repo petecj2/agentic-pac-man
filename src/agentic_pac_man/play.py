@@ -45,11 +45,16 @@ class PlayConfig:
     #: as the player keeps lives, so the real watchdog is the episode's stall
     #: detector (see :class:`EpisodeConfig`). This only stops a runaway loop.
     max_frames: int = 1_000_000
-    #: Frames of play to keep retrying the maze check before failing. The "READY!"
-    #: banner is drawn across row 12, so a check on the first frame of a life
-    #: legitimately mismatches on nine tiles. Retrying is better than waiting a
-    #: fixed number of frames, for the same reason coin-up retries.
+    #: Frames of play to keep retrying the maze check before failing.
     verify_within: int = 900
+    #: Frames of play before the maze check is first attempted. The "READY!" banner is
+    #: six character tiles in the corridor under the ghost house (row 18, columns
+    #: 11-16) for the start of each life. A grid captured *with* the banner matches a
+    #: dump taken during it, which is how a grid missing that corridor passed this
+    #: check on every run until AGENT-LADDER 9.12; checking only once it has cleared
+    #: means a match has to be the real maze. Measured: the banner was gone within
+    #: ten 30-frame samples of play beginning.
+    verify_after: int = 450
     step_timeout: float = 30.0
     machine: GameConfig = field(default_factory=GameConfig)
 
@@ -169,8 +174,9 @@ def play_game(
             # The tilemap costs a round trip, so it is sampled on its own cadence
             # and only when a policy declared it, or once to check the maze.
             sampling_tick = state.frame % cfg.dots_every == 0
+            settled = state.frame - (game.play_began_frame or state.frame) >= cfg.verify_after
             needs_field = game.in_play and sampling_tick and (
-                wants_dots or (verify_maze and not verified)
+                wants_dots or (verify_maze and not verified and settled)
             )
             if needs_field:
                 try:
@@ -180,15 +186,15 @@ def play_game(
                         peek.values.get(a, 0)
                         for a in range(vram.FIELD_LO, vram.FIELD_HI + 1)
                     )
-                    if verify_maze and not verified:
+                    if verify_maze and not verified and settled:
                         try:
                             maze.verify_against_vram(blob)
                             verified = True
                         except maze.MazeMismatch as exc:
-                            # Transient overlays - the "READY!" banner across row
-                            # 12, and the level-clear flash - legitimately differ
-                            # from the frozen grid. Keep trying; only a mismatch
-                            # that persists means the maze really changed.
+                            # Transient overlays - the level-clear flash, a later
+                            # life's "READY!" banner under the ghost house - can
+                            # differ from the frozen grid. Keep trying; only a
+                            # mismatch that persists means the maze really changed.
                             elapsed = state.frame - (game.play_began_frame or 0)
                             if elapsed > cfg.verify_within:
                                 result.error = (
