@@ -3192,7 +3192,6 @@ directed routing, seeds 1337-1436, human speed:
 | `code-planner-escape-threat` | 100 | 6,024 | 5,680 | 2,436 | **15,430** | 72% | 12 | 348 | 4 | 1 | $0 |
 | `code-planner-endgame-energizer` | 100 | 5,636 | 5,480 | 2,103 | 13,360 | 71% | 6 | 320 | 2 | 0 | $0 |
 | `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
-| `code-planner-preturn` | 100 | 6,141 | 5,570 | 2,217 | 12,390 | 73% | 4 | 317 | 4 | 0 | $0 |
 | `jev-planner-risk-endgame` | 100 | 6,034 | 5,780 | 2,477 | 15,080 | 57% | 7 | 304 | 6 | 0 | $0.76 |
 | `jev-planner-risk` | 100 | 5,908 | 5,440 | 2,084 | 12,360 | 46% | 2 | 285 | 4 | 0 | $0.71 |
 | `jev-planner-no-escape` | 100 | 5,644 | 5,575 | 2,039 | 13,290 | 50% | 3 | 290 | 3 | 1 | $0.66 |
@@ -3246,8 +3245,6 @@ run's records keep it.
 | all three Jev changes: `jev-planner-risk-endgame` - `jev-planner-tactics` | +517 [-96, +1,150] | not distinguishable |
 | **the model, all three changes: `jev-planner-risk-endgame` - `code-planner-no-escape`** | **-531 [-1,269, +161]** | **not distinguishable** |
 | `jev-planner-risk-endgame` - `code-planner-tactics` | -192 [-810, +452] | not distinguishable |
-| pre-turning corners: `code-planner-preturn` - `code-planner-no-escape` | -424 [-1,132, +263] | not distinguishable |
-| `code-planner-preturn` - `code-planner-tactics` | -85 [-679, +529] | not distinguishable |
 | `jev-planner` - `ghost-aware` | **+1,524 [+1,103, +1,926]** | **distinguishable** |
 | `haiku-planner` - `dot-seeker` | **+1,070 [+582, +1,577]** | **distinguishable** |
 
@@ -4140,8 +4137,9 @@ the corner gain is real but small next to the race check's one-tile margin and i
 elsewhere - the three-game traces had junction turns cut less (0.85 diagonal frames
 against 1.13), which the hold does not touch and the decision timing does not explain - or
 arriving earlier at corners changes where Pac-Man meets the ghosts in ways the router's
-tile-based race does not model. Parked as a tactic; `code-pattern` still needs early held
-turns to reproduce a pattern's timing, at junctions as well as corners.
+tile-based race does not model. Parked as a tactic and kept out of the canonical table;
+`code-pattern` still needs early held turns to reproduce a pattern's timing, at
+junctions as well as corners.
 Run: `runs/2026-10-09T23-44-26-eval`.
 
 **Step A - extract the pattern (offline tool, run once).** Calibrate video pixels to tiles
