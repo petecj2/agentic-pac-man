@@ -777,6 +777,9 @@ Every row is 100 games on the same seeds, at human speed, after the routing fix:
 | `ghost-aware` heuristic | none | - | 3,757 | 8% | 194 | - |
 | `dot-seeker` heuristic | none | - | 3,102 | 33% | 240 | - |
 
+Death rates come from each agent's own decision records; for the three agents on the
+original executor they are pooled over every game recorded for that agent.
+
 A two-loop agent - a slow planner choosing tactical goals, fast code executing them - is
 what plays Pac-Man well here, and every single-shot language-model configuration scored
 less than half as much. **The best agent has no model in it:** the hand-written ranking,
