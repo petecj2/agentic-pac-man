@@ -4068,6 +4068,32 @@ loses frames and the ghosts drift. (3) Frame conversion: our counter runs ~1.32x
 arcade's (`ghost_model.FRAME_SCALE`). (4) Lockstep, which pauses the emulator per
 decision, for frame-exact development.
 
+**Pre-turning, measured from the previous runs (Step 0, item 2).** Agents are asked on
+the first frame Pac-Man is on a decision tile - junctions *and* corners, which
+`is_decision_point` includes - 3-4 pixels before its centre (within-tile offset 0 or 7
+in the direction of travel for 89% of decisions, one pixel later for most of the rest),
+and only 0.6% of decisions come from the blocked-heading fallback. So no agent runs into
+corners. But the per-frame traces (`runs/pixel-traces`, 20 realtime games of
+`code-planner-tactics`, 2,792 turns) show the cornering is partial:
+
+| frames moving diagonally through a turn | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| turns | 334 (12%) | 1,644 (59%) | 668 (24%) | 136 (5%) | 10 |
+
+Mean 1.2 diagonal frames where a direction already held on entry gets about 4: the
+decision lands a frame after tile entry and uses up most of the window. Ghosts cannot
+corner, so this is the one place Pac-Man is strictly faster than a pursuer, and about two
+of every three pixels of it are being left unused - roughly 0.25-0.3 tiles a turn. In the
+100 games of `code-planner-no-escape`, 821 of 8,128 lost-race flags (10%) were lost by
+no more than 0.25 tile per turn on the committed run, and 31 of the 250 fatal moves taken
+against a lost race (12%) were lost by that little; 9.5% of decisions had every option
+flagged. Corners alone are 7,380 of 24,284 decisions (30%), and a corner's exit is known
+as soon as the previous decision is made, so holding it early is always right. A
+`code-planner-preturn` arm - hold the next corner's exit as soon as Pac-Man leaves the
+current decision tile, and later the next junction's choice a few tiles early,
+re-checked on arrival - is the executor change this measures, and `code-pattern` needs
+the same mechanism.
+
 **Step A - extract the pattern (offline tool, run once).** Calibrate video pixels to tiles
 by fitting the walls to `maze.py`'s layout for each run (mirrored raw columns included);
 track Pac-Man (yellow), each ghost by colour (and frightened), dots and score, every frame;
