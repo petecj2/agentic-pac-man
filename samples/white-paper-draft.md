@@ -760,12 +760,78 @@ agents were fine, because those agents draw on the seed themselves. A sample is 
 sample if something actually varies between its members, and the thing that varied here
 was the very thing the experiment removed.
 
+## Replaying the Pattern: An Agent Built on the Game's Determinism
+
+Every agent above judges situations: it looks at where the ghosts are and decides what
+to do next. Expert human players mostly do not. Pac-Man's ghosts are
+deterministic given his inputs - the same moves on the same frames produce the same
+ghosts - so a route that clears a level once clears it every time it is replayed
+exactly. These routes are called patterns, and the well-known ones are on video.
+
+`code-pattern-apple` replays three of them, taken from YouTube recordings of human play:
+the "cherry" pattern on level 1, the "mid-fruit" pattern on levels 2-4 (strawberry and
+the two orange levels), and the "apple" pattern on every level from 5. A tracker reads
+Pac-Man's tile on each video frame; the path is cleaned (gaps filled, a one-tile reversal
+the tracker missed restored, the last dots reached nearest-first) and saved as a list of
+tiles. The agent is asked every frame, holds the move the route makes at the next corner
+before Pac-Man reaches it, and hands over to `code-planner-no-escape` - the best planner
+- when a life is lost, when Pac-Man leaves the route, or when the route ends. Each new
+level starts its route afresh, because a new level restarts the ghosts. Extracting the
+first route also turned up a maze bug: six tiles of the corridor under the ghost house had
+been captured as wall, because the "READY!" banner sits on them. Fixing it moved neither
+leading planner (−23 and −119 points, both inside noise), so the earlier rows stand.
+
+**100 games, the same seeds, at human speed:**
+
+| agent | mean | 95% CI | median | best | cleared level 1 | reached level 5 | deaths per 1,000 frames | points per 1,000 frames |
+|---|---|---|---|---|---|---|---|---|
+| **`code-pattern-apple`** | **18,293** | 15,580-21,332 | **13,425** | **90,390** | **100%** | **25** | **0.325** | **1,622** |
+| `code-planner-no-escape` (fixed maze) | 6,542 | | 6,305 | 15,680 | 73% | 0 | 0.459 | 971 |
+
+The difference is **+11,751 [+8,980, +14,860]**, and the pattern agent scores higher on
+92 of the 100 seeds. It cleared level 1 in every game and reached level 3 in 89; no
+planner reached level 5 in 100 games, and it did so in 25. It also breaks the regularity
+that bounded every planner: they all scored at about the same pace, so their scores
+were mostly how long their lives lasted. The pattern agent scores 1.7 times as fast and
+dies 30% less often per frame, because it eats the board in an order a human found to be
+safe and spends no time escaping while it follows the route.
+
+**Where the routes break is where the timing is not exact.** Each level's route either
+runs to its end or stops:
+
+| level | route ran to its end |
+|---|---|
+| 1 (cherry) | **100 of 100** |
+| 2 (strawberry) | 32 of 100 |
+| 3 (orange) | 17 of 89 |
+| 4 (orange) | 17 of 60 |
+| 5 and on (apple) | **101 of 108** |
+
+The failures on levels 2-4 sit at the same few tiles - 268 or 259 on level 2, and 129
+on both orange levels - and are not latency jitter. The bridge to the emulator lets the
+agent see every second frame, and its input lands two frames after the state it answered.
+A lockstep game, with emulation paused for each reply, replays the same routes with no
+death; a lockstep game given the realtime timing on purpose dies at exactly those tiles,
+every time. A pattern is a sequence of frame-exact turns, and on the mid-fruit levels
+the ghosts pass close enough that two frames decide it. Holding turns earlier, by
+predicting where Pac-Man will be when the input lands, made it worse. What is left to
+try is a bridge that answers within the frame, or per-spot corrections tested in the
+deterministic lagged game.
+
+**This is not a better chooser.** The pattern agent makes no judgement at all while it
+follows a route; it wins by exploiting a property of the game - determinism - that no
+amount of judging situations recovers. That is the same lesson the project kept learning
+from the other side: the facts that decided the score were facts about the game the
+harness could know exactly, and the biggest gain came from using one of them directly
+rather than asking anything, model or arithmetic, to estimate it.
+
 ## Where It Stands
 
 Every row is 100 games on the same seeds, at human speed, after the routing fix:
 
 | agent | what chooses the goals | executor | mean | cleared level 1 | dots / game | deaths per 1,000 frames |
 |---|---|---|---|---|---|---|
+| **pattern replay, then the ranking** | a recorded human route | race check (after hand-over) | **18,293** | **100%** | ~1,025* | **0.325** |
 | **hand-written ranking, no escape** | arithmetic | race check | **6,565** | 72% | 356 | 0.458 |
 | hand-written ranking + learned death model | arithmetic + a model fitted on its records | race check | 6,302 | **77%** | **371** | 0.435 |
 | hand-written ranking | arithmetic | race check | 6,226 | 75% | 355 | **0.433** |
@@ -779,12 +845,20 @@ Every row is 100 games on the same seeds, at human speed, after the routing fix:
 
 Death rates come from each agent's own decision records; for the three agents on the
 original executor they are pooled over every game recorded for that agent.
+\* The pattern replay was measured on the fixed maze, and its dots are counted from the
+score's changes frame to frame; it reaches later levels, so its dots are not comparable
+with the planners' level-1-and-2 counts.
 
 A two-loop agent - a slow planner choosing tactical goals, fast code executing them - is
-what plays Pac-Man well here, and every single-shot language-model configuration scored
-less than half as much. **The best agent has no model in it:** the hand-written ranking,
-over an executor that checks corridor races, with "escape" taken off its menu, averages
-6,565. **The typed model is now level with it** - 6,034, 531 points behind with an
+what plays Pac-Man well among agents that judge situations, and every single-shot
+language-model configuration scored less than half as much. **The best agent overall
+judges nothing while it plays:** replaying human patterns recorded from video, then
+handing over to the ranking, averages 18,293 - nearly three times any planner, +11,751
+[+8,980, +14,860] over the best one - because the ghosts are deterministic and a route
+that cleared a level once clears it again if its turns land on the same frames. **Among
+the planners, the best has no model in it:** the hand-written ranking, over an executor
+that checks corridor races, with "escape" taken off its menu, averages 6,565. **The
+typed model is now level with it** - 6,034, 531 points behind with an
 interval that crosses zero (−1,269 to +161), and 192 behind the ranking that still has
 escape (−810 to +452).
 
