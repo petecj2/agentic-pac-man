@@ -907,3 +907,54 @@ as a rule it moved the trade-off and not the score; given to the typed model as 
 was read, used, and worth +264, not yet distinguishable. Memory of consequences reached
 the choices. Whether it can reach the outcome, in a game where the safer choice is so often
 the slower one, is still open.
+
+## Appendix: The Canonical Results Table
+
+Every 100-game arm in the project, on the same seeds (1337-1436), at human speed, on
+directed routing. "Cleared L1" is the share of games that finished level 1; "reached L3"
+is a count of games; "bonus" is the number of games that earned a bonus life;
+"life-1 trap deaths" counts first lives lost to the opening trap.
+
+| agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | life-1 trap deaths | cost |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **`code-pattern-apple`**‡ | 100 | **18,293** | **13,425** | 14,746 | **90,390** | **100%** | **89** | ~1,025‡ | **67** | - | $0 |
+| `code-planner-no-escape` | 100 | **6,565** | 6,145 | 2,767 | **18,330** | 72% | 11 | **356** | **9** | 3 | $0 |
+| `code-planner-learned` | 100 | 6,302 | **6,250** | 2,224 | 14,320 | **77%** | 11 | **371** | 6 | 0 | $0 |
+| **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
+| `code-planner-escape-abort` | 100 | 6,185 | 5,865 | 2,408 | 13,040 | 73% | 10 | 347 | **8** | 2 | $0 |
+| `code-planner-tunnel`* | 100 | 6,035 | 5,695 | 2,573 | **13,740** | 75% | **14** | 352 | **8** | 3 | $0 |
+| `code-planner-escape-threat` | 100 | 6,024 | 5,680 | 2,436 | **15,430** | 72% | 12 | 348 | 4 | 1 | $0 |
+| `code-planner-endgame-energizer` | 100 | 5,636 | 5,480 | 2,103 | 13,360 | 71% | 6 | 320 | 2 | 0 | $0 |
+| `jev-endgame-tactics` | 100 | 5,335 | 5,040 | 1,922 | 13,270 | 51% | 3 | 280 | 1 | 1 | $0.87 |
+| `jev-planner-risk-endgame` | 100 | 6,034 | 5,780 | 2,477 | 15,080 | 57% | 7 | 304 | 6 | 0 | $0.76 |
+| `jev-planner-risk` | 100 | 5,908 | 5,440 | 2,084 | 12,360 | 46% | 2 | 285 | 4 | 0 | $0.71 |
+| `jev-planner-no-escape` | 100 | 5,644 | 5,575 | 2,039 | 13,290 | 50% | 3 | 290 | 3 | 1 | $0.66 |
+| `jev-planner-tactics`† | 100 | 5,517 | 5,205 | 2,039 | 11,750 | 34% | 0 | 260 | 1 | 0 | $0.83 |
+| `jev-planner`* | 100 | 5,280 | 5,155 | 1,551 | 9,020 | 36% | 0 | 258 | 0 | 12 | $0.75 |
+| `jev-planner-live`* | 100 | 4,823 | 4,690 | 1,502 | 9,150 | 35% | 0 | 250 | 0 | 19 | $0.70 |
+| `code-planner-threat-energizer` | 100 | 4,501 | 4,215 | 2,312 | 13,320 | 39% | 4 | 259 | 2 | 0 | $0 |
+| `code-planner`* | 100 | 4,299 | 4,020 | 1,719 | 12,200 | 31% | 2 | 242 | 1 | 88 | $0 |
+| `haiku-planner` | 100 | 4,172 | 3,635 | 2,345 | 13,140 | 22% | 3 | 227 | 5 | 1 | $6.80 |
+| `jev-planner-throttled` | 100 | 4,066 | 3,905 | 1,781 | 9,920 | 25% | 0 | 215 | 0 | 38 | $0.56 |
+| `code-planner-live`* | 100 | 3,854 | 3,115 | 1,586 | 9,590 | 24% | 1 | 220 | 0 | 90 | $0 |
+| `ghost-aware` | 100 | 3,757 | 3,515 | 1,397 | 9,910 | 8% | 0 | 194 | 0 | 0 | $0 |
+| `dot-seeker` | 100 | 3,102 | 2,840 | 1,071 | 6,870 | 33% | 1 | 240 | 0 | 1 | $0 |
+
+\* Instrumented runs of 2026-10-07; instrumentation did not change play (the `jev-planner`
+control reproduced its earlier run within +106 [−340, +549]). `ghost-aware` and
+`dot-seeker` do not use the shared router and carry forward from earlier runs. Costs
+are OpenRouter credit for the typed model and Anthropic for Haiku.
+
+† The run of 2026-10-09, with menus logged and play unchanged; it reproduced the earlier
+run of 2026-10-07 (5,321) within +196 [−355, +745].
+
+‡ Not a planner: it replays recorded human routes and hands over to
+`code-planner-no-escape`. Measured on the fixed maze; every other row was measured with
+the six tiles under the ghost house walled off, and reruns of the two leading planners on
+the fixed maze moved them by −23 and −119, inside noise. Its dots are counted from the
+score's changes frame to frame, and it reaches later levels, so that column is not
+comparable; the trap-death column is a planner measure and is not computed for it.
+
+Pooled across the planner rows the sd is about 1,840 points, so about 140 games an arm
+would resolve a 10% difference at the top of the table; with 100, differences under
+about 700 points are not resolvable (see the intervals quoted in the text).
