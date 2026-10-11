@@ -958,3 +958,62 @@ comparable; the trap-death column is a planner measure and is not computed for i
 Pooled across the planner rows the sd is about 1,840 points, so about 140 games an arm
 would resolve a 10% difference at the top of the table; with 100, differences under
 about 700 points are not resolvable (see the intervals quoted in the text).
+
+## Appendix: What `code-planner-no-escape` Adds to `code-planner`
+
+`code-planner` is the control for the language-model planners: the same goal menu, facts,
+triggers and routing as `jev-planner`, with the model replaced by a fixed, hand-written
+ranking of the goals. `code-planner-no-escape` is that agent with two changes, one in each
+loop, and the planner's ranking otherwise untouched:
+
+1. **The corridor race check, in the fast loop** (the whole of `code-planner-tactics`,
+   below). Before Pac-Man commits to a corridor, the executor checks whether the nearest
+   killer ghost can reach the corridor's far end no later than he can, and if so charges
+   that move 200 - more than any detour, less than walking into an occupied tile.
+2. **`escape` taken off the goal menu, in the slow loop.** `escape` - break contact and
+   head for the tunnel row - is never offered, so when a threat appears the planner keeps
+   the plan in force and leaves the threat to the executor's own danger costs and the race
+   check. The menu otherwise is the same.
+
+It also logs every menu it is shown, which changes nothing in play.
+
+| 100 games, same seeds | mean | cleared level 1 | dots / game | deaths per 1,000 frames |
+|---|---|---|---|---|
+| `code-planner` | 4,299 | 31% | 242 | 0.528 |
+| `code-planner-no-escape` | **6,565** | **72%** | **356** | **0.458** |
+
+`code-planner-no-escape` − `code-planner`: **+2,266 [+1,650, +2,918]**, distinguishable.
+Of that, the race check accounts for +1,928 (below), and taking escape away for a further
++339 [−340, +1,036], which 100 games cannot separate from zero. What escape's removal
+changed measurably was the pace: escape held 12% of decisions while scoring 164-256 points
+per 1,000 frames, and without it the scoring rate rose 9% (708 to 773 points per 1,000
+frames of decisions) while survival after a threat appeared did not change (a death
+within 300 frames of 29.2% of threats, against 28.0% with escape on the menu). Escape had been a sink, not a shelter.
+
+## Appendix: What `code-planner-tactics` Adds to `code-planner`
+
+One change, in the fast loop, with the planner untouched: the **corridor race check**.
+`code-planner`'s worst failure was a single commitment - turning down into the six-tile
+corridor below the tunnel row with Pinky about twelve tiles away and closing on its far
+end, so that they met head-on - which caused 340 of its 348 opening-trap deaths. The
+executor's old check only charged a ghost within six tiles of a corridor's *entrance*,
+true in 5 of the 348, so it could not see a ghost racing for the exit.
+
+The race check charges a move 200 when the nearest killer's distance to the far end of
+the corridor the move commits to is no more than Pac-Man's: the run's length, plus an
+eighth of a tile per dot on the way (eating slows him), plus a one-tile margin. It counts
+tiles, not frames, because ghosts measured no slower than Pac-Man in a clear corridor.
+The charge outweighs any detour but stays below the cost of an occupied tile, so a
+trapped Pac-Man still ranks his options. It fires on 28% of decisions, far more often
+than the trap alone explains, because it guards every corridor commitment.
+
+| 100 games, same seeds | mean | cleared level 1 | dots / game | first lives lost to the opening trap | frames / game |
+|---|---|---|---|---|---|
+| `code-planner` | 4,299 | 31% | 242 | 88 | 4,653 |
+| `code-planner-tactics` | **6,226** | **75%** | **355** | **1** | **7,327** |
+
+`code-planner-tactics` − `code-planner`: **+1,928 [+1,391, +2,462]**, distinguishable -
+the largest gain measured for any single change in the project. The trap went from 88
+first-life deaths to 1, first lives earned 2.4 times the points, games ran 57% longer, and
+level-1 clears more than doubled. Every later tactic built on top of it, including
+`code-planner-no-escape`.
