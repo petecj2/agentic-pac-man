@@ -3184,6 +3184,7 @@ directed routing, seeds 1337-1436, human speed:
 
 | agent | n | mean | median | sd | best | cleared L1 | reached L3 | dots/game | bonus | life-1 trap deaths | cost |
 |---|---|---|---|---|---|---|---|---|---|---|---|
+| **`code-pattern-apple`**‡ | 100 | **18,293** | **13,425** | 14,746 | **90,390** | **100%** | **89** | ~1,025‡ | **67** | - | $0 |
 | `code-planner-no-escape` | 100 | **6,565** | 6,145 | 2,767 | **18,330** | 72% | 11 | **356** | **9** | 3 | $0 |
 | `code-planner-learned` | 100 | 6,302 | **6,250** | 2,224 | 14,320 | **77%** | 11 | **371** | 6 | 0 | $0 |
 | **`code-planner-tactics`*** | 100 | **6,226** | **6,170** | 2,205 | 12,920 | **75%** | 12 | **355** | 2 | 1 | $0 |
@@ -3216,12 +3217,17 @@ unchanged, recorded beside `jev-planner-no-escape`; it replaces the run of 2026-
 Every row was measured on a maze with the corridor under the ghost house walled off
 (9.12). Reruns of `code-planner-no-escape` and `code-planner-tactics` on the fixed maze
 came out at 6,542 and 6,108, within -23 and -119 of these rows, so the rows stand.
+‡ Not a planner: it replays recorded routes (9.12) and hands over to
+`code-planner-no-escape`; measured on the fixed maze (`runs/2026-10-10T21-54-57-eval`).
+Its dots are counted from frame-to-frame score changes, and the trap-death column is
+a planner measure, not computed for it.
 The 9.10 analysis of Jev's first and later lives below was done on that earlier run.
 `jev-planner-no-escape` was recorded under its first name, `jev-planner-noescape`; the
 run's records keep it.
 
 | comparison | difference | verdict |
 |---|---|---|
+| **the pattern, against the best planner: `code-pattern-apple` - `code-planner-no-escape` (fixed maze)** | **+11,751 [+8,980, +14,860]** | **distinguishable** |
 | race check, under the ranking: `code-planner-tactics` - `code-planner` | **+1,928 [+1,376, +2,476]** | **distinguishable** |
 | race check, under Jev: `jev-planner-tactics` - `jev-planner` | +236 [-268, +751] | not distinguishable |
 | the model, old executor: `jev-planner` - `code-planner` | **+982 [+522, +1,433]** | **distinguishable** |
@@ -4277,6 +4283,67 @@ before it did not save the life, so the simpler rule stands. **Three lockstep ga
 mid-fruit routes unchanged on levels 1-4 and the apple route to its hand-over on
 levels 5-8, 10 and 11. Run: `runs/2026-10-10T19-46-23-eval`. `code-pattern-mid-fruit`'s
 lockstep game ended at 27,070 on level 7.
+
+#### `code-pattern-apple` at human speed: 100 games, and where the routes break
+
+`code-pattern-apple` was run for 100 games at human speed on the canonical seeds
+(1337-1436), with no errors:
+
+| agent | n | mean | 95% CI | median | sd | best | cleared L1 | reached L3 | reached L5 | bonus |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `code-pattern-apple` | 100 | **18,293** | 15,580-21,332 | **13,425** | 14,746 | **90,390** (level 14) | **100%** | **89** | **25** | **67** |
+| `code-planner-no-escape` (fixed maze) | 100 | 6,542 | | 6,305 | 2,785 | 15,680 | 73% | 11 | 0 | 9 |
+
+`code-pattern-apple` - `code-planner-no-escape`: **+11,751 [+8,980, +14,860]**,
+distinguishable; the pattern agent scores higher on 92 of the 100 seeds. The games end
+on level 2 (11), 3 (29), 4 (35), 5 (5), 6 (2), 8 (3), 9 (10), 10 (2), 11, 12 and 14 (one
+each). The spread is bimodal: a game that reaches the apple levels scores 20,000-90,000,
+and one that does not scores 6,000-15,000, so the sd is five times no-escape's.
+
+Each level's route, from `agent_stats.pattern_levels` (the route is begun on every
+level the game reaches with lives in hand):
+
+| level | route ran to its end | where it stopped otherwise |
+|---|---|---|
+| 1 (cherry) | **100 / 100** | - |
+| 2 (strawberry) | 32 / 100 | died at tile 268 (44), 259 (19), 336 (4), 339 (1) |
+| 3 (orange) | 17 / 89 | died at tile **129** (45), 253 and 258 (1 each); left the route at (14,24), at tiles 372-379 on its last stretch (19) or 258-272 (6), and the fallback played on |
+| 4 (orange) | 17 / 60 | died at tile **129** (33), 305 (4), others (6) |
+| 5 and on (apple) | **101 / 108** | died at tile 381 on level 9 (5), 357-358 on levels 12-13 (2) |
+
+**The routes that work in lockstep work at human speed only at the cherry and apple
+levels.** Levels 2-4 lose a life on the route in 68%, 53% and 72% of the games that
+start it, and at the same few tiles: 268 or 259 on level 2, and 129 on both orange
+levels (level 4 plays level 3's route, so it is the same place). Those are the tiles at
+which the lagged lockstep twins (`code-pattern-apple-lag0`/`-lag1`, below) die
+deterministically, so the losses are the realtime timing - the agent sees every
+second frame and its input lands two frames late - meeting a ghost that the lockstep
+replay passes by a frame or two, not latency jitter. The apple route survives that
+timing 94% of the time; the games that reach it end in the fallback, after the route's
+hand-over at tile 410, or at tile 381 on the 1-second level 9. Twenty-five games reach
+level 5; if levels 2-4 held as level 1 does, nearly all would. Run:
+`runs/2026-10-10T21-54-57-eval`.
+
+**Dots per game** are not comparable with the planners' column as recorded: the pattern
+agent's per-frame records carry `dots_eaten` as 0, so its count (about 1,025 a game, 240
+on every level 1) comes from the score's change frame to frame, and the fallback's own
+decisions from their `dots_eaten`.
+
+**The lagged lockstep twins and the lead option** (built for this diagnosis):
+`agents/lag.py`'s `LagAgent` gives a lockstep game the realtime timing - the inner agent
+is asked on alternate frames and its answer sent a frame late - and `phase` picks which
+frames it sees. `code-pattern-apple-lag0` and `-lag1` reproduce the human-speed
+failures in one deterministic game each: lag1 dies at tiles 259 (level 2) and 129
+(level 3), 8,170; lag0 runs levels 1-3 out and dies at 306 on level 4, 90,520 on level 14.
+The first frame at which a lagged replay's moves differ from lockstep's is the route's
+first reversal (tile 42/43). `code-pattern-timed` adds a lead to the follower: it
+predicts the pixel Pac-Man will be on when the input lands (from his speed over the last
+seen frames, less a margin) and holds the next tile's move if that pixel is on the next
+tile. Under both phases it did worse (lag1 8,970, dying at 268 and 129; lag0 40,480,
+dying on level 3 and level 9), so it is kept as an option and not used. With the input
+landing on alternate frames only, lockstep's frame-exact turns cannot be matched by
+holding earlier or later; the remaining lever is a bridge that answers within the same
+frame, or per-spot timing fixes tested in the lag twins.
 
 #### The maze was wrong under the ghost house, and fixing it changed nothing measurable
 

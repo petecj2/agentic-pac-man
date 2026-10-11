@@ -122,7 +122,8 @@ class PatternAgent:
     game leaves it; a fallback agent plays the rest."""
 
     def __init__(self, fallback, name: str, route: list[maze.Tile] | None = None,
-                 routes: dict[int, list[maze.Tile]] | None = None) -> None:
+                 routes: dict[int, list[maze.Tile]] | None = None,
+                 lead: bool = False, lead_margin: int = 1) -> None:
         self.inner = fallback
         self.inner.name = name
         self.name = name
@@ -152,6 +153,14 @@ class PatternAgent:
         self.follow_frames = 0
         self.inner_decisions = 0
         self._note: dict | None = None
+        #: Hold the next tile's move once Pac-Man will be on it when the input lands,
+        #: rather than once he is seen on it (`_landing_tile`).
+        self.lead = lead
+        #: Pixels inside the next tile the input must land at least (`_landing_tile`).
+        self.lead_margin = lead_margin
+        self._prev_pixel: tuple[int, int] | None = None
+        self._last_pixel: tuple[int, int] | None = None
+        self.leads = 0
 
     def __getattr__(self, attr):
         if attr == "inner":
@@ -198,6 +207,25 @@ class PatternAgent:
                 return True
         return False
 
+    def _landing_tile(self, view: GameView) -> maze.Tile | None:
+        """Pac-Man's tile when an input sent now takes effect, at least a pixel in.
+
+        An input lands as many frames after the state it answers as there are between
+        the states this agent sees: one in lockstep, two at human speed (`lag`). So
+        the move since the last state seen, added again, is where he will be. A pixel
+        is taken off so a reversal never lands before he is inside the tile; in
+        lockstep that makes the switch fall on the frame it did before.
+        """
+        last = self._last_pixel
+        if view.pixel is None or last is None:
+            return None
+        dx, dy = view.pixel[0] - last[0], view.pixel[1] - last[1]
+        if (dx == 0) == (dy == 0) or abs(dx) + abs(dy) > 4:
+            return None                     # standing, cornering, or wrapping
+        ux, uy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
+        m = self.lead_margin
+        return maze.tile_of_pixel(view.pixel[0] + dx - m * ux, view.pixel[1] + dy - m * uy)
+
     def _follow(self, view: GameView) -> Instruction | None:
         if self._lives is not None and view.lives is not None and view.lives < self._lives:
             self._stop("life lost", view)
@@ -220,7 +248,13 @@ class PatternAgent:
             return None
         self.follow_frames += 1
         self._note = {"pattern": self.index, "pattern_level": self._level}
-        return Instruction.of(self.route.hold(self.index))
+        k = self.index
+        if self.lead and k + 1 < len(self.route) - 1 \
+                and self._landing_tile(view) == self.route.tiles[k + 1]:
+            if self.route.hold(k + 1) is not self.route.hold(k):
+                self.leads += 1
+            k += 1
+        return Instruction.of(self.route.hold(k))
 
     # -- the fallback ----------------------------------------------------------------
 
@@ -240,6 +274,8 @@ class PatternAgent:
     def decide(self, view: GameView) -> Instruction:
         previous, self._prev_tile = self._prev_tile, view.tile
         self._note = None
+        #: The pixel at the previous state seen, for `_landing_tile`.
+        self._last_pixel, self._prev_pixel = self._prev_pixel, view.pixel
         if previous is not None and view.tile is not None and previous != view.tile:
             try:
                 self._moving = direction(previous, view.tile)
@@ -275,5 +311,6 @@ class PatternAgent:
             "pattern_arrivals": self.arrivals,
             "pattern_levels": self.levels,
             "inner_decisions": self.inner_decisions,
+            "pattern_leads": self.leads,
         })
         return stats

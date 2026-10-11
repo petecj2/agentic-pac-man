@@ -157,3 +157,56 @@ def test_the_apple_route_covers_every_dot_and_plays_from_level_five():
     view = make_view(tile=routes[5][0]); view.level = 9
     a.decide(view)
     assert a.following and a.route is a.routes[9]
+
+
+def _pixel_of(tile, offset=(4, 4)):
+    from agentic_pac_man.game import vram
+    return ((tile[0] + vram.PIXEL_COL_OFFSET) * vram.TILE_PX + offset[0],
+            tile[1] * vram.TILE_PX + offset[1])
+
+
+def walk_towards_reversal(px_per_state, skew=0):
+    route = Route(load_route())
+    k = next(k for k in range(1, len(route.moves)) if route.moves[k] is route.moves[k - 1].opposite)
+    before = route.tiles[k - 1]
+    agent = PatternAgent(Scripted(Direction.UP), name="t", route=route.tiles, lead=True)
+    agent._level, agent.following, agent._started, agent.index = 1, True, True, k - 1
+    step = maze.STEPS[route.moves[k - 1]]
+    # Start at the tile's far edge from the reversal tile.
+    centre = _pixel_of(before, (skew if step[0] >= 0 else 7 - skew,
+                                skew if step[1] >= 0 else 7 - skew))
+    sent = []
+    for s in range(0, 12, px_per_state):
+        p = (centre[0] + step[0] * s, centre[1] + step[1] * s)
+        view = make_view(tile=maze.tile_of_pixel(*p), frame=1)
+        view.pixel = p
+        reply = agent.decide(view)
+        if maze.tile_of_pixel(*p) != before:
+            break
+        sent.append((p, reply))
+    return route, k, step, sent
+
+
+def test_with_lead_a_reversal_is_sent_early_enough_to_land_inside_its_tile():
+    found = False
+    for skew in (0, 1):                      # which pixels the states fall on
+        route, k, step, sent = walk_towards_reversal(2, skew)
+        rev = Instruction.of(route.moves[k])
+        early = [p for p, r in sent if r == rev]
+        found = found or bool(early)
+        # Sent only once the input, landing two pixels on, is at least a pixel inside.
+        for p in early:
+            landing = (p[0] + 2 * step[0], p[1] + 2 * step[1])
+            assert maze.tile_of_pixel(*landing) == route.tiles[k]
+    # At two pixels a state (human speed) it is sent from the tile before on one of them.
+    assert found
+
+
+def test_with_lead_lockstep_timing_is_unchanged():
+    route, k, _, sent = walk_towards_reversal(1)
+    assert all(r != Instruction.of(route.moves[k]) for _, r in sent)
+
+
+def test_without_lead_the_follower_waits_to_see_the_tile():
+    agent, _ = follower()
+    assert agent.lead is False

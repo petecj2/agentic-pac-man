@@ -931,6 +931,45 @@ def _register_builtins() -> None:
     _pattern("code-pattern-apple-lockstep", "block", (
         "code-pattern-apple with emulation paused for every reply: the functional check."),
         routes=apple_routes)
+
+    from .lag import LagAgent
+
+    def _lagged(base: str, lead: bool) -> None:
+        """Lockstep twins of a pattern agent with human-speed timing, one per phase."""
+        for phase in (0, 1):
+            lag_name = f"{base}-lag{phase}"
+            register(
+                AgentSpec(name=lag_name, tier=6, requires=llm_requires,
+                          trigger=Trigger.EVERY_FRAME, strict_moves=False, mechanism="block",
+                          summary=(
+                              f"{base} in lockstep with human-speed timing: asked on "
+                              f"alternate frames (phase {phase}), its answer landing two "
+                              "frames after the state it saw. Deterministic, so a human-speed "
+                              "failure about that timing repeats and a fix can be tried in "
+                              "one game.")),
+                lambda seed, lag_name=lag_name, phase=phase: LagAgent(
+                    PatternAgent(CodePlannerAgent(seed=seed, name=lag_name, race_check=True,
+                                                  log_menu=True, offer_escape=False),
+                                 name=lag_name, routes=apple_routes(), lead=lead),
+                    name=lag_name, phase=phase),
+            )
+
+    _lagged("code-pattern-apple", lead=False)
+    register(
+        AgentSpec(name="code-pattern-timed", tier=6, requires=llm_requires,
+                  trigger=Trigger.EVERY_FRAME, strict_moves=False,
+                  summary=(
+                      "code-pattern-apple timed for human speed: each next move is held "
+                      "once Pac-Man will be on its tile when the input lands, two frames "
+                      "after the state it answers, rather than once he is seen there - so "
+                      "reversals and back-to-back turns land when they do in lockstep. "
+                      "code-pattern-apple is the control.")),
+        lambda seed: PatternAgent(
+            CodePlannerAgent(seed=seed, name="code-pattern-timed", race_check=True,
+                             log_menu=True, offer_escape=False),
+            name="code-pattern-timed", routes=apple_routes(), lead=True),
+    )
+    _lagged("code-pattern-timed", lead=True)
     register(
         AgentSpec(
             name="code-planner-learned",
