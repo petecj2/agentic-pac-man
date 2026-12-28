@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 from agentic_pac_man.agents import registry
 from agentic_pac_man.agents.base import Instruction, Trigger
@@ -927,12 +930,12 @@ def test_importing_the_agent_loads_dotenv():
          "import agentic_pac_man.agents.llm_stateless as m;"
          "import os;"
          "print('loaded' if 'ANTHROPIC_API_KEY' in os.environ else 'missing')"],
-        capture_output=True, text=True, cwd="/Users/pete.johnson/agentic-pac-man",
-        env={**os.environ, "PYTHONPATH": "/Users/pete.johnson/agentic-pac-man/src"},
+        capture_output=True, text=True, cwd=str(REPO_ROOT),
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
     )
     # Only meaningful when a .env actually exists; skip rather than fail otherwise.
     from pathlib import Path
-    if not Path("/Users/pete.johnson/agentic-pac-man/.env").is_file():
+    if not (REPO_ROOT / ".env").is_file():
         pytest.skip("no .env in this checkout")
     assert "loaded" in out.stdout, out.stderr[-300:]
 
@@ -990,5 +993,5 @@ def test_archived_prompts_are_not_referenced_by_code():
     for name in archived:
         hits = subprocess.run(["grep", "-rl", name, "src/"],
                               capture_output=True, text=True,
-                              cwd="/Users/pete.johnson/agentic-pac-man").stdout
+                              cwd=str(REPO_ROOT)).stdout
         assert not hits.strip(), f"{name} is archived but still referenced: {hits}"
