@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "An agent that plays Pac-Man on a local MAME install, driven by a local LLM"
 readme = "README.md"
 authors = [
-    { name = "Pete Johnson", email = "374976+petecj2@users.noreply.github.com" }
+    { name = "Pete Johnson" }
 ]
 requires-python = ">=3.13"
 
