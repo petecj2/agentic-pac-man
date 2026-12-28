@@ -1,17 +1,54 @@
 # agentic-pac-man
 
-An agent that plays Pac-Man on a local MAME install, driven by a local LLM.
+Agents that play Pac-Man in MAME, built to find out where a language model earns its
+place in a real-time task and where plain code does better.
 
-**Status:** build steps 1–5 done. The bridge drives real Pac-Man, the RAM map and
-maze are verified empirically, and two policies play — a blind random walk (~713
-points) and the maze-aware `random-intersection` policy (~1940). Next is step 6:
-the recorder and real game boundaries, which needs game state decoded.
+It is one of three projects behind the white paper *Research code where it's fast.
+Models where it's uncertain. Memory where it's repeatable.* Pac-Man is the paper's
+question-asker: is it strategic or tactical? The other two are
+[agentic-activision-enduro](https://github.com/petecj2/agentic-activision-enduro)
+(a pure reaction-time task) and
+[agentic-intellivision-utopia](https://github.com/petecj2/agentic-intellivision-utopia)
+(a strategy game against an opponent, with agent memory).
+
+A small Lua bridge inside MAME reads the machine's RAM, so an agent sees the maze, the
+ghosts and the score exactly as a player could, and nothing more. Games are seeded, so
+two agents can face identical situations and be compared with confidence intervals.
+
+## What it found
+
+All figures are means over 100 matched games, with 95% intervals; the canonical table is
+the appendix of [samples/white-paper-draft.md](samples/white-paper-draft.md).
+
+- **Latency, not judgement, limits Pac-Man.** A fast typed model beat a slower text model
+  by 1,002 points a game. Throttled to the slower model's response time it lost 1,108 and
+  became indistinguishable from it.
+- **One rule in the fast loop beat the model.** A corridor race check, which stops the
+  agent entering a corridor a ghost can reach first, was worth +1,928 points, more than
+  any change to the model. The best hand-written planner averages 6,565.
+- **Replaying a human route nearly tripled that.** `code-pattern-apple`, which replays a
+  published pattern and then hands over to the planner, averages 18,293 (15,580 to
+  21,332), with a best game of 90,390. The author's documented best on an original
+  cabinet is 174,710; that figure is an anecdote, not a controlled baseline.
+- **The AI researcher missed the patterns.** Claude Code built these agents from the
+  records of more than 6,400 games and recorded the game's determinism several times,
+  but never connected it to the documented patterns. The author introduced them.
+
+## The architecture in one paragraph
+
+Two loops. A slow **goal loop** asks a model (or a hand-written ranking, as the control)
+every 20 to 40 decisions to pick among a small menu of goals, such as clearing a quadrant
+or finishing the level. A fast **tactical loop** in pure code carries out the current goal
+in about a millisecond and owns every fact that arithmetic can settle. Plans tolerate
+staleness; directions do not.
 
 | Document | |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How MAME is driven, how we know where game elements live, cadence, movement |
-| [AGENT-LADDER.md](AGENT-LADDER.md) | The policy ladder, the capability system, how to add an agent |
+| [AGENT-LADDER.md](AGENT-LADDER.md) | The policy ladder, the capability system, the measurements, how to add an agent |
 | [DESIGN.md](DESIGN.md) | The plan, the decisions and their alternatives, the build order |
+| [MEMORY.md](MEMORY.md) | Designs for giving the planner memory, and how each would be tested |
+| [samples/white-paper-draft.md](samples/white-paper-draft.md) | The write-up of the results |
 
 ---
 
@@ -19,14 +56,22 @@ the recorder and real game boundaries, which needs game state decoded.
 
 | Requirement | Why | Check |
 |---|---|---|
-| **macOS or Linux** | Developed on macOS 15 / Apple Silicon. Nothing is platform-specific beyond MAME discovery paths. | — |
+| **macOS or Linux** | Developed on macOS 15 / Apple Silicon. Nothing is platform-specific beyond MAME discovery paths. | none |
 | **MAME 0.289 or newer** | The bridge needs `emu.wait_next_frame()`, which older builds lack. `bridge.lua` refuses to start without it. | `mame -help \| head -1` |
 | **A genuine Pac-Man romset** | `puckman` or `pacman`, supplied by you. | `pacman-agent doctor` |
 | **Python 3.13+ and [uv](https://docs.astral.sh/uv/)** | Project is uv-managed. | `uv --version` |
 
-There are **no third-party Python dependencies.** That is deliberate: a failing
-handshake should be unambiguously a bridge problem rather than an install problem.
-`langchain-ollama` arrives with Phase 2.
+The code-only agents need nothing else. The model agents need credentials, kept in a
+git-ignored `.env`:
+
+| Agents | What they need |
+|---|---|
+| `jev-*` (the typed model in the paper) | `OPENROUTER_API_KEY` |
+| `haiku-planner`, `llm-stateless-*` | `ANTHROPIC_API_KEY`, or a local [Ollama](https://ollama.com) model |
+
+The bridge itself has no third-party dependencies, so a failing handshake is
+unambiguously a bridge problem and not an install problem. The model agents bring
+`langchain-anthropic` and `langchain-ollama`, and the memory store uses `pymongo`.
 
 ### Installing MAME
 
@@ -76,7 +121,7 @@ mame puckman -rompath mame/roms -window
 
 ```bash
 uv sync
-uv run pytest                 # 289 tests, no MAME or ROM needed
+uv run pytest                 # about 1,000 tests; no MAME, ROM or API key needed
 uv run pacman-agent doctor    # confirms MAME, the ROM and bridge.lua
 ```
 
